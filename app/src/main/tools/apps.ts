@@ -33,13 +33,29 @@ async function walkLnk(dir: string, out: string[]): Promise<void> {
   }
 }
 
+// Start Menu folders often hold an uninstaller/installer next to the app itself.
+const INSTALLER = /uninstall|install|제거|삭제|setup/i
+
+/** 0 = exact, 1 = prefix, 2 = substring, null = no match or an unwanted installer. */
+function rank(base: string, needle: string): number | null {
+  if (INSTALLER.test(base) && !INSTALLER.test(needle)) return null
+  if (base === needle) return 0
+  if (base.startsWith(needle)) return 1
+  if (base.includes(needle)) return 2
+  return null
+}
+
 export async function findShortcut(name: string, dirs: string[]): Promise<string | null> {
   const needles = [APP_ALIASES[name], name].filter(Boolean).map((s) => s.toLowerCase())
   const files: string[] = []
   for (const dir of dirs) await walkLnk(dir, files)
   for (const needle of needles) {
-    const hit = files.find((f) => path.basename(f, path.extname(f)).toLowerCase().includes(needle))
-    if (hit) return hit
+    let best: { file: string; rank: number } | null = null
+    for (const f of files) {
+      const r = rank(path.basename(f, path.extname(f)).toLowerCase(), needle)
+      if (r !== null && (!best || r < best.rank)) best = { file: f, rank: r }
+    }
+    if (best) return best.file
   }
   return null
 }

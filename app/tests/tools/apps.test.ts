@@ -40,6 +40,43 @@ test('findShortcut ignores non-lnk, missing dirs, returns null on miss', async (
   expect(await findShortcut('디스코드', [path.join(tmp, 'nope'), tmp])).toBeNull()
 })
 
+test('findShortcut prefers "X.lnk" over "X 제거.lnk" even when the uninstaller comes first', async () => {
+  await mkdir(path.join(tmp, 'A'))
+  await mkdir(path.join(tmp, 'B'))
+  await writeFile(path.join(tmp, 'A', 'WizTree 제거.lnk'), '')
+  await writeFile(path.join(tmp, 'B', 'WizTree.lnk'), '')
+  expect(await findShortcut('wiztree', [tmp])).toBe(path.join(tmp, 'B', 'WizTree.lnk'))
+})
+
+test.each([
+  'Install Additional Tools for Node.js.lnk',
+  'Uninstall Node.js.lnk',
+  'Node.js 삭제.lnk',
+  'Node.js Setup.lnk'
+])('findShortcut never returns an installer/uninstaller: %s', async (name) => {
+  await writeFile(path.join(tmp, name), '')
+  expect(await findShortcut('node.js', [tmp])).toBeNull()
+})
+
+test('findShortcut allows an installer when the needle asks for it', async () => {
+  await writeFile(path.join(tmp, 'Uninstall Node.js.lnk'), '')
+  expect(await findShortcut('uninstall node', [tmp])).toBe(path.join(tmp, 'Uninstall Node.js.lnk'))
+})
+
+test('findShortcut: exact beats substring regardless of walk order', async () => {
+  await mkdir(path.join(tmp, 'A'))
+  await writeFile(path.join(tmp, 'A', 'Steam Support.lnk'), '')
+  await writeFile(path.join(tmp, 'Steam.lnk'), '')
+  expect(await findShortcut('스팀', [tmp])).toBe(path.join(tmp, 'Steam.lnk'))
+})
+
+test('findShortcut: prefix beats substring', async () => {
+  await mkdir(path.join(tmp, 'A'))
+  await writeFile(path.join(tmp, 'A', 'Open Discord Helper.lnk'), '')
+  await writeFile(path.join(tmp, 'Discord PTB.lnk'), '')
+  expect(await findShortcut('디스코드', [tmp])).toBe(path.join(tmp, 'Discord PTB.lnk'))
+})
+
 test('launchAppTool unknown app', async () => {
   const exec = fakeExec()
   const out = await launchAppTool(exec, '뭔앱', [tmp])
