@@ -8,6 +8,8 @@ test.each([
   ['삼천번 포트 확인해줘', { kind: 'checkPort', port: 3000 }],
   ['포트 5173 확인', { kind: 'checkPort', port: 5173 }],
   ['3000번 포트 꺼줘', { kind: 'killPort', port: 3000 }],
+  ['3,000번 포트 확인해줘', { kind: 'checkPort', port: 3000 }],
+  ['포트 5,173 꺼줘', { kind: 'killPort', port: 5173 }],
   ['path mix 프로젝트 열어줘', { kind: 'openProject', project: 'path mix' }],
   ['프로젝트 열어줘', { kind: 'openProject' }],
   ['서버 켜줘', { kind: 'startServer' }],

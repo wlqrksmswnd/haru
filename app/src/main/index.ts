@@ -231,29 +231,45 @@ function createTray(items?: { onChangeCharacter: () => void; onRetryVoice: () =>
   return t
 }
 
-app.whenReady().then(() => {
-  electronApp.setAppUserModelId('com.haru.app')
-  // F12 opens DevTools in development; Ctrl+R reload is ignored in production.
-  app.on('browser-window-created', (_, window) => optimizer.watchWindowShortcuts(window))
-  try {
-    start()
-  } catch (e) {
-    console.error('[haru] startup failed:', e)
-    tray ??= createTray() // keep the app quittable
-  }
-})
+// A second copy would fight over the hotkey and start a second Python/Whisper process.
+// whenReady is only hooked up when this copy holds the lock: app.quit() alone does not stop it.
+if (!app.requestSingleInstanceLock()) {
+  app.quit()
+} else {
+  app.whenReady().then(() => {
+    electronApp.setAppUserModelId('com.haru.app')
+    // F12 opens DevTools in development; Ctrl+R reload is ignored in production.
+    app.on('browser-window-created', (_, window) => optimizer.watchWindowShortcuts(window))
+    try {
+      start()
+    } catch (e) {
+      console.error('[haru] startup failed:', e)
+      tray ??= createTray() // keep the app quittable
+    }
+  })
+}
 
 // Haru lives in the tray; closing the overlay must not quit the app.
 app.on('window-all-closed', () => {})
 
+const QUIT_TIMEOUT_MS = 5_000
 let cleanup: 'pending' | 'running' | 'done' = 'pending'
 app.on('before-quit', (e) => {
   if (cleanup === 'done') return
   e.preventDefault()
   if (cleanup === 'running') return
   cleanup = 'running'
-  const stopped = servers ? servers.stopAll() : Promise.resolve()
+  // A hung taskkill must not keep Haru from quitting.
+  let timer: NodeJS.Timeout | undefined
+  const timeout = new Promise<void>((resolve) => {
+    timer = setTimeout(() => {
+      console.error('[haru] stopping dev servers timed out; quitting anyway')
+      resolve()
+    }, QUIT_TIMEOUT_MS)
+  })
+  const stopped = Promise.race([servers ? servers.stopAll() : Promise.resolve(), timeout])
   void stopped.finally(() => {
+    clearTimeout(timer)
     voice?.dispose()
     cleanup = 'done'
     app.quit()

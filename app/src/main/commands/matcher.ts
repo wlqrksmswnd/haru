@@ -5,7 +5,12 @@ const YES = /^(응|어|네|예|넵|그래|좋아|맞아|웅)(\s*(그래|좋아|�
 const NO = /^(아니|아니야|아냐|아뇨|싫어|취소|취소해|취소해줘|하지\s*마|그만|됐어)$/
 
 function normalize(text: string): string {
-  return text.trim().replace(/[.?!]+$/, '').trim().replace(/\s+/g, ' ')
+  return text
+    .trim()
+    .replace(/[.?!]+$/, '')
+    .trim()
+    .replace(/\s+/g, ' ')
+    .replace(/(\d),(?=\d)/g, '$1') // Whisper writes "3,000"
 }
 
 function withProject<K extends 'startServer' | 'stopServer' | 'restartServer' | 'showLogs' | 'openProject'>(

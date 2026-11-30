@@ -1,5 +1,6 @@
 import os
 import site
+import sys
 
 import numpy as np
 
@@ -40,5 +41,7 @@ def load_transcriber(model: str = "large-v3-turbo") -> Transcriber:
         # 로딩만 성공하고 첫 추론에서 DLL 오류가 나는 경우를 미리 잡는다
         list(m.transcribe(np.zeros(16000, dtype="float32"), beam_size=1)[0])
         return Transcriber(m, "cuda")
-    except Exception:
+    except Exception as e:
+        msg = f"{type(e).__name__}: {e}".replace("\n", " ")
+        print(f"CUDA unavailable, falling back to CPU: {msg}", file=sys.stderr, flush=True)
         return Transcriber(WhisperModel("small", device="cpu", compute_type="int8"), "cpu")
