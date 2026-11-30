@@ -1,0 +1,44 @@
+import os
+import site
+
+import numpy as np
+
+
+def _add_nvidia_dll_dirs() -> None:
+    """pip로 설치한 nvidia-cublas/cudnn의 bin 폴더를 Windows DLL 검색 경로에 추가."""
+    if not hasattr(os, "add_dll_directory"):
+        return
+    for base in site.getsitepackages():
+        nvidia = os.path.join(base, "nvidia")
+        if not os.path.isdir(nvidia):
+            continue
+        for pkg in os.listdir(nvidia):
+            bin_dir = os.path.join(nvidia, pkg, "bin")
+            if os.path.isdir(bin_dir):
+                os.add_dll_directory(bin_dir)
+                os.environ["PATH"] = bin_dir + os.pathsep + os.environ.get("PATH", "")
+
+
+class Transcriber:
+    def __init__(self, model, device: str):
+        self._model = model
+        self.device = device
+
+    def transcribe(self, audio: np.ndarray) -> str:
+        if audio.size == 0:
+            return ""
+        segments, _ = self._model.transcribe(audio, language="ko", vad_filter=True, beam_size=1)
+        return "".join(s.text for s in segments).strip()
+
+
+def load_transcriber(model: str = "large-v3-turbo") -> Transcriber:
+    from faster_whisper import WhisperModel
+
+    _add_nvidia_dll_dirs()
+    try:
+        m = WhisperModel(model, device="cuda", compute_type="int8_float16")
+        # 로딩만 성공하고 첫 추론에서 DLL 오류가 나는 경우를 미리 잡는다
+        list(m.transcribe(np.zeros(16000, dtype="float32"), beam_size=1)[0])
+        return Transcriber(m, "cuda")
+    except Exception:
+        return Transcriber(WhisperModel("small", device="cpu", compute_type="int8"), "cpu")

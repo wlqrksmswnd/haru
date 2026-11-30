@@ -1,0 +1,6 @@
+faster-whisper
+sounddevice
+numpy
+pytest
+nvidia-cublas-cu12
+nvidia-cudnn-cu12
