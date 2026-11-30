@@ -17,6 +17,7 @@ import icon from '../../resources/icon.png?asset'
 import { matchIntent } from './commands/matcher'
 import type { Presentation } from './commands/types'
 import { foreground } from './context/foreground'
+import { registerHotkey } from './hotkey'
 import { listProjects, resolveProject } from './context/projects'
 import { Orchestrator, type HaruState } from './orchestrator'
 import { createOverlayWindow } from './overlayWindow'
@@ -96,6 +97,7 @@ function start(): void {
     DEFAULT_CONFIG(app.getPath('home'))
   )
   config.update(() => {}) // write defaults on first run so the user can edit them
+  tray = createTray(() => void changeCharacter(config))
   const memory = new JsonStore<Memory>(path.join(userData, 'memory.json'), DEFAULT_MEMORY)
 
   protocol.handle(CHARACTER_SCHEME, () => {
@@ -155,17 +157,6 @@ function start(): void {
   const voiceDir = process.env.HARU_VOICE_DIR ?? path.resolve(app.getAppPath(), '..', 'voice')
   voice = new VoiceClient(() => realVoiceProcess(voiceDir), onVoice)
 
-  const hotkey = config.get().hotkey
-  const registered = globalShortcut.register(hotkey, () => {
-    if (!voice?.isReady) return present(bubble('준비 중이에요'))
-    voice.listen()
-    setState('listening')
-  })
-  if (!registered) {
-    console.error(`[haru] failed to register hotkey: ${hotkey}`)
-    present(bubble(`단축키를 등록하지 못했어요: ${hotkey}`))
-  }
-
   ipcMain.on('haru:action', (e, id: unknown) => {
     if (e.sender !== overlay?.webContents) return
     if (id === 'yes' || id === 'no')
@@ -176,22 +167,47 @@ function start(): void {
     overlay.setIgnoreMouseEvents(on !== true, { forward: true })
   })
 
-  tray = new Tray(icon)
-  tray.setToolTip('Haru')
-  tray.setContextMenu(
+  // Last, so a bad hotkey in config.json can never keep the rest of the app from starting.
+  const hotkey = config.get().hotkey
+  const registered = registerHotkey(globalShortcut.register.bind(globalShortcut), hotkey, () => {
+    if (!voice?.isReady) return present(bubble('준비 중이에요'))
+    voice.listen()
+    setState('listening')
+  })
+  if (!registered) {
+    console.error(`[haru] failed to register hotkey: ${hotkey}`)
+    present(bubble(`단축키를 등록하지 못했어요: ${hotkey}`))
+  }
+}
+
+/** Tray with 종료 always; the character item only once config is loaded. */
+function createTray(onChangeCharacter?: () => void): Tray {
+  const t = new Tray(icon)
+  t.setToolTip('Haru')
+  t.setContextMenu(
     Menu.buildFromTemplate([
-      { label: '캐릭터 이미지 바꾸기', click: () => void changeCharacter(config) },
-      { type: 'separator' },
+      ...(onChangeCharacter
+        ? [
+            { label: '캐릭터 이미지 바꾸기', click: onChangeCharacter },
+            { type: 'separator' as const }
+          ]
+        : []),
       { label: '종료', click: () => app.quit() }
     ])
   )
+  return t
 }
 
 app.whenReady().then(() => {
   electronApp.setAppUserModelId('com.haru.app')
   // F12 opens DevTools in development; Ctrl+R reload is ignored in production.
   app.on('browser-window-created', (_, window) => optimizer.watchWindowShortcuts(window))
-  start()
+  try {
+    start()
+  } catch (e) {
+    console.error('[haru] startup failed:', e)
+    tray ??= createTray() // keep the app quittable
+  }
 })
 
 // Haru lives in the tray; closing the overlay must not quit the app.
