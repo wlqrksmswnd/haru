@@ -49,7 +49,10 @@ const bubble = (text: string): ToolOutcome => ({ present: { kind: 'bubble', text
 export async function launchAppTool(exec: Exec, app: string, dirs: string[]): Promise<ToolOutcome> {
   const lnk = await findShortcut(app, dirs)
   if (!lnk) return bubble(`'${app}' 바로가기를 못 찾았어요`)
-  const res = await runPowerShell(exec, `Start-Process -FilePath '${lnk.replace(/'/g, "''")}'`)
+  const res = await runPowerShell(
+    exec,
+    `Start-Process -FilePath '${lnk.replace(/(['‘’‚‛])/g, '$1$1')}'`
+  )
   if (res.code !== 0) return bubble(`${app} 켜기에 실패했어요`)
   return bubble(`${app} 켰어요`)
 }

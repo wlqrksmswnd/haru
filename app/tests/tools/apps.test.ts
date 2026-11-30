@@ -73,3 +73,12 @@ test('launchAppTool reports failure when PowerShell fails', async () => {
   const out = await launchAppTool(fakeExec({ code: 1, stderr: 'boom' }), '디스코드', [tmp])
   expect(out).toEqual({ present: { kind: 'bubble', text: '디스코드 켜기에 실패했어요' } })
 })
+
+test.each(['‘', '’', '‚', '‛'])('launchAppTool doubles typographic quote U+%#', async (q) => {
+  await writeFile(path.join(tmp, `Don${q}t Starve.lnk`), '')
+  const exec = fakeExec()
+  await launchAppTool(exec, `Don${q}t Starve`, [tmp])
+  expect(exec.calls[0].args[3]).toContain(
+    `-FilePath '${path.join(tmp, `Don${q}${q}t Starve.lnk`)}'`
+  )
+})

@@ -21,13 +21,16 @@ export async function findPortOwner(exec: Exec, port: number): Promise<PortOwner
     if (res.code !== 0) throw new Error(`powershell failed (${res.code}): ${res.stderr}`)
     return null
   }
+  let parsed: { Id?: unknown; ProcessName?: unknown }
   try {
-    const parsed = JSON.parse(out) as { Id?: unknown; ProcessName?: unknown }
-    if (typeof parsed.Id !== 'number' || typeof parsed.ProcessName !== 'string') return null
-    return { pid: parsed.Id, name: parsed.ProcessName }
+    parsed = JSON.parse(out)
   } catch {
-    return null
+    throw new Error(`unparsable powershell output: ${out.slice(0, 200)}`)
   }
+  if (!parsed || typeof parsed.Id !== 'number' || typeof parsed.ProcessName !== 'string') {
+    throw new Error(`unexpected powershell output shape: ${out.slice(0, 200)}`)
+  }
+  return { pid: parsed.Id, name: parsed.ProcessName }
 }
 
 export async function killProcessTree(exec: Exec, pid: number): Promise<void> {

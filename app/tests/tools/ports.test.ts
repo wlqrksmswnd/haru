@@ -31,8 +31,27 @@ test('findPortOwner empty output -> null', async () => {
   expect(await findPortOwner(fakeExec({ stdout: '  \n' }), 3000)).toBeNull()
 })
 
-test('findPortOwner malformed output -> null', async () => {
-  expect(await findPortOwner(fakeExec({ stdout: 'oops' }), 3000)).toBeNull()
+test.each(['oops', '{"Id":"x","ProcessName":"node"}', '[]', 'null'])(
+  'findPortOwner throws on unparsable or wrong-shaped output %s',
+  async (stdout) => {
+    await expect(findPortOwner(fakeExec({ stdout }), 3000)).rejects.toThrow()
+  }
+)
+
+test('checkPortTool lookup failure -> bubble, not "free"', async () => {
+  const out = await checkPortTool(fakeExec({ stdout: 'oops' }), 3000)
+  expect(out).toEqual({ present: { kind: 'bubble', text: '3000번 포트를 확인하지 못했어요' } })
+})
+
+test('killPortTool lookup failure -> bubble, no confirm, no taskkill', async () => {
+  const exec = fakeExec({ stdout: 'oops' })
+  const out = await killPortTool(exec, 3000)
+  expect(out).toEqual({ present: { kind: 'bubble', text: '3000번 포트를 확인하지 못했어요' } })
+  expect(exec.calls.some((c) => c.file === 'taskkill')).toBe(false)
+})
+
+test('findPortOwner throws when powershell fails with empty output', async () => {
+  await expect(findPortOwner(fakeExec({ code: 1, stderr: 'x' }), 3000)).rejects.toThrow()
 })
 
 test.each([0, 65536, -1, 1.5, NaN])(
