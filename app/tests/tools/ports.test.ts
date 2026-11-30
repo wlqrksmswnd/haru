@@ -102,8 +102,42 @@ test('killPortTool returns confirm; run() calls taskkill', async () => {
   expect(prompt.actions?.map((a) => a.id)).toEqual(['yes', 'no'])
   const before = exec.calls.length
   expect(await out.confirm.run()).toEqual({ kind: 'bubble', text: '종료했어요' })
-  expect(exec.calls.length).toBe(before + 1)
+  // C1d: the owner is looked up again right before killing, then taskkill runs
+  expect(exec.calls.length).toBe(before + 2)
+  expect(exec.calls.at(-2)?.file).toBe('powershell.exe')
   expect(exec.calls.at(-1)).toEqual({ file: 'taskkill', args: ['/PID', '18244', '/T', '/F'] })
+})
+
+test.each([
+  ['a different pid', '{"Id":999,"ProcessName":"node"}'],
+  ['a different name', '{"Id":18244,"ProcessName":"chrome"}'],
+  ['nobody (port now free)', '']
+])('killPortTool run() does not kill when the port owner changed to %s', async (_, now) => {
+  let lookups = 0
+  const exec = fakeExec((file) =>
+    file === 'powershell.exe' ? { stdout: lookups++ === 0 ? OWNER : now } : {}
+  )
+  const out = await killPortTool(exec, 3000)
+  if (!('confirm' in out)) throw new Error('expected confirm')
+  expect(await out.confirm.run()).toEqual({
+    kind: 'bubble',
+    text: '포트 사용자가 바뀌어서 종료하지 않았어요'
+  })
+  expect(exec.calls.some((c) => c.file === 'taskkill')).toBe(false)
+})
+
+test('killPortTool run() does not kill when the re-check fails', async () => {
+  let lookups = 0
+  const exec = fakeExec((file) =>
+    file === 'powershell.exe' ? { stdout: lookups++ === 0 ? OWNER : 'oops' } : {}
+  )
+  const out = await killPortTool(exec, 3000)
+  if (!('confirm' in out)) throw new Error('expected confirm')
+  expect(await out.confirm.run()).toEqual({
+    kind: 'bubble',
+    text: '3000번 포트를 확인하지 못했어요'
+  })
+  expect(exec.calls.some((c) => c.file === 'taskkill')).toBe(false)
 })
 
 test('killPortTool does not kill before confirmation', async () => {

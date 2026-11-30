@@ -75,6 +75,11 @@ export async function killPortTool(exec: Exec, port: number): Promise<ToolOutcom
     confirm: {
       prompt,
       run: async () => {
+        // The answer may come much later; the PID could have been reused by another process.
+        const now = await lookup(exec, port)
+        if (now !== null && 'present' in now) return now.present
+        if (now === null || !('pid' in now) || now.pid !== owner.pid || now.name !== owner.name)
+          return { kind: 'bubble', text: '포트 사용자가 바뀌어서 종료하지 않았어요' }
         try {
           await killProcessTree(exec, owner.pid)
           return { kind: 'bubble', text: '종료했어요' }

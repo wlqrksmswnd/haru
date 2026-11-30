@@ -197,3 +197,75 @@ test('pending run throwing → bubble "문제가 생겼어요: <message>", state
   expect(run).toHaveBeenCalledTimes(1)
   expect(presented[2]).toEqual(bubble('확인할 게 없어요'))
 })
+
+// --- C1: pending confirmation can never outlive the card on screen ---
+
+function pendingSetup(now = { t: 0 }) {
+  const s = killSetup()
+  const orch = new Orchestrator({ ...s.deps, now: () => now.t })
+  return { ...s, orch, now }
+}
+
+async function askKill(orch: Orchestrator, deps: Deps): Promise<void> {
+  vi.mocked(deps.match).mockReturnValueOnce({ kind: 'killPort', port: 3000 })
+  await orch.handleTranscript('3000번 포트 꺼줘')
+}
+
+test('unmatched transcript clears pending; later "네" runs nothing', async () => {
+  const { orch, presented, run, deps } = pendingSetup()
+  await askKill(orch, deps)
+  await orch.handleTranscript('오늘 날씨 어때') // match → null
+  expect(presented[1]).toEqual(bubble('아직 모르는 명령이에요: 오늘 날씨 어때'))
+  vi.mocked(deps.match).mockReturnValueOnce({ kind: 'confirm', yes: true })
+  await orch.handleTranscript('네')
+  expect(run).not.toHaveBeenCalled()
+  expect(presented[2]).toEqual(bubble('확인할 게 없어요'))
+})
+
+test('empty transcript clears pending; later "응" runs nothing', async () => {
+  const { orch, presented, run, deps } = pendingSetup()
+  await askKill(orch, deps)
+  await orch.handleTranscript('  ')
+  expect(presented[1]).toEqual(bubble('잘 못 들었어요'))
+  await orch.handleAction('yes')
+  expect(run).not.toHaveBeenCalled()
+  expect(presented[2]).toEqual(bubble('확인할 게 없어요'))
+})
+
+test('answering 30 s or more after the prompt → "확인 시간이 지났어요", nothing runs', async () => {
+  const { orch, presented, run, deps, now } = pendingSetup({ t: 1_000 })
+  await askKill(orch, deps)
+  now.t = 1_000 + 30_000
+  await orch.handleAction('yes')
+  expect(run).not.toHaveBeenCalled()
+  expect(presented[1]).toEqual(bubble('확인 시간이 지났어요'))
+  await orch.handleAction('yes')
+  expect(presented[2]).toEqual(bubble('확인할 게 없어요'))
+})
+
+test('answering just before 30 s still runs', async () => {
+  const { orch, run, deps, now } = pendingSetup({ t: 1_000 })
+  await askKill(orch, deps)
+  now.t = 1_000 + 29_999
+  await orch.handleAction('yes')
+  expect(run).toHaveBeenCalledTimes(1)
+})
+
+test('notify() with another presentation replaces the card and invalidates pending', async () => {
+  const { orch, presented, run, deps } = pendingSetup()
+  await askKill(orch, deps)
+  orch.notify(bubble('blog 서버가 http://localhost:5173/ 에서 켜졌어요'))
+  expect(presented[1]).toEqual(bubble('blog 서버가 http://localhost:5173/ 에서 켜졌어요'))
+  vi.mocked(deps.match).mockReturnValueOnce({ kind: 'confirm', yes: true })
+  await orch.handleTranscript('네')
+  expect(run).not.toHaveBeenCalled()
+  expect(presented[2]).toEqual(bubble('확인할 게 없어요'))
+})
+
+test('notify() re-presenting the pending prompt itself keeps it pending', async () => {
+  const { orch, run, deps, prompt } = pendingSetup()
+  await askKill(orch, deps)
+  orch.notify(prompt)
+  await orch.handleAction('yes')
+  expect(run).toHaveBeenCalledTimes(1)
+})

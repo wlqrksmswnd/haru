@@ -1,4 +1,10 @@
-import type { Intent, PendingAction, Presentation, ToolOutcome } from './commands/types'
+import {
+  CONFIRM_TTL_MS,
+  type Intent,
+  type PendingAction,
+  type Presentation,
+  type ToolOutcome
+} from './commands/types'
 import type { Project, Resolution } from './context/projects'
 import type { DevServerManager } from './tools/devServer'
 
@@ -15,23 +21,34 @@ export type Deps = {
   rememberProject: (p: Project) => void
   present: (p: Presentation) => void
   setState: (s: HaruState) => void
+  now?: () => number
 }
 
 const bubble = (text: string): Presentation => ({ kind: 'bubble', text })
 
 export class Orchestrator {
-  private pending: PendingAction | null = null
+  private pending: { action: PendingAction; at: number } | null = null
 
   constructor(private readonly deps: Deps) {}
 
+  /**
+   * The single way anything reaches the overlay. Showing something other than the pending
+   * prompt replaces the confirm card on screen, so the pending action is dropped with it:
+   * a later stray "네" can then never run an action whose card the user no longer sees.
+   */
+  notify(p: Presentation): void {
+    if (this.pending && p !== this.pending.action.prompt) this.pending = null
+    this.deps.present(p)
+  }
+
   async handleTranscript(text: string): Promise<void> {
     if (text.trim() === '') {
-      this.deps.present(bubble('잘 못 들었어요'))
+      this.notify(bubble('잘 못 들었어요'))
       return
     }
     const intent = this.deps.match(text)
     if (!intent) {
-      this.deps.present(bubble(`아직 모르는 명령이에요: ${text}`))
+      this.notify(bubble(`아직 모르는 명령이에요: ${text}`))
       return
     }
     if (intent.kind === 'confirm') {
@@ -46,18 +63,26 @@ export class Orchestrator {
     await this.answer(id === 'yes')
   }
 
+  private now(): number {
+    return (this.deps.now ?? Date.now)()
+  }
+
   private async answer(yes: boolean): Promise<void> {
     const pending = this.pending
     this.pending = null
     if (!pending) {
-      this.deps.present(bubble('확인할 게 없어요'))
+      this.notify(bubble('확인할 게 없어요'))
+      return
+    }
+    if (this.now() - pending.at >= CONFIRM_TTL_MS) {
+      this.notify(bubble('확인 시간이 지났어요'))
       return
     }
     if (!yes) {
-      this.deps.present(bubble('취소했어요'))
+      this.notify(bubble('취소했어요'))
       return
     }
-    await this.guarded(async () => this.deps.present(await pending.run()))
+    await this.guarded(async () => this.notify(await pending.action.run()))
   }
 
   private async guarded(fn: () => Promise<void>): Promise<void> {
@@ -66,7 +91,7 @@ export class Orchestrator {
       await fn()
     } catch (e) {
       const message = e instanceof Error ? e.message : String(e)
-      this.deps.present(bubble(`문제가 생겼어요: ${message}`))
+      this.notify(bubble(`문제가 생겼어요: ${message}`))
     } finally {
       this.deps.setState('idle')
     }
@@ -88,7 +113,7 @@ export class Orchestrator {
       case 'showLogs': {
         const r = await d.resolveProject(intent.project)
         if ('error' in r) {
-          d.present(bubble(r.error))
+          this.notify(bubble(r.error))
           return
         }
         d.rememberProject(r.project)
@@ -111,10 +136,10 @@ export class Orchestrator {
 
   private outcome(o: ToolOutcome): void {
     if ('confirm' in o) {
-      this.pending = o.confirm
-      this.deps.present(o.confirm.prompt)
+      this.pending = { action: o.confirm, at: this.now() }
+      this.notify(o.confirm.prompt)
     } else {
-      this.deps.present(o.present)
+      this.notify(o.present)
     }
   }
 }

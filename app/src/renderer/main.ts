@@ -1,5 +1,5 @@
 import defaultCharacter from './default-character.svg'
-import type { Presentation } from '../main/commands/types'
+import { CONFIRM_TTL_MS, type Presentation } from '../main/commands/types'
 
 const BUBBLE_MS = 5_000
 const CARD_MS = 10_000
@@ -66,6 +66,8 @@ function showCard(p: Extract<Presentation, { kind: 'card' }>): void {
       actions.append(b)
     })
     card.append(actions)
+    // The main process stops accepting an answer after the same time, so the card goes too.
+    hideTimer = window.setTimeout(clear, CONFIRM_TTL_MS)
   } else {
     card.onclick = clear
     hideTimer = window.setTimeout(clear, CARD_MS)

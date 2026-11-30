@@ -48,6 +48,7 @@ let overlay: BrowserWindow | null = null
 let tray: Tray | null = null
 let servers: DevServerManager | null = null
 let voice: VoiceClient | null = null
+let orchestrator: Orchestrator | null = null
 
 const bubble = (text: string): Presentation => ({ kind: 'bubble', text })
 
@@ -58,7 +59,10 @@ function send(channel: string, payload: unknown): void {
   if (wc.isLoading()) wc.once('did-finish-load', () => wc.send(channel, payload))
   else wc.send(channel, payload)
 }
+/** Raw channel; only the orchestrator calls it (as deps.present). Everything else uses notify. */
 const present = (p: Presentation): void => send('haru:present', p)
+/** Everything shown goes through the orchestrator so a replaced confirm card is also cancelled. */
+const notify = (p: Presentation): void => (orchestrator ? orchestrator.notify(p) : present(p))
 const setState = (s: HaruState): void => send('haru:state', s)
 
 function sendCharacter(config: JsonStore<Config>): void {
@@ -76,7 +80,7 @@ async function changeCharacter(config: JsonStore<Config>): Promise<void> {
   const src = r.filePaths[0]
   if (r.canceled || !src) return
   const ext = path.extname(src).slice(1).toLowerCase()
-  if (!CHARACTER_EXTS.includes(ext)) return present(bubble('png, gif, webp 이미지만 쓸 수 있어요'))
+  if (!CHARACTER_EXTS.includes(ext)) return notify(bubble('png, gif, webp 이미지만 쓸 수 있어요'))
   try {
     const dest = path.join(app.getPath('userData'), `character.${ext}`)
     await fs.promises.copyFile(src, dest)
@@ -86,7 +90,7 @@ async function changeCharacter(config: JsonStore<Config>): Promise<void> {
     sendCharacter(config)
   } catch (e) {
     console.error('[haru] character change failed:', e)
-    present(bubble('캐릭터 이미지를 바꾸지 못했어요'))
+    notify(bubble('캐릭터 이미지를 바꾸지 못했어요'))
   }
 }
 
@@ -110,10 +114,10 @@ function start(): void {
   sendCharacter(config)
 
   const exec = realExec
-  servers = new DevServerManager(realSpawner, exec, memory, present, (dir) =>
+  servers = new DevServerManager(realSpawner, exec, memory, notify, (dir) =>
     JSON.parse(fs.readFileSync(path.join(dir, 'package.json'), 'utf8'))
   )
-  const orchestrator = new Orchestrator({
+  const orch = new Orchestrator({
     match: matchIntent,
     launchApp: (name) => launchAppTool(exec, name, config.get().shortcutDirs),
     checkPort: (port) => checkPortTool(exec, port),
@@ -134,6 +138,7 @@ function start(): void {
     present,
     setState
   })
+  orchestrator = orch
 
   const onVoice = (e: VoiceEvent): void => {
     switch (e.type) {
@@ -144,13 +149,13 @@ function start(): void {
         return setState('listening')
       case 'transcript':
         setState('idle')
-        orchestrator.handleTranscript(e.text).catch((err) => console.error('[haru]', err))
+        orch.handleTranscript(e.text).catch((err) => console.error('[haru]', err))
         return
       case 'error':
-        present(bubble(`음성 인식에 문제가 생겼어요: ${e.message}`))
+        notify(bubble(`음성 인식에 문제가 생겼어요: ${e.message}`))
         return setState('idle')
       case 'crashed':
-        present(bubble('음성 인식이 멈춰서 다시 켜는 중이에요'))
+        notify(bubble('음성 인식이 멈춰서 다시 켜는 중이에요'))
         return setState('idle')
     }
   }
@@ -160,7 +165,7 @@ function start(): void {
   ipcMain.on('haru:action', (e, id: unknown) => {
     if (e.sender !== overlay?.webContents) return
     if (id === 'yes' || id === 'no')
-      orchestrator.handleAction(id).catch((err) => console.error('[haru]', err))
+      orch.handleAction(id).catch((err) => console.error('[haru]', err))
   })
   ipcMain.on('haru:interactive', (e, on: unknown) => {
     if (e.sender !== overlay?.webContents) return
@@ -170,13 +175,13 @@ function start(): void {
   // Last, so a bad hotkey in config.json can never keep the rest of the app from starting.
   const hotkey = config.get().hotkey
   const registered = registerHotkey(globalShortcut.register.bind(globalShortcut), hotkey, () => {
-    if (!voice?.isReady) return present(bubble('준비 중이에요'))
+    if (!voice?.isReady) return notify(bubble('준비 중이에요'))
     voice.listen()
     setState('listening')
   })
   if (!registered) {
     console.error(`[haru] failed to register hotkey: ${hotkey}`)
-    present(bubble(`단축키를 등록하지 못했어요: ${hotkey}`))
+    notify(bubble(`단축키를 등록하지 못했어요: ${hotkey}`))
   }
 }
 
