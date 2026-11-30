@@ -2,6 +2,7 @@ import { expect, test, vi } from 'vitest'
 import { fakeExec } from '../helpers'
 import {
   DevServerManager,
+  devServerArgs,
   extractUrl,
   findDevCommand,
   type ChildLike,
@@ -16,7 +17,7 @@ const project = { name: 'Path Mix', path: 'C:\\proj\\path-mix' }
 class FakeChild implements ChildLike {
   lineCbs: ((l: string) => void)[] = []
   exitCbs: ((c: number | null) => void)[] = []
-  constructor(public pid: number) {}
+  constructor(public pid: number | undefined) {}
   onLine(cb: (l: string) => void): void {
     this.lineCbs.push(cb)
   }
@@ -273,6 +274,67 @@ test('stopAll with nothing running does nothing', async () => {
   const { mgr, exec } = setup()
   await mgr.stopAll()
   expect(exec.calls).toEqual([])
+})
+
+function managerWith(spawn: Spawner, notes: Presentation[] = []): DevServerManager {
+  const mem: Memory = { lastProject: null, approvedCommands: { [project.path]: ['npm run dev'] } }
+  return new DevServerManager(
+    spawn,
+    fakeExec(),
+    { get: () => mem, update: () => {} } as never,
+    (p) => notes.push(p),
+    () => ({ scripts: { dev: 'vite' } })
+  )
+}
+
+test('spawn without a pid is not tracked and reports failure; start works again', async () => {
+  let calls = 0
+  const mgr = managerWith(() => {
+    calls++
+    return new FakeChild(undefined)
+  })
+  expect(text(await mgr.start(project))).toBe('서버를 시작하지 못했어요')
+  expect(text(await mgr.stop(project))).toBe('Path Mix 켜진 서버가 없어요')
+  expect(text(await mgr.start(project))).toBe('서버를 시작하지 못했어요')
+  expect(calls).toBe(2)
+})
+
+test('confirmed first start with a failed spawn reports failure', async () => {
+  const failing = new DevServerManager(
+    () => new FakeChild(undefined),
+    fakeExec(),
+    { get: () => ({ lastProject: null, approvedCommands: {} }), update: () => {} } as never,
+    () => {},
+    () => ({ scripts: { dev: 'vite' } })
+  )
+  const out = await failing.start(project)
+  if (!('confirm' in out)) throw new Error('expected confirm')
+  expect(await out.confirm.run()).toEqual({ kind: 'bubble', text: '서버를 시작하지 못했어요' })
+})
+
+test('a child that exits immediately is not left tracked; start works again', async () => {
+  class InstantExit extends FakeChild {
+    override onExit(cb: (c: number | null) => void): void {
+      cb(null)
+    }
+  }
+  let calls = 0
+  const notes: Presentation[] = []
+  const mgr = managerWith(() => new InstantExit(4000 + calls++), notes)
+  await mgr.start(project)
+  expect(text(await mgr.start(project))).toBe('Path Mix 서버 켜는 중이에요')
+  expect(calls).toBe(2)
+})
+
+test('dev server powershell runs non-interactive with execution policy bypass', () => {
+  expect(devServerArgs('npm run dev')).toEqual([
+    '-NoProfile',
+    '-NonInteractive',
+    '-ExecutionPolicy',
+    'Bypass',
+    '-Command',
+    'npm run dev'
+  ])
 })
 
 test('logs stay available after exit; none -> bubble', async () => {

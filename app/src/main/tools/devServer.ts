@@ -7,7 +7,8 @@ import type { Project } from '../context/projects'
 import { killProcessTree } from './ports'
 
 export type ChildLike = {
-  pid: number
+  /** undefined when the process could not be spawned at all */
+  pid: number | undefined
   onLine(cb: (l: string) => void): void
   onExit(cb: (code: number | null) => void): void
 }
@@ -30,23 +31,41 @@ export function extractUrl(line: string): string | null {
   return /https?:\/\/[^\s,;)\]'"]+/.exec(line)?.[0] ?? null
 }
 
+/** npm is npm.ps1 on many machines, which the default Restricted policy refuses to run. */
+export function devServerArgs(cmd: string): string[] {
+  return ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', cmd]
+}
+
 export const realSpawner: Spawner = (cmd, cwd) => {
-  const child = spawn('powershell.exe', ['-NoProfile', '-Command', cmd], {
+  const child = spawn('powershell.exe', devServerArgs(cmd), {
     cwd,
     windowsHide: true
   })
   const lineCbs: ((l: string) => void)[] = []
+  const exitCbs: ((code: number | null) => void)[] = []
+  let exited = false
+  const reportExit = (code: number | null): void => {
+    if (exited) return
+    exited = true
+    exitCbs.forEach((cb) => cb(code))
+  }
+  // Without an 'error' listener a failed spawn would be an uncaught exception in main.
+  child.on('error', (err) => {
+    console.error(`[haru] dev server spawn error: ${err.message}`)
+    reportExit(null)
+  })
+  child.on('exit', (code) => reportExit(code))
   for (const stream of [child.stdout, child.stderr]) {
     readline.createInterface({ input: stream }).on('line', (l) => lineCbs.forEach((cb) => cb(l)))
   }
   return {
-    pid: child.pid ?? -1,
+    pid: child.pid,
     onLine: (cb) => void lineCbs.push(cb),
-    onExit: (cb) => void child.on('exit', (code) => cb(code))
+    onExit: (cb) => void exitCbs.push(cb)
   }
 }
 
-type Running = { child: ChildLike; stopping: boolean }
+type Running = { child: ChildLike; pid: number; stopping: boolean }
 
 const bubble = (text: string): Presentation => ({ kind: 'bubble', text })
 const say = (text: string): ToolOutcome => ({ present: bubble(text) })
@@ -105,7 +124,7 @@ export class DevServerManager {
     if (!entry) return say(`${project.name} 켜진 서버가 없어요`)
     entry.stopping = true
     try {
-      await killProcessTree(this.exec, entry.child.pid)
+      await killProcessTree(this.exec, entry.pid)
     } catch {
       entry.stopping = false
       return say(`${project.name} 서버를 끄지 못했어요`)
@@ -128,7 +147,7 @@ export class DevServerManager {
     this.running.clear()
     entries.forEach((e) => (e.stopping = true))
     const results = await Promise.allSettled(
-      entries.map((e) => killProcessTree(this.exec, e.child.pid))
+      entries.map((e) => killProcessTree(this.exec, e.pid))
     )
     for (const r of results) {
       if (r.status === 'rejected') console.error('[haru] failed to stop dev server:', r.reason)
@@ -151,7 +170,8 @@ export class DevServerManager {
     const logs: string[] = []
     this.logBuffers.set(project.path, logs)
     const child = this.spawnFn(cmd, project.path)
-    const entry: Running = { child, stopping: false }
+    if (child.pid === undefined) return '서버를 시작하지 못했어요'
+    const entry: Running = { child, pid: child.pid, stopping: false }
     this.running.set(project.path, entry)
     let urlSeen = false
 

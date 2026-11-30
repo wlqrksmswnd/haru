@@ -8,6 +8,8 @@ export type VoiceEvent =
   | { type: 'transcript'; text: string }
   | { type: 'error'; message: string }
   | { type: 'crashed' }
+  /** Crashed twice within a minute; nothing restarts until retry(). */
+  | { type: 'gaveUp' }
 
 export type ProcLike = {
   write(line: string): void
@@ -46,6 +48,9 @@ export class VoiceClient {
   private ready = false
   private disposed = false
   private lastCrashAt: number | null = null
+  private givenUp = false
+  /** A listen request is out and its transcript/error has not come back yet. */
+  private busy = false
 
   constructor(
     private readonly start: () => ProcLike,
@@ -59,15 +64,34 @@ export class VoiceClient {
     return this.ready
   }
 
-  listen(): void {
-    if (!this.ready || !this.proc) return
+  get hasGivenUp(): boolean {
+    return this.givenUp
+  }
+
+  /** Starts one recording. False (and nothing sent) when not ready or already recording. */
+  listen(): boolean {
+    if (!this.ready || !this.proc || this.busy) return false
+    this.busy = true
     this.proc.write('{"cmd":"listen"}\n')
+    return true
+  }
+
+  /** Manual restart (tray): forget recent crashes and start a fresh process. */
+  retry(): void {
+    if (this.disposed) return
+    const old = this.proc
+    this.proc = null // its exit and lines are ignored from here on
+    old?.kill()
+    this.lastCrashAt = null
+    this.givenUp = false
+    this.spawnProc()
   }
 
   dispose(): void {
     if (this.disposed) return
     this.disposed = true
     this.ready = false
+    this.busy = false
     const p = this.proc
     this.proc = null
     if (!p) return
@@ -83,11 +107,13 @@ export class VoiceClient {
     const p = this.start()
     this.proc = p
     this.ready = false
+    this.busy = false
     p.onLine((line) => {
       if (this.proc !== p) return
       const ev = parseEvent(line)
       if (!ev) return
       if (ev.type === 'ready') this.ready = true
+      if (ev.type === 'transcript' || ev.type === 'error') this.busy = false
       this.onEvent(ev)
     })
     p.onExit(() => {
@@ -101,9 +127,15 @@ export class VoiceClient {
     const recent = this.lastCrashAt !== null && now - this.lastCrashAt < RESTART_WINDOW_MS
     this.lastCrashAt = now
     this.ready = false
+    this.busy = false
     this.proc = null
+    if (recent) {
+      this.givenUp = true
+      this.onEvent({ type: 'gaveUp' })
+      return
+    }
     this.onEvent({ type: 'crashed' })
-    if (!recent && !this.disposed) this.spawnProc()
+    if (!this.disposed) this.spawnProc()
   }
 }
 

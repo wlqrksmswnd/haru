@@ -23,9 +23,13 @@ export const DEFAULT_MEMORY: Memory = { lastProject: null, approvedCommands: {} 
 
 export class JsonStore<T extends object> {
   private data: T
+  /** Why the existing file could not be used (null when it loaded or did not exist). */
+  loadError: string | null = null
+  /** Where the unreadable original was moved to (null if nothing was moved). */
+  backupPath: string | null = null
 
   constructor(
-    private readonly file: string,
+    readonly file: string,
     defaults: T
   ) {
     this.data = { ...structuredClone(defaults), ...this.load() }
@@ -37,6 +41,11 @@ export class JsonStore<T extends object> {
 
   update(fn: (t: T) => void): void {
     fn(this.data)
+    if (this.loadError && !this.backupPath) {
+      // The bad original could not be moved aside; never overwrite the user's only copy.
+      console.error(`[haru] not saving ${this.file}: original is unreadable and was not backed up`)
+      return
+    }
     fs.mkdirSync(path.dirname(this.file), { recursive: true })
     const tmp = `${this.file}.tmp`
     fs.writeFileSync(tmp, JSON.stringify(this.data, null, 2), 'utf8')
@@ -44,13 +53,32 @@ export class JsonStore<T extends object> {
   }
 
   private load(): Partial<T> {
+    let text: string
     try {
-      const parsed: unknown = JSON.parse(fs.readFileSync(this.file, 'utf8'))
-      return parsed && typeof parsed === 'object' && !Array.isArray(parsed)
-        ? (parsed as Partial<T>)
-        : {}
-    } catch {
+      text = fs.readFileSync(this.file, 'utf8')
+    } catch (e) {
+      if ((e as NodeJS.ErrnoException).code === 'ENOENT') return {}
+      this.loadError = e instanceof Error ? e.message : String(e)
+      return {} // unreadable but present: leave it alone (no backup → update() won't write)
+    }
+    try {
+      const parsed: unknown = JSON.parse(text.replace(/^﻿/, ''))
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) return parsed as Partial<T>
+      throw new Error('top-level value is not an object')
+    } catch (e) {
+      this.loadError = e instanceof Error ? e.message : String(e)
+      this.moveAside()
       return {}
+    }
+  }
+
+  private moveAside(): void {
+    const dest = `${this.file}.bad-${Date.now()}`
+    try {
+      fs.renameSync(this.file, dest)
+      this.backupPath = dest
+    } catch (e) {
+      console.error(`[haru] could not back up unreadable ${this.file}:`, e)
     }
   }
 }

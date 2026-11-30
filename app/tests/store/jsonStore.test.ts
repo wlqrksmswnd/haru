@@ -28,6 +28,47 @@ test('returns defaults for corrupt file', () => {
   expect(new JsonStore(f, DEFAULT_MEMORY).get()).toEqual(DEFAULT_MEMORY)
 })
 
+test('file with a UTF-8 BOM (Notepad) loads', () => {
+  const f = path.join(dir, 'c.json')
+  fs.writeFileSync(f, '\uFEFF' + JSON.stringify({ hotkey: 'Alt+H' }), 'utf8')
+  const s = new JsonStore(f, DEFAULT_CONFIG('C:/Users/me'))
+  expect(s.get().hotkey).toBe('Alt+H')
+  expect(s.loadError).toBeNull()
+})
+
+test('invalid JSON is moved aside to <name>.bad-<timestamp>, defaults used, loadError set', () => {
+  const f = path.join(dir, 'config.json')
+  // a hand-edited Windows path with an unescaped backslash: {"projectRoots": ["C:\Users"]}
+  const broken = '{"projectRoots": ["C:\\Users"]}'
+  fs.writeFileSync(f, broken)
+  const s = new JsonStore(f, DEFAULT_CONFIG('C:/Users/me'))
+  expect(s.get().projectRoots).toEqual([path.join('C:/Users/me', 'Desktop')])
+  expect(s.loadError).not.toBeNull()
+  const bad = fs.readdirSync(dir).filter((n) => n.startsWith('config.json.bad-'))
+  expect(bad).toHaveLength(1)
+  expect(s.backupPath).toBe(path.join(dir, bad[0]))
+  expect(fs.readFileSync(path.join(dir, bad[0]), 'utf8')).toBe(broken)
+  expect(fs.existsSync(f)).toBe(false)
+  // writing now cannot destroy the user's original
+  s.update(() => {})
+  expect(fs.readFileSync(path.join(dir, bad[0]), 'utf8')).toBe(broken)
+})
+
+test.each(['[1,2]', 'null', '"x"'])('non-object JSON %s is treated as bad too', (content) => {
+  const f = path.join(dir, 'm.json')
+  fs.writeFileSync(f, content)
+  const s = new JsonStore(f, DEFAULT_MEMORY)
+  expect(s.get()).toEqual(DEFAULT_MEMORY)
+  expect(s.loadError).not.toBeNull()
+  expect(fs.readdirSync(dir).some((n) => n.startsWith('m.json.bad-'))).toBe(true)
+})
+
+test('missing file is not an error', () => {
+  const s = new JsonStore(path.join(dir, 'none.json'), DEFAULT_MEMORY)
+  expect(s.loadError).toBeNull()
+  expect(s.backupPath).toBeNull()
+})
+
 test('update persists immediately, creating parent dir, and reloads', () => {
   const f = path.join(dir, 'sub', 'm.json')
   const s = new JsonStore(f, DEFAULT_MEMORY)

@@ -51,6 +51,7 @@ let voice: VoiceClient | null = null
 let orchestrator: Orchestrator | null = null
 
 const bubble = (text: string): Presentation => ({ kind: 'bubble', text })
+const VOICE_GAVE_UP = "음성 인식을 켤 수 없어요. 트레이에서 '음성 다시 켜기'를 눌러 주세요"
 
 /** Send to the overlay, waiting for the page if it is still loading. */
 function send(channel: string, payload: unknown): void {
@@ -100,8 +101,18 @@ function start(): void {
     path.join(userData, 'config.json'),
     DEFAULT_CONFIG(app.getPath('home'))
   )
-  config.update(() => {}) // write defaults on first run so the user can edit them
-  tray = createTray(() => void changeCharacter(config))
+  // Write defaults on first run so the user can edit them. A file that failed to parse has
+  // already been moved to config.json.bad-<time>; if that move failed, update() writes nothing.
+  config.update(() => {})
+  tray = createTray({
+    onChangeCharacter: () => void changeCharacter(config),
+    onRetryVoice: () => {
+      if (!voice) return
+      voice.retry()
+      notify(bubble('음성 인식을 다시 켜는 중이에요'))
+      setState('idle')
+    }
+  })
   const memory = new JsonStore<Memory>(path.join(userData, 'memory.json'), DEFAULT_MEMORY)
 
   protocol.handle(CHARACTER_SCHEME, () => {
@@ -140,6 +151,9 @@ function start(): void {
   })
   orchestrator = orch
 
+  const storeWarnings = [config, memory].map(storeWarning).filter((w) => w !== null)
+  if (storeWarnings.length) notify(bubble(storeWarnings.join(' / ')))
+
   const onVoice = (e: VoiceEvent): void => {
     switch (e.type) {
       case 'ready':
@@ -156,6 +170,9 @@ function start(): void {
         return setState('idle')
       case 'crashed':
         notify(bubble('음성 인식이 멈춰서 다시 켜는 중이에요'))
+        return setState('idle')
+      case 'gaveUp':
+        notify(bubble(VOICE_GAVE_UP))
         return setState('idle')
     }
   }
@@ -175,8 +192,9 @@ function start(): void {
   // Last, so a bad hotkey in config.json can never keep the rest of the app from starting.
   const hotkey = config.get().hotkey
   const registered = registerHotkey(globalShortcut.register.bind(globalShortcut), hotkey, () => {
+    if (voice?.hasGivenUp) return notify(bubble(VOICE_GAVE_UP))
     if (!voice?.isReady) return notify(bubble('준비 중이에요'))
-    voice.listen()
+    if (!voice.listen()) return notify(bubble('듣고 있어요'))
     setState('listening')
   })
   if (!registered) {
@@ -185,15 +203,25 @@ function start(): void {
   }
 }
 
-/** Tray with 종료 always; the character item only once config is loaded. */
-function createTray(onChangeCharacter?: () => void): Tray {
+/** Bubble text for a store whose file could not be read, or null when it loaded fine. */
+function storeWarning(store: JsonStore<object>): string | null {
+  if (!store.loadError) return null
+  const name = path.basename(store.file)
+  return store.backupPath
+    ? `${name}을 읽지 못해 기본값을 쓰고 있어요 (원본은 ${path.basename(store.backupPath)}로 보관)`
+    : `${name}을 읽지 못해 기본값을 쓰고 있어요 (원본은 그대로 두고 저장하지 않아요)`
+}
+
+/** Tray with 종료 always; the other items only once startup got far enough to use them. */
+function createTray(items?: { onChangeCharacter: () => void; onRetryVoice: () => void }): Tray {
   const t = new Tray(icon)
   t.setToolTip('Haru')
   t.setContextMenu(
     Menu.buildFromTemplate([
-      ...(onChangeCharacter
+      ...(items
         ? [
-            { label: '캐릭터 이미지 바꾸기', click: onChangeCharacter },
+            { label: '캐릭터 이미지 바꾸기', click: items.onChangeCharacter },
+            { label: '음성 다시 켜기', click: items.onRetryVoice },
             { type: 'separator' as const }
           ]
         : []),

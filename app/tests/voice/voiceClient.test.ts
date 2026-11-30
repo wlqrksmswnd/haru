@@ -88,7 +88,7 @@ test('malformed line is ignored, not thrown', () => {
   expect(events).toEqual([])
 })
 
-test('unexpected exit emits crashed and restarts once; second crash within 60s does not restart', () => {
+test('unexpected exit emits crashed and restarts once; second crash within 60s emits gaveUp', () => {
   const { procs, events, client, clock } = setup()
   procs[0].emit('{"type":"ready","device":"cuda"}')
   clock.t = 10_000
@@ -96,13 +96,97 @@ test('unexpected exit emits crashed and restarts once; second crash within 60s d
   expect(events.filter((e) => e.type === 'crashed')).toHaveLength(1)
   expect(procs).toHaveLength(2)
   expect(client.isReady).toBe(false)
+  expect(client.hasGivenUp).toBe(false)
 
   procs[1].emit('{"type":"ready","device":"cuda"}')
   expect(client.isReady).toBe(true)
   clock.t = 10_000 + 59_000
   procs[1].exit(1)
-  expect(events.filter((e) => e.type === 'crashed')).toHaveLength(2)
+  // I2: the second crash is reported as gaveUp, not as another "restarting" crash
+  expect(events.filter((e) => e.type === 'crashed')).toHaveLength(1)
+  expect(events.at(-1)).toEqual({ type: 'gaveUp' })
+  expect(client.hasGivenUp).toBe(true)
+  expect(client.isReady).toBe(false)
   expect(procs).toHaveLength(2)
+})
+
+test('retry() after giving up respawns and resets the crash window', () => {
+  const { procs, events, client, clock } = setup()
+  clock.t = 10_000
+  procs[0].exit(1)
+  procs[1].exit(1) // gave up
+  expect(client.hasGivenUp).toBe(true)
+  clock.t = 20_000
+  client.retry()
+  expect(procs).toHaveLength(3)
+  expect(client.hasGivenUp).toBe(false)
+  procs[2].emit('{"type":"ready","device":"cuda"}')
+  expect(client.isReady).toBe(true)
+  // a crash right after retry restarts again instead of giving up
+  procs[2].exit(1)
+  expect(events.at(-1)).toEqual({ type: 'crashed' })
+  expect(procs).toHaveLength(4)
+})
+
+test('retry() while running replaces the process; the old one is ignored', () => {
+  const { procs, events, client } = setup()
+  procs[0].emit('{"type":"ready","device":"cuda"}')
+  client.retry()
+  expect(procs[0].killed).toBe(true)
+  expect(procs).toHaveLength(2)
+  expect(client.isReady).toBe(false)
+  events.length = 0
+  procs[0].emit('{"type":"transcript","text":"old"}')
+  procs[0].exit(1)
+  expect(events).toEqual([])
+  expect(procs).toHaveLength(2)
+})
+
+test('retry() after dispose does nothing', () => {
+  const { procs, client } = setup()
+  client.dispose()
+  client.retry()
+  expect(procs).toHaveLength(1)
+})
+
+function readyClient() {
+  const s = setup()
+  s.procs[0].emit('{"type":"ready","device":"cuda"}')
+  return s
+}
+
+test('listen() returns false and writes nothing while a recording is in progress', () => {
+  const { procs, client } = readyClient()
+  expect(client.listen()).toBe(true)
+  expect(client.listen()).toBe(false)
+  expect(procs[0].written).toHaveLength(1)
+})
+
+test.each([
+  ['transcript', '{"type":"transcript","text":"하이"}'],
+  ['error', '{"type":"error","message":"mic"}']
+])('busy clears on %s', (_, line) => {
+  const { procs, client } = readyClient()
+  client.listen()
+  procs[0].emit(line)
+  expect(client.listen()).toBe(true)
+  expect(procs[0].written).toHaveLength(2)
+})
+
+test('busy clears on crash (new process) and on retry', () => {
+  const { procs, client } = readyClient()
+  client.listen()
+  procs[0].exit(1)
+  procs[1].emit('{"type":"ready","device":"cuda"}')
+  expect(client.listen()).toBe(true)
+  client.retry()
+  procs[2].emit('{"type":"ready","device":"cuda"}')
+  expect(client.listen()).toBe(true)
+})
+
+test('listen() returns false when not ready', () => {
+  const { client } = setup()
+  expect(client.listen()).toBe(false)
 })
 
 test('a crash more than 60s after the previous one restarts again', () => {
