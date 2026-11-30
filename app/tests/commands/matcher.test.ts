@@ -1,0 +1,26 @@
+import { expect, test } from 'vitest'
+import { matchIntent } from '../../src/main/commands/matcher'
+
+test.each([
+  ['디스코드 켜줘', { kind: 'launchApp', app: '디스코드' }],
+  ['크롬 실행해줘.', { kind: 'launchApp', app: '크롬' }],
+  ['3000번 포트 쓰고 있어?', { kind: 'checkPort', port: 3000 }],
+  ['삼천번 포트 확인해줘', { kind: 'checkPort', port: 3000 }],
+  ['포트 5173 확인', { kind: 'checkPort', port: 5173 }],
+  ['3000번 포트 꺼줘', { kind: 'killPort', port: 3000 }],
+  ['path mix 프로젝트 열어줘', { kind: 'openProject', project: 'path mix' }],
+  ['프로젝트 열어줘', { kind: 'openProject' }],
+  ['서버 켜줘', { kind: 'startServer' }],
+  ['북담 서버 켜줘', { kind: 'startServer', project: '북담' }],
+  ['서버 꺼줘', { kind: 'stopServer' }],
+  ['서버 다시 켜줘', { kind: 'restartServer' }],
+  ['서버 재시작해줘', { kind: 'restartServer' }],
+  ['로그 보여줘', { kind: 'showLogs' }],
+  ['응', { kind: 'confirm', yes: true }],
+  ['어 그래', { kind: 'confirm', yes: true }],
+  ['아니', { kind: 'confirm', yes: false }],
+  ['취소해', { kind: 'confirm', yes: false }]
+])('%s', (text, intent) => expect(matchIntent(text)).toEqual(intent))
+
+test('unknown sentence → null', () => expect(matchIntent('오늘 날씨 어때')).toBeNull())
+test('empty → null', () => expect(matchIntent('  ')).toBeNull())
