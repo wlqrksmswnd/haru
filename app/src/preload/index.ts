@@ -1,22 +1,19 @@
-import { contextBridge } from 'electron'
-import { electronAPI } from '@electron-toolkit/preload'
+import { contextBridge, ipcRenderer } from 'electron'
+import type { Presentation } from '../main/commands/types'
+import type { HaruState } from '../main/orchestrator'
 
-// Custom APIs for renderer
-const api = {}
-
-// Use `contextBridge` APIs to expose Electron APIs to
-// renderer only if context isolation is enabled, otherwise
-// just add to the DOM global.
-if (process.contextIsolated) {
-  try {
-    contextBridge.exposeInMainWorld('electron', electronAPI)
-    contextBridge.exposeInMainWorld('api', api)
-  } catch (error) {
-    console.error(error)
-  }
-} else {
-  // @ts-ignore (define in dts)
-  window.electron = electronAPI
-  // @ts-ignore (define in dts)
-  window.api = api
+const haru = {
+  onPresent: (cb: (p: Presentation) => void): void => {
+    ipcRenderer.on('haru:present', (_e, p: Presentation) => cb(p))
+  },
+  onState: (cb: (s: HaruState) => void): void => {
+    ipcRenderer.on('haru:state', (_e, s: HaruState) => cb(s))
+  },
+  onCharacter: (cb: (url: string) => void): void => {
+    ipcRenderer.on('haru:character', (_e, url: string) => cb(url))
+  },
+  action: (id: 'yes' | 'no'): void => ipcRenderer.send('haru:action', id),
+  setInteractive: (on: boolean): void => ipcRenderer.send('haru:interactive', on)
 }
+
+contextBridge.exposeInMainWorld('haru', haru)

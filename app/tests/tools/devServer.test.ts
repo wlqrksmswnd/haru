@@ -234,6 +234,47 @@ test('logs returns card with last n lines, ANSI stripped, ring buffer of 500', a
   expect(all.present.rows[0].value).toBe('line 101')
 })
 
+test('stopAll kills every running tree, stays quiet on exit, and continues past failures', async () => {
+  const other = { name: 'Other', path: 'C:\\proj\\other' }
+  const children: FakeChild[] = []
+  const mem: Memory = {
+    lastProject: null,
+    approvedCommands: { [project.path]: ['npm run dev'], [other.path]: ['npm run dev'] }
+  }
+  const exec = fakeExec((_file, args) => (args[1] === '1000' ? { code: 1, stderr: 'denied' } : {}))
+  const notes: Presentation[] = []
+  const mgr = new DevServerManager(
+    () => {
+      const c = new FakeChild(1000 + children.length)
+      children.push(c)
+      return c
+    },
+    exec,
+    { get: () => mem, update: () => {} } as never,
+    (p) => notes.push(p),
+    () => ({ scripts: { dev: 'vite' } })
+  )
+  await mgr.start(project)
+  await mgr.start(other)
+  const errSpy = vi.spyOn(console, 'error').mockImplementation(() => {})
+  await mgr.stopAll()
+  expect(errSpy).toHaveBeenCalledTimes(1)
+  errSpy.mockRestore()
+  expect(exec.calls).toEqual([
+    { file: 'taskkill', args: ['/PID', '1000', '/T', '/F'] },
+    { file: 'taskkill', args: ['/PID', '1001', '/T', '/F'] }
+  ])
+  children.forEach((c) => c.exit(1))
+  expect(notes).toEqual([])
+  expect(text(await mgr.stop(other))).toBe('Other 켜진 서버가 없어요')
+})
+
+test('stopAll with nothing running does nothing', async () => {
+  const { mgr, exec } = setup()
+  await mgr.stopAll()
+  expect(exec.calls).toEqual([])
+})
+
 test('logs stay available after exit; none -> bubble', async () => {
   const { mgr, children } = setup({ approved: true })
   expect(text(mgr.logs(project))).toBe('Path Mix 로그가 아직 없어요')

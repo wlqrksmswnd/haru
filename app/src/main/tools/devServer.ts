@@ -122,6 +122,19 @@ export class DevServerManager {
     return this.start(project)
   }
 
+  /** Kill every Haru-owned server (used on quit). Failures are logged, not thrown. */
+  async stopAll(): Promise<void> {
+    const entries = [...this.running.values()]
+    this.running.clear()
+    entries.forEach((e) => (e.stopping = true))
+    const results = await Promise.allSettled(
+      entries.map((e) => killProcessTree(this.exec, e.child.pid))
+    )
+    for (const r of results) {
+      if (r.status === 'rejected') console.error('[haru] failed to stop dev server:', r.reason)
+    }
+  }
+
   logs(project: Project, n = DEFAULT_LOG_LINES): ToolOutcome {
     const lines = this.logBuffers.get(project.path)
     if (!lines || lines.length === 0) return say(`${project.name} 로그가 아직 없어요`)
