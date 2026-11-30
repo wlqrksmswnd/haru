@@ -17,9 +17,13 @@ function withProject<K extends 'startServer' | 'stopServer' | 'restartServer' | 
 }
 
 function matchPort(t: string): Intent | null {
-  const m = t.match(/(\S+?)\s*번?\s*포트/) ?? t.match(/포트\s*(\S+)/)
-  if (!m) return null
-  const port = parseKoreanNumber(m[1])
+  const candidates = [t.match(/(\S+?)\s*번?\s*포트/)?.[1], t.match(/포트\s*(\S+)/)?.[1]]
+  let port: number | null = null
+  for (const c of candidates) {
+    if (c === undefined) continue
+    port = parseKoreanNumber(c)
+    if (port !== null) break
+  }
   if (port === null) return null
   return /(꺼|종료|죽|끝)/.test(t) ? { kind: 'killPort', port } : { kind: 'checkPort', port }
 }
@@ -44,8 +48,8 @@ export function matchIntent(text: string): Intent | null {
     if (/(켜|실행|시작)/.test(t)) return withProject('startServer', project)
   }
 
-  const logs = t.match(/^(?:(.*?)\s*)로그/)
-  if (logs) return withProject('showLogs', logs[1])
+  const logs = t.match(/^(?:(.*?)\s+)?로그(?:\s*(?:보여|보기|확인|줘|열어)|$)/)
+  if (logs) return withProject('showLogs', logs[1]?.replace(/\s*서버$/, ''))
 
   const project = t.match(/^(?:(.+?)\s+)?프로젝트\s*열/)
   if (project) return withProject('openProject', project[1])

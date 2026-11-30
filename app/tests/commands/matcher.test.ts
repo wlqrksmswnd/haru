@@ -19,7 +19,16 @@ test.each([
   ['응', { kind: 'confirm', yes: true }],
   ['어 그래', { kind: 'confirm', yes: true }],
   ['아니', { kind: 'confirm', yes: false }],
-  ['취소해', { kind: 'confirm', yes: false }]
+  ['취소해', { kind: 'confirm', yes: false }],
+  ['프로그램 켜줘', { kind: 'launchApp', app: '프로그램' }],
+  ['프로그램 실행해줘', { kind: 'launchApp', app: '프로그램' }],
+  ['블로그 켜줘', { kind: 'launchApp', app: '블로그' }],
+  ['로그인 창 켜줘', { kind: 'launchApp', app: '로그인 창' }],
+  ['크롬 로그인 켜줘', { kind: 'launchApp', app: '크롬 로그인' }],
+  ['서버 로그 보여줘', { kind: 'showLogs' }],
+  ['북담 서버 로그 보여줘', { kind: 'showLogs', project: '북담' }],
+  ['지금 포트 3000 쓰는 거 있어', { kind: 'checkPort', port: 3000 }],
+  ['서버 포트 3000 꺼줘', { kind: 'killPort', port: 3000 }]
 ])('%s', (text, intent) => expect(matchIntent(text)).toEqual(intent))
 
 test('unknown sentence → null', () => expect(matchIntent('오늘 날씨 어때')).toBeNull())
