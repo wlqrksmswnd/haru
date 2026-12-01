@@ -1,5 +1,5 @@
 import { contextBridge, ipcRenderer } from 'electron'
-import type { ActionId, Presentation } from '../main/commands/types'
+import type { ActionId, LogMessage, Presentation } from '../main/commands/types'
 import type { HaruState } from '../main/orchestrator'
 
 const haru = {
@@ -11,6 +11,9 @@ const haru = {
   },
   onCharacter: (cb: (url: string) => void): void => {
     ipcRenderer.on('haru:character', (_e, url: string) => cb(url))
+  },
+  onLogs: (cb: (m: LogMessage) => void): void => {
+    ipcRenderer.on('haru:logs', (_e, m: LogMessage) => cb(m))
   },
   action: (id: ActionId): void => ipcRenderer.send('haru:action', id),
   setInteractive: (on: boolean): void => ipcRenderer.send('haru:interactive', on)

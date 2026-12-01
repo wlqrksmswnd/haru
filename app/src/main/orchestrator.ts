@@ -18,7 +18,9 @@ export type Deps = {
   killPort: (p: number) => Promise<ToolOutcome>
   resolveProject: (spoken?: string) => Promise<Resolution>
   openProject: (p: Project) => Promise<ToolOutcome>
-  servers: Pick<DevServerManager, 'start' | 'stop' | 'restart' | 'logs'>
+  servers: Pick<DevServerManager, 'start' | 'stop' | 'restart'>
+  /** Opens the log window for the project (or says there is nothing to show). */
+  showLogs: (p: Project) => ToolOutcome
   rememberProject: (p: Project) => void
   present: (p: Presentation) => void
   setState: (s: HaruState) => void
@@ -157,7 +159,7 @@ export class Orchestrator {
           case 'restartServer':
             return this.outcome(await d.servers.restart(p))
           case 'showLogs':
-            return this.outcome(d.servers.logs(p))
+            return this.outcome(d.showLogs(p))
         }
       }
     }

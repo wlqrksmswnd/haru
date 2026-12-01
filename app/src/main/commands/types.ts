@@ -31,4 +31,9 @@ export type PendingAction = {
   run: () => Promise<Presentation>
   choices?: (() => Promise<Presentation>)[]
 }
-export type ToolOutcome = { present: Presentation } | { confirm: PendingAction }
+/** Main → log window: the whole buffer once, then live updates. */
+export type LogMessage =
+  | { kind: 'init'; title: string; lines: string[] }
+  | { kind: 'reset' }
+  | { kind: 'line'; line: string }
+export type ToolOutcome ={ present: Presentation } | { confirm: PendingAction }

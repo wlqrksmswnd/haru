@@ -20,9 +20,9 @@ function setup(over: Partial<Deps> = {}, intent: Intent | null = null) {
     servers: {
       start: ok('started'),
       stop: ok('stopped'),
-      restart: ok('restarted'),
-      logs: vi.fn((): ToolOutcome => ({ present: bubble('logs') }))
+      restart: ok('restarted')
     },
+    showLogs: vi.fn((): ToolOutcome => ({ present: bubble('logs') })),
     rememberProject: vi.fn(),
     present: (p) => presented.push(p),
     setState: (s) => states.push(s),
@@ -148,7 +148,7 @@ test('successful project intents call rememberProject and the matching tool', as
     ['startServer', (d: Deps) => d.servers.start, 'started'],
     ['stopServer', (d: Deps) => d.servers.stop, 'stopped'],
     ['restartServer', (d: Deps) => d.servers.restart, 'restarted'],
-    ['showLogs', (d: Deps) => d.servers.logs, 'logs']
+    ['showLogs', (d: Deps) => d.showLogs, 'logs']
   ] as const
   for (const [kind, pick, text] of cases) {
     const { deps, presented, orch } = setup({}, { kind, project: '블로그' })

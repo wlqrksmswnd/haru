@@ -14,8 +14,10 @@ export type ChildLike = {
 }
 export type Spawner = (cmd: string, cwd: string) => ChildLike
 
-const LOG_LIMIT = 500
-const DEFAULT_LOG_LINES = 20
+const LOG_LIMIT = 2000
+/** 'reset' = a new run started, so earlier lines belong to the previous run. */
+export type LogEvent = { kind: 'reset' } | { kind: 'line'; line: string }
+export type LogListener = (projectPath: string, e: LogEvent) => void
 // eslint-disable-next-line no-control-regex
 const ANSI = /\x1b\[[0-9;?]*[ -/]*[@-~]/g
 
@@ -91,6 +93,7 @@ const say = (text: string): ToolOutcome => ({ present: bubble(text) })
 export class DevServerManager {
   private running = new Map<string, Running>()
   private logBuffers = new Map<string, string[]>()
+  private logListeners = new Set<LogListener>()
 
   constructor(
     private readonly spawnFn: Spawner,
@@ -199,21 +202,26 @@ export class DevServerManager {
     }
   }
 
-  logs(project: Project, n = DEFAULT_LOG_LINES): ToolOutcome {
+  /** Lines of the latest run (kept after it exits), or null if it never ran. */
+  logLines(project: Project): string[] | null {
     const lines = this.logBuffers.get(project.path)
-    if (!lines || lines.length === 0) return say(`${project.name} 로그가 아직 없어요`)
-    return {
-      present: {
-        kind: 'card',
-        title: `${project.name} 로그`,
-        rows: lines.slice(-n).map((value) => ({ label: '', value }))
-      }
-    }
+    return lines ? [...lines] : null
+  }
+
+  /** Live log events for every project; returns an unsubscribe function. */
+  onLog(cb: LogListener): () => void {
+    this.logListeners.add(cb)
+    return () => void this.logListeners.delete(cb)
+  }
+
+  private emitLog(projectPath: string, e: LogEvent): void {
+    this.logListeners.forEach((cb) => cb(projectPath, e))
   }
 
   private launch(project: Project, cmd: string): string {
     const logs: string[] = []
     this.logBuffers.set(project.path, logs)
+    this.emitLog(project.path, { kind: 'reset' })
     const child = this.spawnFn(cmd, project.path)
     if (child.pid === undefined) return '서버를 시작하지 못했어요'
     const entry: Running = { child, pid: child.pid, stopping: false }
@@ -224,6 +232,7 @@ export class DevServerManager {
       const line = raw.replace(ANSI, '')
       logs.push(line)
       if (logs.length > LOG_LIMIT) logs.shift()
+      this.emitLog(project.path, { kind: 'line', line })
       if (urlSeen) return
       const url = extractUrl(line)
       if (!url) return

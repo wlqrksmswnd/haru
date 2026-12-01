@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="ko">
+  <head>
+    <meta charset="UTF-8" />
+    <title>로그</title>
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'"
+    />
+    <link href="./logs.css" type="text/css" rel="stylesheet" />
+  </head>
+
+  <body>
+    <header>
+      <label><input id="wrap" type="checkbox" checked /> 줄바꿈</label>
+      <button id="bottom" type="button" hidden>맨 아래로 ↓</button>
+    </header>
+    <main id="log" tabindex="0"></main>
+
+    <script type="module" src="./logs.ts"></script>
+  </body>
+</html>
