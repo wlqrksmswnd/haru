@@ -44,7 +44,7 @@
 voice/
   requirements.txt              # + openwakeword==0.6.0, onnx
   haru_voice/wake.py            # Rechunker, WakeGate, OwwDetector, load_detector, save_clip
-  haru_voice/recorder.py        # MicBuffer: preroll 1.5초 보관, 감지기로 프레임 전달
+  haru_voice/recorder.py        # MicBuffer: preroll 약 2초 보관, 감지기로 프레임 전달
   haru_voice/server.py          # 이벤트 큐 + stdin 스레드, wake 명령, source 필드
   haru_voice/__main__.py        # 감지기 로드·연결
   haru_voice/train/record.py    # python -m haru_voice.train.record : 녹음 도우미
@@ -52,7 +52,7 @@ voice/
   haru_voice/train/export.py    # numpy MLP 가중치 → ONNX
   haru_voice/train/phrases.py   # 음성(negative) 녹음용 문장 목록
   models/haru_ya.onnx           # 커밋함
-  data/                         # .gitignore. positive/ negative/ ambient/ clips/
+  data/                         # .gitignore. positive/ negative/ command/ ambient/ clips/
   tests/test_wake.py, test_export.py, test_server.py(확장), test_recorder.py(확장)
 app/src/main/
   store/jsonStore.ts            # Config + wakeWordEnabled, wakeThreshold
@@ -236,8 +236,8 @@ def test_augment_keeps_length_and_range():
   - 출력 `{"type":"wake","score":float}` → 곧바로 `listening` → `transcript`.
   - `transcript`에 `"source":"hotkey"|"wake"` 추가.
   - 녹음 중(호출어·단축키 무관) 들어온 `listen`은 **버린다**(아무것도 출력 안 함). Electron이 이미 `busy`로 막지만 경쟁 상태를 Python에서도 막는다.
-- `MicBuffer(preroll_frames=50)` (1.5초), `begin(preroll_frames: int) -> list[np.ndarray]`(뒤쪽 n개만), `set_wake_sink(cb: Callable[[np.ndarray], None] | None)` — 듣지 않는 동안 push된 프레임을 sink에도 넘긴다. sink는 큐에 넣기만 하고 곧바로 돌아와야 한다(오디오 콜백 스레드).
-- `Recorder.record(preroll_frames: int = PREROLL_FRAMES) -> np.ndarray`. 상수 `HOTKEY_PREROLL_FRAMES = 16`(0.5초, 지금과 같음), `WAKE_PREROLL_FRAMES = 50`(1.5초: 받아쓰기에 "하루야"가 들어가게 해서 Electron이 2차 확인).
+- `MicBuffer(preroll_frames=67)` (약 2초. 최종 리뷰에서 50→67), `begin(preroll_frames: int) -> list[np.ndarray]`(뒤쪽 n개만), `set_wake_sink(cb: Callable[[np.ndarray], None] | None)` — 듣지 않는 동안 push된 프레임을 sink에도 넘긴다. sink는 큐에 넣기만 하고 곧바로 돌아와야 한다(오디오 콜백 스레드).
+- `Recorder.record(preroll_frames: int = PREROLL_FRAMES, wake: bool = False) -> np.ndarray`. 상수 `HOTKEY_PREROLL_FRAMES = 16`(0.5초, 지금과 같음), `WAKE_PREROLL_FRAMES = 67`(약 2초: 받아쓰기에 "하루야"가 들어가게 해서 Electron이 2차 확인). (최종 리뷰에서 추가) `wake=True`면 직전 소리를 `trim_wake_preroll`로 발동 지점에서 끝나는 말 덩어리(사이 무음 150ms까지 허용) + 앞 0.2초로 다듬고, 말 시작은 5프레임(150ms) 이상 이어진 소리로만 판단한다.
 - `run_server(stdin, stdout, recorder, transcriber, wake: WakeLoop | None = None)`.
   - 구조: stdin 읽기 스레드와 `WakeLoop` 스레드가 하나의 `queue.Queue`에 일을 넣고, 메인 스레드가 하나씩 처리한다. `_emit`은 lock으로 감싼다.
   - `class WakeLoop: __init__(detector: WakeDetector, gate: WakeGate, on_wake: Callable[[float], None], clock=time.monotonic); feed(frame); pause(); resume()` — `resume()`은 detector·Rechunker reset 후 재개. 메인 스레드는 녹음 전에 `pause()`, 인식이 끝나면 `resume()`.
