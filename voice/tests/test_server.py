@@ -372,6 +372,7 @@ def test_wake_cooldown_prevents_refire_after_recording():
     s = Server(wake=wake)
     s.send({"cmd": "wake", "enabled": True})
     s.wait_type("wakeStatus", state="on")
+    det.reset_event.clear()  # set_enabled(True)의 reset이 아니라 녹음 뒤 resume()의 reset을 기다린다
     wake.feed(chunk_frame())
     s.wait_type("transcript")
     assert det.reset_event.wait(TIMEOUT)
