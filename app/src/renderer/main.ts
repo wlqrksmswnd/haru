@@ -171,7 +171,6 @@ character.addEventListener('pointermove', (e) => {
   if (!press || dragging || e.pointerId !== press.id) return
   if (Math.hypot(e.screenX - press.x, e.screenY - press.y) < DRAG_THRESHOLD) return
   dragging = true
-  document.body.classList.add('dragging')
   clear() // panels would trail behind and could end up off screen
   window.haru.drag('start')
 })
@@ -180,7 +179,6 @@ function endPress(): void {
   press = null
   if (!dragging) return
   dragging = false
-  document.body.classList.remove('dragging')
   window.haru.drag('end')
   syncInteractive()
 }

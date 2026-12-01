@@ -255,15 +255,9 @@ body {
   text-decoration-color: rgb(42 111 219 / 35%);
 }
 
-/* ── 드래그 ── */
+/* ── 드래그 (커서 모양은 바꾸지 않는다) ── */
 .character {
-  cursor: grab;
   touch-action: none;
-}
-
-body.dragging,
-body.dragging .character {
-  cursor: grabbing;
 }
 
 /*
