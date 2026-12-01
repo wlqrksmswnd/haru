@@ -3,6 +3,8 @@ import pytest
 
 from haru_voice.recorder import (
     FRAME_SAMPLES,
+    HOTKEY_PREROLL_FRAMES,
+    WAKE_PREROLL_FRAMES,
     MicBuffer,
     collect,
     is_speech_finished,
@@ -36,6 +38,35 @@ def test_mic_buffer_keeps_only_recent_preroll_then_queues_while_listening():
     buf.end()
     buf.push(frame(7))  # 듣기 끝난 뒤에는 다시 preroll로
     assert [f[0] for f in buf.begin()] == [7]
+
+
+def test_begin_returns_last_n_preroll_frames():
+    b = MicBuffer(preroll_frames=50)
+    for i in range(60):
+        b.push(np.full(480, i, "float32"))
+    assert [f[0] for f in b.begin(16)] == list(range(44, 60))
+
+
+def test_default_buffer_keeps_wake_preroll():
+    b = MicBuffer()
+    for i in range(60):
+        b.push(np.full(480, i, "float32"))
+    assert [f[0] for f in b.begin(WAKE_PREROLL_FRAMES)] == list(range(10, 60))
+    assert HOTKEY_PREROLL_FRAMES == 16 and WAKE_PREROLL_FRAMES == 50
+
+
+def test_sink_gets_frames_only_while_not_listening():
+    b = MicBuffer(preroll_frames=5)
+    got = []
+    b.set_wake_sink(lambda f: got.append(f[0]))
+    b.push(frame(1))
+    b.begin(5)
+    b.push(frame(2))  # 듣는 중 → sink로 안 감
+    b.end()
+    b.push(frame(3))
+    b.set_wake_sink(None)
+    b.push(frame(4))
+    assert got == [1, 3]
 
 
 def test_collect_includes_preroll_in_audio():

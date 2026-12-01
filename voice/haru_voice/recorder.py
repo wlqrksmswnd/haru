@@ -1,8 +1,9 @@
 """마이크 녹음.
 
 마이크 스트림은 앱이 켜져 있는 동안 계속 열어 둔다. 단축키를 누를 때마다 장치를 새로
-열면 0.몇 초가 걸려 말 앞부분이 잘리기 때문이다. 듣지 않는 동안에는 최근 PREROLL_SECONDS
-만큼만 메모리에 남기고 버린다. 듣기 시작하면 그 직전 소리부터 녹음에 넣는다.
+열면 0.몇 초가 걸려 말 앞부분이 잘리기 때문이다. 듣지 않는 동안에는 최근 1.5초
+(WAKE_PREROLL_FRAMES)만 메모리에 남기고 버린다. 듣기 시작하면 그 직전 소리부터 녹음에 넣는다
+(단축키는 0.5초, 호출어는 "하루야"까지 들어가게 1.5초).
 """
 import queue
 import sys
@@ -21,6 +22,8 @@ MAX_SECONDS = 10
 START_TIMEOUT_SECONDS = 3
 PREROLL_SECONDS = 0.5
 PREROLL_FRAMES = int(PREROLL_SECONDS * 1000) // FRAME_MS
+HOTKEY_PREROLL_FRAMES = PREROLL_FRAMES  # 0.5초: 단축키 직후 말이 잘리지 않게
+WAKE_PREROLL_FRAMES = 50  # 1.5초: 받아쓰기에 "하루야"가 들어가게 해서 Electron이 2차 확인
 FRAME_WAIT_SECONDS = 1.0  # 이 시간 동안 프레임이 하나도 안 오면 마이크가 멈춘 것
 
 
@@ -38,24 +41,39 @@ def rms(frame: np.ndarray) -> float:
 
 
 class MicBuffer:
-    """오디오 콜백 스레드가 프레임을 넣고, 녹음 쪽이 꺼내 간다."""
+    """오디오 콜백 스레드가 프레임을 넣고, 녹음 쪽이 꺼내 간다.
 
-    def __init__(self, preroll_frames: int = PREROLL_FRAMES):
+    듣지 않는 동안 들어온 프레임은 호출어 sink에도 넘긴다. sink는 오디오 콜백 스레드에서
+    불리므로 큐에 넣기만 하고 곧바로 돌아와야 한다.
+    """
+
+    def __init__(self, preroll_frames: int = WAKE_PREROLL_FRAMES):
         self._lock = threading.Lock()
         self._preroll: deque[np.ndarray] = deque(maxlen=preroll_frames)
         self._queue: Optional[queue.Queue[np.ndarray]] = None
+        self._sink: Optional[Callable[[np.ndarray], None]] = None
+
+    def set_wake_sink(self, cb: Optional[Callable[[np.ndarray], None]]) -> None:
+        with self._lock:
+            self._sink = cb
 
     def push(self, frame: np.ndarray) -> None:
         with self._lock:
             if self._queue is not None:
                 self._queue.put(frame)
-            else:
-                self._preroll.append(frame)
+                return
+            self._preroll.append(frame)
+            # 락 안에서 부른다: begin() 뒤의 프레임이 sink로 새지 않게. sink는 막히지 않는다.
+            if self._sink is not None:
+                self._sink(frame)
 
-    def begin(self) -> list[np.ndarray]:
-        """듣기 시작: 직전 프레임들을 돌려주고, 이후 프레임은 next()로 받는다."""
+    def begin(self, preroll_frames: Optional[int] = None) -> list[np.ndarray]:
+        """듣기 시작: 직전 프레임 중 뒤쪽 preroll_frames개(None이면 전부)를 돌려주고,
+        이후 프레임은 next()로 받는다."""
         with self._lock:
             pre = list(self._preroll)
+            if preroll_frames is not None:
+                pre = pre[len(pre) - preroll_frames :] if preroll_frames > 0 else []
             self._preroll.clear()
             self._queue = queue.Queue()
             return pre
@@ -137,10 +155,13 @@ class Recorder:
         except Exception:
             pass
 
-    def record(self) -> np.ndarray:
+    def set_wake_sink(self, cb: Optional[Callable[[np.ndarray], None]]) -> None:
+        self._buffer.set_wake_sink(cb)
+
+    def record(self, preroll_frames: int = HOTKEY_PREROLL_FRAMES) -> np.ndarray:
         if self._stream is None or not self._stream.active:
             self._open()  # 실패하면 예외 → 서버가 error 줄로 보낸다
-        pre = self._buffer.begin()
+        pre = self._buffer.begin(preroll_frames)
         try:
             return collect(pre, lambda: self._buffer.next(FRAME_WAIT_SECONDS))
         except RuntimeError:
