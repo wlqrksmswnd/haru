@@ -18,11 +18,13 @@ const logClose = document.getElementById('log-close') as HTMLButtonElement
 
 let hideTimer: number | undefined
 let interactive = false
+let dragging = false
 
 character.src = defaultCharacter
 
 /** The window ignores the mouse except while the pointer is over the character or an open card. */
 function syncInteractive(): void {
+  if (dragging) return // keep receiving pointer events until the drag ends
   const on =
     character.matches(':hover') ||
     (!card.hidden && card.matches(':hover')) ||
@@ -148,3 +150,40 @@ window.haru.onState((s) => {
 window.haru.onCharacter((url) => {
   character.src = url
 })
+
+window.haru.onSide((s) => {
+  document.body.classList.toggle('open-right', s.h === 'right')
+  document.body.classList.toggle('open-down', s.v === 'down')
+})
+
+// ── Dragging the character moves the whole overlay (the main process follows the cursor). ──
+/** Movement below this many px is a click, not a drag. */
+const DRAG_THRESHOLD = 4
+let press: { id: number; x: number; y: number } | null = null
+
+character.addEventListener('pointerdown', (e) => {
+  if (e.button !== 0) return
+  press = { id: e.pointerId, x: e.screenX, y: e.screenY }
+  character.setPointerCapture(e.pointerId)
+})
+
+character.addEventListener('pointermove', (e) => {
+  if (!press || dragging || e.pointerId !== press.id) return
+  if (Math.hypot(e.screenX - press.x, e.screenY - press.y) < DRAG_THRESHOLD) return
+  dragging = true
+  document.body.classList.add('dragging')
+  clear() // panels would trail behind and could end up off screen
+  window.haru.drag('start')
+})
+
+function endPress(): void {
+  press = null
+  if (!dragging) return
+  dragging = false
+  document.body.classList.remove('dragging')
+  window.haru.drag('end')
+  syncInteractive()
+}
+character.addEventListener('pointerup', endPress)
+character.addEventListener('pointercancel', endPress)
+character.addEventListener('lostpointercapture', endPress)

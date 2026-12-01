@@ -20,7 +20,7 @@ import { foreground } from './context/foreground'
 import { registerHotkey } from './hotkey'
 import { listProjects, resolveProject } from './context/projects'
 import { Orchestrator, type HaruState } from './orchestrator'
-import { createOverlayWindow } from './overlayWindow'
+import { createOverlayWindow, initialLayout, OverlayMover } from './overlayWindow'
 import { realExec } from './shell'
 import {
   DEFAULT_CONFIG,
@@ -121,8 +121,25 @@ function start(): void {
     return net.fetch(pathToFileURL(file).toString())
   })
 
-  overlay = createOverlayWindow()
+  const layout = initialLayout(memory.get().characterPos)
+  const win = createOverlayWindow(layout)
+  overlay = win
   sendCharacter(config)
+  const mover = new OverlayMover(
+    win,
+    layout,
+    (side) => send('haru:side', side),
+    (pos) =>
+      memory.update((m) => {
+        m.characterPos = pos
+      })
+  )
+  send('haru:side', mover.side)
+  ipcMain.on('haru:drag', (e, phase: unknown) => {
+    if (e.sender !== win.webContents) return
+    if (phase === 'start') mover.start()
+    else if (phase === 'end') mover.end()
+  })
 
   const exec = realExec
   servers = new DevServerManager(realSpawner, exec, memory, notify, (dir) =>

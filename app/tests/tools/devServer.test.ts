@@ -53,6 +53,7 @@ function setup(opts: { approved?: boolean; pkg?: unknown | (() => unknown) } = {
   const exec = fakeExec()
   const mem: Memory = {
     lastProject: null,
+    characterPos: null,
     approvedCommands: opts.approved ? { [project.path]: ['npm run dev'] } : {}
   }
   const update = vi.fn((fn: (m: Memory) => void) => fn(mem))
@@ -201,7 +202,7 @@ test('stop kills process tree without exit notification', async () => {
 
 test('stop failure keeps server tracked', async () => {
   const failing = (async () => ({ stdout: '', stderr: 'denied', code: 1 })) as Exec
-  const mem: Memory = { lastProject: null, approvedCommands: { [project.path]: ['npm run dev'] } }
+  const mem: Memory = { lastProject: null, characterPos: null, approvedCommands: { [project.path]: ['npm run dev'] } }
   const mgr = new DevServerManager(
     () => new FakeChild(5),
     failing,
@@ -256,6 +257,7 @@ test('stopAll kills every running tree, stays quiet on exit, and continues past 
   const children: FakeChild[] = []
   const mem: Memory = {
     lastProject: null,
+    characterPos: null,
     approvedCommands: { [project.path]: ['npm run dev'], [other.path]: ['npm run dev'] }
   }
   const exec = fakeExec((_file, args) => (args[1] === '1000' ? { code: 1, stderr: 'denied' } : {}))
@@ -293,7 +295,7 @@ test('stopAll with nothing running does nothing', async () => {
 })
 
 function managerWith(spawn: Spawner, notes: Presentation[] = []): DevServerManager {
-  const mem: Memory = { lastProject: null, approvedCommands: { [project.path]: ['npm run dev'] } }
+  const mem: Memory = { lastProject: null, characterPos: null, approvedCommands: { [project.path]: ['npm run dev'] } }
   return new DevServerManager(
     spawn,
     fakeExec(),

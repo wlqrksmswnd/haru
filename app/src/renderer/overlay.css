@@ -254,3 +254,68 @@ body {
   text-decoration: underline;
   text-decoration-color: rgb(42 111 219 / 35%);
 }
+
+/* ── 드래그 ── */
+.character {
+  cursor: grab;
+  touch-action: none;
+}
+
+body.dragging,
+body.dragging .character {
+  cursor: grabbing;
+}
+
+/*
+ * ── 화면 가장자리에서 펼치는 방향 바꾸기 ──
+ * 기본: 캐릭터는 창의 오른쪽 아래, 말풍선은 위로, 카드·로그는 왼쪽으로 열린다.
+ * open-right: 캐릭터가 창의 왼쪽에 있고 카드·로그가 오른쪽으로 열린다.
+ * open-down: 캐릭터가 창의 위쪽에 있고 말풍선은 아래로, 카드·로그는 위쪽에 맞춰 열린다.
+ */
+body.open-right .character,
+body.open-right .bubble {
+  right: auto;
+  left: 8px;
+}
+
+body.open-right .bubble::after {
+  right: auto;
+  left: 60px;
+}
+
+body.open-right .card,
+body.open-right .logpanel {
+  right: auto;
+  left: 156px;
+}
+
+body.open-right .logpanel::after {
+  right: auto;
+  left: -10px;
+  border-left: 0;
+  border-right: 8px solid #f6a5c4;
+}
+
+body.open-down .character,
+body.open-down .card,
+body.open-down .logpanel {
+  bottom: auto;
+  top: 8px;
+}
+
+body.open-down .bubble {
+  bottom: auto;
+  top: 164px;
+}
+
+body.open-down .bubble::after {
+  bottom: auto;
+  top: -10px;
+  border-top: 0;
+  border-bottom: 8px solid #f6a5c4;
+}
+
+body.open-down .logpanel::after {
+  bottom: auto;
+  top: 56px;
+}

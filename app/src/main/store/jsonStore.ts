@@ -16,10 +16,15 @@ export const DEFAULT_CONFIG = (home: string): Config => ({
   shortcutDirs: defaultShortcutDirs()
 })
 
-/** projectPath -> approved commands */
-export type Memory = { lastProject: string | null; approvedCommands: Record<string, string[]> }
+export type Memory = {
+  lastProject: string | null
+  /** projectPath -> approved commands, most recently chosen first */
+  approvedCommands: Record<string, string[]>
+  /** Where the user dragged the character (its top-left, screen DIPs); null = default corner */
+  characterPos: { x: number; y: number } | null
+}
 
-export const DEFAULT_MEMORY: Memory = { lastProject: null, approvedCommands: {} }
+export const DEFAULT_MEMORY: Memory = { lastProject: null, approvedCommands: {}, characterPos: null }
 
 export class JsonStore<T extends object> {
   private data: T

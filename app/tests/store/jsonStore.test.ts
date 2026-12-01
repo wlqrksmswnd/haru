@@ -19,7 +19,7 @@ afterEach(() => {
 
 test('returns defaults for missing file', () => {
   const s = new JsonStore(path.join(dir, 'a.json'), DEFAULT_MEMORY)
-  expect(s.get()).toEqual({ lastProject: null, approvedCommands: {} })
+  expect(s.get()).toEqual({ lastProject: null, approvedCommands: {}, characterPos: null })
 })
 
 test('returns defaults for corrupt file', () => {
@@ -77,7 +77,11 @@ test('update persists immediately, creating parent dir, and reloads', () => {
     m.approvedCommands['C:/d/x'] = ['npm run dev']
   })
   const again = new JsonStore(f, DEFAULT_MEMORY).get()
-  expect(again).toEqual({ lastProject: 'C:/d/x', approvedCommands: { 'C:/d/x': ['npm run dev'] } })
+  expect(again).toEqual({
+    lastProject: 'C:/d/x',
+    approvedCommands: { 'C:/d/x': ['npm run dev'] },
+    characterPos: null
+  })
   expect(fs.existsSync(f + '.tmp')).toBe(false)
 })
 
