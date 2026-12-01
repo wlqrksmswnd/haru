@@ -108,6 +108,8 @@ def test_openwakeword_model_loads_exported_onnx(tmp_path):
 - [ ] **Step 6: CPU 측정(수동)** — 마이크에서 1280샘플씩 읽어 위 무작위 모델로 `predict`를 60초 돌리는 일회용 스크립트(커밋 안 함, 스크래치에 둠). 작업 관리자 또는 `psutil`로 프로세스 CPU 확인. Expected: 전체 CPU의 5% 이하. 결과 수치를 이 계획 문서 Task 1 아래에 한 줄로 적는다.
 - [ ] **Step 7: Commit** — `git add .gitignore voice && git commit -m "feat(voice): export small MLP wake word heads to ONNX for openWakeWord"`
 
+- 측정 (2026-12-02): CPU 약 0.5% (코어 16개 기준, 1코어 환산 8.4%). 마이크 대신 무작위 int16 잡음을 80ms 간격으로 60초(750청크) 넣어 `predict`만 측정.
+
 **실패 시:** openwakeword 설치·특징 모델 다운로드가 Windows에서 안 되거나, 직접 만든 ONNX를 `Model`이 읽지 못하거나, CPU가 5%를 크게 넘으면 다음 Task로 가지 말고 사용자에게 결과와 대안(예: `AudioFeatures`만 쓰고 분류기 추론은 onnxruntime으로 직접, 또는 다른 엔진)을 보고한다.
 
 ---

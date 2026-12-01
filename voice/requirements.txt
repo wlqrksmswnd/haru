@@ -4,3 +4,5 @@ numpy
 pytest
 nvidia-cublas-cu12
 nvidia-cudnn-cu12
+openwakeword==0.6.0
+onnx
