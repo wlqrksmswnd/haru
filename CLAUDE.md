@@ -1,0 +1,68 @@
+# CLAUDE.md
+
+This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
+
+## 프로젝트
+
+**하루(Haru)**는 Windows 11 화면 구석에 사는 캐릭터형 음성 비서다. 단축키(나중에는 호출어 "하루야")를 누르고 한국어로 말하면, 개발 잡일(앱 실행, 포트 확인·종료, VS Code로 프로젝트 열기, 개발 서버 켜기·끄기·로그)을 처리하고 캐릭터의 말풍선·카드·로그 패널로 결과를 보여준다. 목소리(TTS)는 없다. 사용자는 지금 한 명(개발자 본인)이지만 다른 사람도 불편 없이 쓸 수 있게 만든다.
+
+- 대화와 문서는 한국어로 쓴다.
+- Windows 11 전용. 셸 호출은 Windows PowerShell 5.1(`powershell.exe -NoProfile -NonInteractive`). WSL 비지원.
+- GPU: RTX 4050 Laptop(VRAM 6GB). 음성 모델은 GPU, 실패하면 CPU로 내려간다.
+
+## 로드맵과 계획 (규칙)
+
+**로드맵·설계·계획은 모두 `docs/superpowers/`에 있다.**
+- `docs/superpowers/specs/` = 설계 문서. `2026-12-01-haru-design.md`(전체 설계), `2026-12-02-haru-settings-design.md`(4~7단계 결정. 게임 모드는 이 문서가 앞 문서보다 우선)
+- `docs/superpowers/plans/` = 단계별 구현 계획. `2026-12-01-haru-core-loop.md`의 맨 위에 **전체 로드맵(1~7단계)**이 있다.
+
+**새 단계를 시작할 때는 로드맵과 관련 설계 문서를 먼저 읽고, 그 단계의 구체적인 계획을 `docs/superpowers/plans/YYYY-MM-DD-<주제>.md`로 새로 쓴 뒤 구현한다.** 설계 문서에 "(사용자 결정)"으로 적힌 것은 다시 묻거나 바꾸지 않는다.
+
+**작업 중 "나중에 하자"처럼 미룬 일이나 결정은 메모리가 아니라 로드맵의 해당 단계 아래에 `[추가] … (날짜)`로 적고 커밋한다.** 맞는 단계가 없으면 사용자와 상의해 단계를 정한다.
+
+현재 상태: 1단계(핵심 루프) 완료, main에 병합됨. 다음은 2단계(호출어).
+
+## 명령어
+
+앱(Electron, `app/`에서 실행):
+```powershell
+npm run dev          # 개발 실행 (electron-vite dev, 핫 리로드)
+npm test             # vitest 전체
+npx vitest run tests/tools/devServer.test.ts   # 파일 하나
+npx vitest run -t "logLines"                   # 테스트 이름으로
+npm run typecheck    # main/preload(tsconfig.node) + renderer(tsconfig.web)
+npx electron-vite build   # 번들만 (npm run build = typecheck + build)
+```
+`npm run lint`는 지금 줄바꿈(CRLF) 관련 경고가 수천 개 나와서 통과 기준으로 쓰지 않는다. 검증은 test + typecheck + build로 한다.
+
+음성(Python, `voice/`에서 실행. 가상환경은 `voice/.venv`):
+```powershell
+.venv\Scripts\python -m pytest tests -q
+.venv\Scripts\python -m haru_voice    # 수동 실행: {"cmd":"listen"} 한 줄 입력 후 말하기
+```
+
+## 구조 (여러 파일을 읽어야 보이는 큰 그림)
+
+**두 프로세스.** Electron 앱(`app/`)이 모든 판단·실행·표시를 맡고, 녹음·음성 인식은 Python 자식 프로세스(`voice/haru_voice`, faster-whisper)가 맡는다. 둘은 stdin/stdout **JSON Lines**로 통신한다. 입력 `{"cmd":"listen"|"shutdown"}`, 출력 `ready{device}` / `listening` / `transcript{text}` / `error{message}`. `app/src/main/voice/voiceClient.ts`가 `voice/.venv/Scripts/python.exe -m haru_voice`를 띄우고, 죽으면 재시작하며, 반복해서 죽으면 포기한다(트레이 "음성 다시 켜기"). 음성 폴더는 `HARU_VOICE_DIR` 환경 변수로 바꿀 수 있다.
+
+**마이크는 앱이 켜져 있는 동안 계속 열려 있다** (`voice/haru_voice/recorder.py`). 듣지 않는 동안 최근 0.5초만 보관하고, 듣기를 시작하면 그 직전 소리부터 녹음한다(단축키 직후 말이 잘리지 않게). 말 시작·끝 판단은 단축키 이후 프레임으로만 한다.
+
+**명령 흐름** (`app/src/main/`):
+`transcript` → `commands/matcher.ts`(규칙 기반 한국어 → `Intent`, 한글 숫자는 `koreanNumber.ts`) → `orchestrator.ts` → 도구(`tools/*`) → `ToolOutcome` → 오버레이.
+- `ToolOutcome`은 바로 보여줄 `present` 또는 확인이 필요한 `confirm`(`PendingAction`)이다. 확인 대기는 Orchestrator가 하나만 들고 있고, 30초(`CONFIRM_TTL_MS`)가 지나거나 다른 것이 화면에 뜨면 취소된다. **화면에 띄우는 것은 반드시 `orchestrator.notify()`를 거친다**(카드가 바뀌면 대기 중인 확인도 같이 버려지게).
+- 선택지 카드: `PendingAction.choices` + 버튼 id `pick:<i>` + 음성 "2번"(`Intent` `choose`).
+- 프로젝트 대상 결정(`context/projects.ts`): 말한 이름 > 앞에 있는 VS Code 창 제목 > 마지막 프로젝트.
+- 개발 서버(`tools/devServer.ts`): package.json에서 서버용 스크립트 후보를 골라 카드로 묻고, 고른 것을 `memory.json`의 `approvedCommands`에 최근 것이 앞에 오게 기억한다. 서버는 `powershell.exe`로 창 없이 띄우고 하루가 프로세스를 소유한다(끌 때 `taskkill /T /F`).
+
+**OS 호출은 모두 주입 가능한 `Exec`/`Spawner`를 거친다** (`shell.ts`). 단위 테스트는 가짜 exec로 돌고 실제 PowerShell을 부르지 않는다. 새 도구도 이 방식을 따른다.
+
+**오버레이** (`overlay.ts`, `overlayWindow.ts`, `renderer/`): 투명·항상 위·**포커스를 받지 않는**(`focusable: false`, `showInactive()`) 700×440 창이다. 평소에는 클릭이 통과하고, 캐릭터·카드·로그 패널 위에서만 렌더러가 `haru:interactive`로 마우스를 받는다. 캐릭터를 드래그하면 메인이 커서를 따라 창을 옮기고, 놓으면 `overlayLayout()`이 캐릭터를 작업 영역 안에 두고 패널이 열릴 방향(`Side`: 왼쪽/오른쪽, 위/아래)을 정한다. 위치는 `memory.json`의 `characterPos`에 저장한다. 표시 종류는 `Presentation`의 `bubble`(5초) / `card`(10초, 버튼이 있으면 30초) / `log`(마우스를 올려 두면 안 닫힘)이고, 새 표시가 이전 것을 바꾼다. 렌더러 ↔ 메인 IPC 채널은 `haru:*`이며 preload(`src/preload/index.ts`, 타입은 `index.d.ts`)에 모여 있다.
+
+**저장소**: `%APPDATA%\Haru\config.json`(사용자 설정: 단축키, 프로젝트 폴더, 캐릭터 이미지, 바로가기 폴더)과 `memory.json`(하루가 쌓는 것: 마지막 프로젝트, 승인한 스크립트, 캐릭터 위치). `store/jsonStore.ts`가 기본값 위에 파일 값을 덮어 읽어서 새 키는 자동으로 기본값을 갖는다. 깨진 파일은 `.bad-<시각>`으로 옮겨 두고 기본값으로 시작한다.
+
+## 작업 시 주의
+
+- 이 셸(Claude Code의 Bash)에서 `%APPDATA%\Haru`에 쓴 파일은 사용자가 띄운 하루에 반영되지 않을 수 있다. 사용자 설정을 바꿔야 하면 코드 기본값을 바꾸거나 사용자에게 파일 수정을 부탁한다.
+- 셸 heredoc은 코드 속 `\x1b`, `\n` 같은 백슬래시를 바꿔 버릴 수 있다. 코드 수정은 Edit/Write 도구로 한다.
+- 전역 단축키로 등록한 키는 다른 프로그램에 전달되지 않는다(VS Code·크롬 디버거 키 F5, F9~F12 주의). 지금 듣기는 F8이고, 4단계에서 F7(듣기)과 F8(숨기기)로 바뀐다.
+- 커밋 메시지는 영어 conventional 형식(`feat(scope): …`, `fix(…)`, `docs(…)`)을 써 왔다.
