@@ -20,6 +20,8 @@ export function isActionId(v: unknown): v is ActionId {
 export type Presentation =
   | { kind: 'bubble'; text: string }
   | { kind: 'card'; title: string; rows: CardRow[]; actions?: { id: ActionId; label: string }[] }
+  /** Dev-server output shown in the overlay's log panel. */
+  | { kind: 'log'; title: string; lines: string[]; running: boolean }
 /** A confirmation must be answered within this time; the renderer hides the card after the same. */
 export const CONFIRM_TTL_MS = 30_000
 /**

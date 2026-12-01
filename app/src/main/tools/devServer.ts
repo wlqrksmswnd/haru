@@ -15,7 +15,8 @@ export type ChildLike = {
 export type Spawner = (cmd: string, cwd: string) => ChildLike
 
 const LOG_LIMIT = 500
-const DEFAULT_LOG_LINES = 20
+/** The log panel scrolls, so it can hold more than fits on screen at once. */
+const DEFAULT_LOG_LINES = 100
 // eslint-disable-next-line no-control-regex
 const ANSI = /\x1b\[[0-9;?]*[ -/]*[@-~]/g
 
@@ -204,9 +205,10 @@ export class DevServerManager {
     if (!lines || lines.length === 0) return say(`${project.name} 로그가 아직 없어요`)
     return {
       present: {
-        kind: 'card',
+        kind: 'log',
         title: `${project.name} 로그`,
-        rows: lines.slice(-n).map((value) => ({ label: '', value }))
+        lines: lines.slice(-n),
+        running: this.running.has(project.path)
       }
     }
   }

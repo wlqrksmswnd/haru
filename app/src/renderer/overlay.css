@@ -125,3 +125,132 @@ body {
 [hidden] {
   display: none !important;
 }
+
+/* ── 로그 패널: 캐릭터 왼쪽에 붙은 큰 말풍선 ── */
+.logpanel {
+  position: absolute;
+  right: 156px;
+  bottom: 8px;
+  width: 528px;
+  height: 416px;
+  display: flex;
+  flex-direction: column;
+  border-radius: 14px;
+  background: #fff;
+  border: 2px solid #f6a5c4;
+  box-shadow: 0 4px 14px rgb(0 0 0 / 20%);
+  box-sizing: border-box;
+}
+
+/* 캐릭터 쪽을 가리키는 꼬리 */
+.logpanel::after {
+  content: '';
+  position: absolute;
+  right: -10px;
+  bottom: 56px;
+  border: 8px solid transparent;
+  border-left-color: #f6a5c4;
+  border-right: 0;
+}
+
+.logpanel header {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 10px 8px 14px;
+  border-bottom: 1px solid #f7dbe6;
+  background: #fff5f9;
+  border-radius: 12px 12px 0 0;
+}
+
+.logpanel h3 {
+  margin: 0;
+  font-size: 14px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.logpanel .dot {
+  flex: none;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: #4cc38a;
+  box-shadow: 0 0 0 3px rgb(76 195 138 / 20%);
+}
+
+.logpanel.stopped .dot {
+  background: #b9aab2;
+  box-shadow: none;
+}
+
+.logpanel .meta {
+  flex: none;
+  font-size: 12px;
+  color: #9a7a8a;
+}
+
+.logpanel header button {
+  margin-left: auto;
+  flex: none;
+  width: 24px;
+  height: 24px;
+  border: none;
+  border-radius: 50%;
+  font-size: 16px;
+  line-height: 1;
+  color: #9a7a8a;
+  background: transparent;
+  cursor: pointer;
+}
+
+.logpanel header button:hover {
+  background: #f3e6ec;
+  color: #3a2a33;
+}
+
+.logbody {
+  flex: 1;
+  overflow: auto;
+  padding: 6px 0 10px;
+  font-family: 'Cascadia Mono', Consolas, 'D2Coding', 'Malgun Gothic', monospace;
+  font-size: 12px;
+  line-height: 1.55;
+  color: #2f2a2d;
+  user-select: text;
+  scrollbar-width: thin;
+  scrollbar-color: #f0bcd0 transparent;
+}
+
+/* 긴 줄은 접되, 이어지는 줄은 들여써서 줄의 시작이 구분되게 한다 */
+.logbody .line {
+  min-height: 1.55em;
+  padding: 0 12px 0 calc(12px + 2ch);
+  text-indent: -2ch;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  border-left: 3px solid transparent;
+}
+
+.logbody .line:hover {
+  background: #fdf3f7;
+}
+
+.logbody .line.err {
+  color: #b3263e;
+  background: #fff0f2;
+  border-left-color: #e5485f;
+}
+
+.logbody .line.warn {
+  color: #8a5a00;
+  background: #fff8e6;
+  border-left-color: #e8a317;
+}
+
+.logbody .url {
+  color: #2a6fdb;
+  text-decoration: underline;
+  text-decoration-color: rgb(42 111 219 / 35%);
+}

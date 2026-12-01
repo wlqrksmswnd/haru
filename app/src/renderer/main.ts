@@ -1,12 +1,20 @@
 import defaultCharacter from './default-character.svg'
 import { CONFIRM_TTL_MS, type Presentation } from '../main/commands/types'
+import { lineLevel, splitUrls } from './logLine'
 
 const BUBBLE_MS = 5_000
 const CARD_MS = 10_000
+/** The log panel stays this long after the pointer leaves it (never while hovered). */
+const LOG_MS = 60_000
 
 const character = document.getElementById('character') as HTMLImageElement
 const bubble = document.getElementById('bubble') as HTMLDivElement
 const card = document.getElementById('card') as HTMLDivElement
+const logPanel = document.getElementById('log') as HTMLElement
+const logTitle = document.getElementById('log-title') as HTMLHeadingElement
+const logMeta = document.getElementById('log-meta') as HTMLSpanElement
+const logBody = document.getElementById('log-body') as HTMLDivElement
+const logClose = document.getElementById('log-close') as HTMLButtonElement
 
 let hideTimer: number | undefined
 let interactive = false
@@ -15,13 +23,16 @@ character.src = defaultCharacter
 
 /** The window ignores the mouse except while the pointer is over the character or an open card. */
 function syncInteractive(): void {
-  const on = character.matches(':hover') || (!card.hidden && card.matches(':hover'))
+  const on =
+    character.matches(':hover') ||
+    (!card.hidden && card.matches(':hover')) ||
+    (!logPanel.hidden && logPanel.matches(':hover'))
   if (on === interactive) return
   interactive = on
   window.haru.setInteractive(on)
 }
 
-for (const el of [character, card]) {
+for (const el of [character, card, logPanel]) {
   el.addEventListener('mouseenter', syncInteractive)
   el.addEventListener('mouseleave', syncInteractive)
 }
@@ -32,6 +43,8 @@ function clear(): void {
   card.hidden = true
   card.replaceChildren()
   card.onclick = null
+  logPanel.hidden = true
+  logBody.replaceChildren()
   syncInteractive()
 }
 
@@ -76,9 +89,49 @@ function showCard(p: Extract<Presentation, { kind: 'card' }>): void {
   card.scrollTop = 0
 }
 
+function logLineEl(text: string): HTMLDivElement {
+  const div = el('div', ['line', lineLevel(text) ?? ''].filter(Boolean).join(' '))
+  if (text === '') div.textContent = ' '
+  for (const part of splitUrls(text)) {
+    if (part.url) div.append(el('span', 'url', part.text))
+    else div.append(part.text)
+  }
+  return div
+}
+
+function showLog(p: Extract<Presentation, { kind: 'log' }>): void {
+  logTitle.textContent = p.title
+  logPanel.classList.toggle('stopped', !p.running)
+  const errors = p.lines.filter((l) => lineLevel(l) === 'err').length
+  logMeta.textContent = [
+    p.running ? '실행 중' : '꺼짐',
+    `${p.lines.length}줄`,
+    errors ? `에러 ${errors}` : ''
+  ]
+    .filter(Boolean)
+    .join(' · ')
+  logBody.replaceChildren(...p.lines.map(logLineEl))
+  logPanel.hidden = false
+  logBody.scrollTop = logBody.scrollHeight // newest at the bottom, like a terminal
+  hideTimer = window.setTimeout(clear, LOG_MS)
+}
+
+// Reading a log takes a while: hovering keeps it open, leaving restarts the countdown.
+logPanel.addEventListener('mouseenter', () => {
+  if (!logPanel.hidden) window.clearTimeout(hideTimer)
+})
+logPanel.addEventListener('mouseleave', () => {
+  if (logPanel.hidden) return
+  window.clearTimeout(hideTimer)
+  hideTimer = window.setTimeout(clear, LOG_MS)
+})
+logClose.addEventListener('click', clear)
+
 window.haru.onPresent((p) => {
   clear()
-  if (p.kind === 'bubble') {
+  if (p.kind === 'log') {
+    showLog(p)
+  } else if (p.kind === 'bubble') {
     bubble.textContent = p.text
     bubble.hidden = false
     hideTimer = window.setTimeout(clear, BUBBLE_MS)

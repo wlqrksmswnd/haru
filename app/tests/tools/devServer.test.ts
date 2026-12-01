@@ -234,20 +234,21 @@ test('restart when not running just starts (still confirms first time)', async (
   expect('confirm' in (await b.mgr.restart(project))).toBe(true)
 })
 
-test('logs returns card with last n lines, ANSI stripped, ring buffer of 500', async () => {
+test('logs returns a log panel with the last 100 lines, ANSI stripped, ring buffer of 500', async () => {
   const { mgr, children } = setup({ approved: true })
   await mgr.start(project)
   for (let i = 1; i <= 600; i++) children[0].emit(`\x1b[31mline ${i}\x1b[0m`)
   const out = mgr.logs(project)
-  if (!('present' in out) || out.present.kind !== 'card') throw new Error('expected card')
+  if (!('present' in out) || out.present.kind !== 'log') throw new Error('expected log')
   expect(out.present.title).toBe('Path Mix 로그')
-  expect(out.present.rows).toHaveLength(20)
-  expect(out.present.rows[0]).toEqual({ label: '', value: 'line 581' })
-  expect(out.present.rows[19]).toEqual({ label: '', value: 'line 600' })
+  expect(out.present.running).toBe(true)
+  expect(out.present.lines).toHaveLength(100)
+  expect(out.present.lines[0]).toBe('line 501')
+  expect(out.present.lines[99]).toBe('line 600')
   const all = mgr.logs(project, 1000)
-  if (!('present' in all) || all.present.kind !== 'card') throw new Error('expected card')
-  expect(all.present.rows).toHaveLength(500)
-  expect(all.present.rows[0].value).toBe('line 101')
+  if (!('present' in all) || all.present.kind !== 'log') throw new Error('expected log')
+  expect(all.present.lines).toHaveLength(500)
+  expect(all.present.lines[0]).toBe('line 101')
 })
 
 test('stopAll kills every running tree, stays quiet on exit, and continues past failures', async () => {
@@ -359,8 +360,9 @@ test('logs stay available after exit; none -> bubble', async () => {
   children[0].emit('boom')
   children[0].exit(1)
   const out = mgr.logs(project, 5)
-  if (!('present' in out) || out.present.kind !== 'card') throw new Error('expected card')
-  expect(out.present.rows).toEqual([{ label: '', value: 'boom' }])
+  if (!('present' in out) || out.present.kind !== 'log') throw new Error('expected log')
+  expect(out.present.lines).toEqual(['boom'])
+  expect(out.present.running).toBe(false)
 })
 
 const expoPkg = {
