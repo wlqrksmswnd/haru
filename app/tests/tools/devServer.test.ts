@@ -4,7 +4,7 @@ import {
   DevServerManager,
   devServerArgs,
   extractUrl,
-  findDevCommand,
+  serverScripts,
   type ChildLike,
   type Spawner
 } from '../../src/main/tools/devServer'
@@ -73,13 +73,28 @@ const text = (o: ToolOutcome): string => {
   return p.text
 }
 
-test('findDevCommand', () => {
-  expect(findDevCommand({ scripts: { dev: 'vite' } })).toBe('npm run dev')
-  expect(findDevCommand({ scripts: { start: 'node .' } })).toBe('npm run start')
-  expect(findDevCommand({ scripts: { dev: 'vite', start: 'node .' } })).toBe('npm run dev')
-  expect(findDevCommand({})).toBeNull()
-  expect(findDevCommand(null)).toBeNull()
-  expect(findDevCommand('x')).toBeNull()
+test('serverScripts lists server-like scripts, dev/start/serve first, with their bodies', () => {
+  expect(serverScripts({ scripts: { dev: 'vite' } })).toEqual([{ name: 'dev', body: 'vite' }])
+  expect(
+    serverScripts({
+      scripts: {
+        build: 'next build',
+        android: 'expo start --android',
+        start: 'expo start',
+        lint: 'eslint',
+        test: 'vitest run',
+        dev: 'node scripts/dev.mjs',
+        'dev:stop': 'node scripts/dev.mjs --stop',
+        'build:cmudict': 'node x',
+        postinstall: 'wxt prepare',
+        server: 'node scripts/dev.mjs --server'
+      }
+    }).map((s) => s.name)
+  ).toEqual(['dev', 'start', 'android', 'server'])
+  expect(serverScripts({})).toEqual([])
+  expect(serverScripts(null)).toEqual([])
+  expect(serverScripts('x')).toEqual([])
+  expect(serverScripts({ scripts: { dev: 1 } })).toEqual([])
 })
 
 test('extractUrl finds first URL and ignores plain text', () => {
@@ -98,7 +113,7 @@ test('first start asks confirm; yes remembers command and spawns', async () => {
   expect(out.confirm.prompt).toEqual({
     kind: 'card',
     title: 'Path Mix에서 npm run dev 실행할까요?',
-    rows: [],
+    rows: [{ label: 'dev', value: 'vite' }],
     actions: [
       { id: 'yes', label: '예' },
       { id: 'no', label: '아니오' }
@@ -163,7 +178,7 @@ test('start when already running', async () => {
 })
 
 test('no dev/start script, missing or throwing package.json', async () => {
-  const msg = 'Path Mix에는 dev나 start 스크립트가 없어요'
+  const msg = 'Path Mix의 package.json에 서버를 켤 스크립트가 없어요'
   expect(text(await setup({ pkg: {} }).mgr.start(project))).toBe(msg)
   expect(text(await setup({ pkg: null }).mgr.start(project))).toBe(msg)
   const thrower = setup({
@@ -346,4 +361,52 @@ test('logs stay available after exit; none -> bubble', async () => {
   const out = mgr.logs(project, 5)
   if (!('present' in out) || out.present.kind !== 'card') throw new Error('expected card')
   expect(out.present.rows).toEqual([{ label: '', value: 'boom' }])
+})
+
+const expoPkg = {
+  scripts: { start: 'expo start', dev: 'node scripts/dev.mjs', build: 'x', web: 'expo start --web' }
+}
+
+test('several scripts → choice card with real commands; picking one launches and remembers it first', async () => {
+  const { mgr, spawned, mem } = setup({ pkg: expoPkg })
+  mem.approvedCommands[project.path] = ['npm run old']
+  const out = await mgr.start(project)
+  if (!('confirm' in out)) throw new Error('expected confirm')
+  expect(out.confirm.prompt).toEqual({
+    kind: 'card',
+    title: 'Path Mix 서버를 어떤 스크립트로 켤까요?',
+    rows: [
+      { label: '1. dev', value: 'node scripts/dev.mjs' },
+      { label: '2. start', value: 'expo start' },
+      { label: '3. web', value: 'expo start --web' },
+      { label: '', value: "'1번'처럼 말해도 돼요. 고른 건 기억해 둘게요" }
+    ],
+    actions: [
+      { id: 'pick:0', label: 'dev' },
+      { id: 'pick:1', label: 'start' },
+      { id: 'pick:2', label: 'web' },
+      { id: 'no', label: '취소' }
+    ]
+  })
+  expect(out.confirm.choices).toHaveLength(3)
+  expect(await out.confirm.choices![1]()).toEqual({ kind: 'bubble', text: 'Path Mix 서버 켜는 중이에요' })
+  expect(spawned).toEqual([{ cmd: 'npm run start', cwd: project.path }])
+  expect(mem.approvedCommands[project.path]).toEqual(['npm run start', 'npm run old'])
+})
+
+test('remembered choice launches without asking; the most recent choice wins', async () => {
+  const { mgr, spawned, mem } = setup({ pkg: expoPkg })
+  mem.approvedCommands[project.path] = ['npm run start', 'npm run dev']
+  expect(text(await mgr.start(project))).toBe('Path Mix 서버 켜는 중이에요')
+  expect(spawned[0].cmd).toBe('npm run start')
+})
+
+test('reselect asks again even with a remembered script, and the new pick moves to the front', async () => {
+  const { mgr, spawned, mem } = setup({ pkg: expoPkg })
+  mem.approvedCommands[project.path] = ['npm run dev']
+  const out = await mgr.start(project, { reselect: true })
+  if (!('confirm' in out)) throw new Error('expected confirm')
+  expect(spawned).toHaveLength(0)
+  await out.confirm.choices![1]()
+  expect(mem.approvedCommands[project.path]).toEqual(['npm run start', 'npm run dev'])
 })

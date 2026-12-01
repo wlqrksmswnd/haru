@@ -15,7 +15,7 @@ import { pathToFileURL } from 'node:url'
 import { electronApp, optimizer } from '@electron-toolkit/utils'
 import icon from '../../resources/icon.png?asset'
 import { matchIntent } from './commands/matcher'
-import type { Presentation } from './commands/types'
+import { isActionId, type Presentation } from './commands/types'
 import { foreground } from './context/foreground'
 import { registerHotkey } from './hotkey'
 import { listProjects, resolveProject } from './context/projects'
@@ -181,8 +181,7 @@ function start(): void {
 
   ipcMain.on('haru:action', (e, id: unknown) => {
     if (e.sender !== overlay?.webContents) return
-    if (id === 'yes' || id === 'no')
-      orch.handleAction(id).catch((err) => console.error('[haru]', err))
+    if (isActionId(id)) orch.handleAction(id).catch((err) => console.error('[haru]', err))
   })
   ipcMain.on('haru:interactive', (e, on: unknown) => {
     if (e.sender !== overlay?.webContents) return

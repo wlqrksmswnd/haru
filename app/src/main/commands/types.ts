@@ -3,16 +3,32 @@ export type Intent =
   | { kind: 'checkPort'; port: number }
   | { kind: 'killPort'; port: number }
   | { kind: 'openProject'; project?: string }
-  | { kind: 'startServer'; project?: string }
+  | { kind: 'startServer'; project?: string; reselect?: true }
   | { kind: 'stopServer'; project?: string }
   | { kind: 'restartServer'; project?: string }
   | { kind: 'showLogs'; project?: string }
   | { kind: 'confirm'; yes: boolean }
+  /** "2번", "두 번째": 0-based index into the pending card's choices */
+  | { kind: 'choose'; index: number }
 export type CardRow = { label: string; value: string }
+/** Card buttons: yes/no, or `pick:<i>` for the i-th (0-based) choice. */
+export type ActionId = 'yes' | 'no' | `pick:${number}`
+export const pickId = (i: number): ActionId => `pick:${i}`
+export function isActionId(v: unknown): v is ActionId {
+  return v === 'yes' || v === 'no' || (typeof v === 'string' && /^pick:\d{1,2}$/.test(v))
+}
 export type Presentation =
   | { kind: 'bubble'; text: string }
-  | { kind: 'card'; title: string; rows: CardRow[]; actions?: { id: 'yes' | 'no'; label: string }[] }
+  | { kind: 'card'; title: string; rows: CardRow[]; actions?: { id: ActionId; label: string }[] }
 /** A confirmation must be answered within this time; the renderer hides the card after the same. */
 export const CONFIRM_TTL_MS = 30_000
-export type PendingAction = { prompt: Presentation; run: () => Promise<Presentation> }
+/**
+ * `run` is what "응"/yes does. With `choices`, the card offers several options:
+ * "2번" or the `pick:1` button runs choices[1] (and yes runs `run`, normally choices[0]).
+ */
+export type PendingAction = {
+  prompt: Presentation
+  run: () => Promise<Presentation>
+  choices?: (() => Promise<Presentation>)[]
+}
 export type ToolOutcome = { present: Presentation } | { confirm: PendingAction }

@@ -1,5 +1,6 @@
 import {
   CONFIRM_TTL_MS,
+  type ActionId,
   type Intent,
   type PendingAction,
   type Presentation,
@@ -55,12 +56,38 @@ export class Orchestrator {
       await this.answer(intent.yes)
       return
     }
+    if (intent.kind === 'choose') {
+      await this.choose(intent.index)
+      return
+    }
     this.pending = null // a new command cancels any pending confirmation
     await this.guarded(() => this.dispatch(intent))
   }
 
-  async handleAction(id: 'yes' | 'no'): Promise<void> {
-    await this.answer(id === 'yes')
+  async handleAction(id: ActionId): Promise<void> {
+    if (id.startsWith('pick:')) await this.choose(Number(id.slice(5)))
+    else await this.answer(id === 'yes')
+  }
+
+  /** Run the index-th choice of the pending card. Anything else closes the card. */
+  private async choose(index: number): Promise<void> {
+    const pending = this.pending
+    const choices = pending?.action.choices
+    if (!pending || !choices) {
+      this.notify(bubble('고를 게 없어요'))
+      return
+    }
+    if (this.now() - pending.at >= CONFIRM_TTL_MS) {
+      this.notify(bubble('확인 시간이 지났어요'))
+      return
+    }
+    this.pending = null
+    const choice = choices[index]
+    if (!choice) {
+      this.notify(bubble(`${choices.length}번까지만 있어요. 처음부터 다시 말해 주세요`))
+      return
+    }
+    await this.guarded(async () => this.notify(await choice()))
   }
 
   private now(): number {
@@ -97,7 +124,7 @@ export class Orchestrator {
     }
   }
 
-  private async dispatch(intent: Exclude<Intent, { kind: 'confirm' }>): Promise<void> {
+  private async dispatch(intent: Exclude<Intent, { kind: 'confirm' | 'choose' }>): Promise<void> {
     const d = this.deps
     switch (intent.kind) {
       case 'launchApp':
@@ -122,7 +149,9 @@ export class Orchestrator {
           case 'openProject':
             return this.outcome(await d.openProject(p))
           case 'startServer':
-            return this.outcome(await d.servers.start(p))
+            return this.outcome(
+              await (intent.reselect ? d.servers.start(p, { reselect: true }) : d.servers.start(p))
+            )
           case 'stopServer':
             return this.outcome(await d.servers.stop(p))
           case 'restartServer':

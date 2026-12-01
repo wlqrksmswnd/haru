@@ -33,12 +33,29 @@ function matchPort(t: string): Intent | null {
   return /(꺼|종료|죽|끝)/.test(t) ? { kind: 'killPort', port } : { kind: 'checkPort', port }
 }
 
+const ORDINALS: Record<string, number> = {
+  첫: 1, 한: 1, 두: 2, 둘: 2, 세: 3, 셋: 3, 네: 4, 넷: 4, 다섯: 5, 여섯: 6
+}
+const CHOICE = /^(\S+?)\s*번(?:\s*째)?(?:\s*(?:거|꺼|걸로|껄로|으로|로|요|이요|할게|해줘))?$/
+
+/** The whole sentence names a card option: "2번", "이번 거", "두 번째", "첫번째로". */
+function matchChoice(t: string): Intent | null {
+  const token = t.match(CHOICE)?.[1]
+  if (token === undefined) return null
+  const n = ORDINALS[token] ?? parseKoreanNumber(token)
+  if (n === null || n < 1 || n > 20) return null
+  return { kind: 'choose', index: n - 1 }
+}
+
 export function matchIntent(text: string): Intent | null {
   const t = normalize(text)
   if (!t) return null
 
   if (YES.test(t)) return { kind: 'confirm', yes: true }
   if (NO.test(t)) return { kind: 'confirm', yes: false }
+
+  const choice = matchChoice(t)
+  if (choice) return choice
 
   if (t.includes('포트')) {
     const port = matchPort(t)
@@ -50,7 +67,11 @@ export function matchIntent(text: string): Intent | null {
     const project = server[1]
     if (/(다시\s*켜|재시작|리스타트)/.test(t)) return withProject('restartServer', project)
     if (/(꺼|종료|중지|멈)/.test(t)) return withProject('stopServer', project)
-    if (/(켜|실행|시작)/.test(t)) return withProject('startServer', project)
+    if (/(켜|실행|시작)/.test(t)) {
+      const intent = withProject('startServer', project)
+      // "서버 다른 걸로 켜줘": ask again instead of using the remembered script
+      return /(다른|골라|고를|바꿔)/.test(t) ? { ...intent, reselect: true } : intent
+    }
   }
 
   const logs = t.match(/^(?:(.*?)\s+)?로그(?:\s*(?:보여|보기|확인|줘|열어)|$)/)

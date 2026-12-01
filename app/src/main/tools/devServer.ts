@@ -1,7 +1,7 @@
 import { spawn } from 'node:child_process'
 import readline from 'node:readline'
 import type { Exec } from '../shell'
-import type { Presentation, ToolOutcome } from '../commands/types'
+import { pickId, type Presentation, type ToolOutcome } from '../commands/types'
 import type { JsonStore, Memory } from '../store/jsonStore'
 import type { Project } from '../context/projects'
 import { killProcessTree } from './ports'
@@ -19,13 +19,31 @@ const DEFAULT_LOG_LINES = 20
 // eslint-disable-next-line no-control-regex
 const ANSI = /\x1b\[[0-9;?]*[ -/]*[@-~]/g
 
-export function findDevCommand(pkgJson: unknown): string | null {
-  const scripts = (pkgJson as { scripts?: Record<string, unknown> } | null)?.scripts
-  if (!scripts || typeof scripts !== 'object') return null
-  if (typeof scripts.dev === 'string') return 'npm run dev'
-  if (typeof scripts.start === 'string') return 'npm run start'
-  return null
+/** A package.json script that might start a server, with what it actually runs. */
+export type ServerScript = { name: string; body: string }
+
+const MAX_SCRIPTS = 6
+const PREFERRED = ['dev', 'start', 'serve']
+/** Scripts that build, check or tear down rather than serve. */
+const NOT_A_SERVER =
+  /^(pre|post)|build|lint|test|typecheck|type-check|tsc|compile|format|prettier|clean|zip|deploy|release|publish|prepare|install|eject|stop|storybook:build/i
+
+/** Server-like scripts from package.json: dev, start, serve first, then the rest in file order. */
+export function serverScripts(pkgJson: unknown): ServerScript[] {
+  const scripts = (pkgJson as { scripts?: unknown } | null)?.scripts
+  if (!scripts || typeof scripts !== 'object') return []
+  const all = Object.entries(scripts as Record<string, unknown>)
+    .filter((e): e is [string, string] => typeof e[1] === 'string')
+    .filter(([name]) => PREFERRED.includes(name) || !NOT_A_SERVER.test(name))
+    .map(([name, body]) => ({ name, body }))
+  const rank = (s: ServerScript): number => {
+    const i = PREFERRED.indexOf(s.name)
+    return i === -1 ? PREFERRED.length : i
+  }
+  return all.sort((a, b) => rank(a) - rank(b)).slice(0, MAX_SCRIPTS) // sort is stable
 }
+
+export const npmRun = (name: string): string => `npm run ${name}`
 
 export function extractUrl(line: string): string | null {
   return /https?:\/\/[^\s,;)\]'"]+/.exec(line)?.[0] ?? null
@@ -82,7 +100,8 @@ export class DevServerManager {
     private readonly readPkg: (dir: string) => unknown
   ) {}
 
-  async start(project: Project): Promise<ToolOutcome> {
+  /** `reselect` ignores the remembered script and asks again. */
+  async start(project: Project, opts: { reselect?: boolean } = {}): Promise<ToolOutcome> {
     if (this.running.has(project.path)) return say(`${project.name} 서버는 이미 켜져 있어요`)
     let pkg: unknown = null
     try {
@@ -90,33 +109,59 @@ export class DevServerManager {
     } catch {
       // missing or invalid package.json: same as having no script
     }
-    const cmd = findDevCommand(pkg)
-    if (!cmd) return say(`${project.name}에는 dev나 start 스크립트가 없어요`)
+    const scripts = serverScripts(pkg)
+    if (scripts.length === 0) return say(`${project.name}의 package.json에 서버를 켤 스크립트가 없어요`)
 
+    // The most recently chosen command comes first in the approved list.
     const approved = this.memory.get().approvedCommands[project.path] ?? []
-    if (approved.includes(cmd)) return say(this.launch(project, cmd))
+    const remembered = approved.find((cmd) => scripts.some((s) => npmRun(s.name) === cmd))
+    if (remembered && !opts.reselect) return say(this.launch(project, remembered))
+
+    const runners = scripts.map((s) => () => this.approveAndLaunch(project, npmRun(s.name)))
+    if (scripts.length === 1) {
+      const only = scripts[0]
+      return {
+        confirm: {
+          prompt: {
+            kind: 'card',
+            title: `${project.name}에서 ${npmRun(only.name)} 실행할까요?`,
+            rows: [{ label: only.name, value: only.body }],
+            actions: [
+              { id: 'yes', label: '예' },
+              { id: 'no', label: '아니오' }
+            ]
+          },
+          run: runners[0]
+        }
+      }
+    }
     return {
       confirm: {
         prompt: {
           kind: 'card',
-          title: `${project.name}에서 ${cmd} 실행할까요?`,
-          rows: [],
+          title: `${project.name} 서버를 어떤 스크립트로 켤까요?`,
+          rows: [
+            ...scripts.map((s, i) => ({ label: `${i + 1}. ${s.name}`, value: s.body })),
+            { label: '', value: "'1번'처럼 말해도 돼요. 고른 건 기억해 둘게요" }
+          ],
           actions: [
-            { id: 'yes', label: '예' },
-            { id: 'no', label: '아니오' }
+            ...scripts.map((s, i) => ({ id: pickId(i), label: s.name })),
+            { id: 'no', label: '취소' }
           ]
         },
-        run: async () => {
-          if (this.running.has(project.path))
-            return bubble(`${project.name} 서버는 이미 켜져 있어요`)
-          this.memory.update((m) => {
-            const list = (m.approvedCommands[project.path] ??= [])
-            if (!list.includes(cmd)) list.push(cmd)
-          })
-          return bubble(this.launch(project, cmd))
-        }
+        run: runners[0],
+        choices: runners
       }
     }
+  }
+
+  private async approveAndLaunch(project: Project, cmd: string): Promise<Presentation> {
+    if (this.running.has(project.path)) return bubble(`${project.name} 서버는 이미 켜져 있어요`)
+    this.memory.update((m) => {
+      const rest = (m.approvedCommands[project.path] ?? []).filter((c) => c !== cmd)
+      m.approvedCommands[project.path] = [cmd, ...rest]
+    })
+    return bubble(this.launch(project, cmd))
   }
 
   async stop(project: Project): Promise<ToolOutcome> {

@@ -269,3 +269,76 @@ test('notify() re-presenting the pending prompt itself keeps it pending', async 
   await orch.handleAction('yes')
   expect(run).toHaveBeenCalledTimes(1)
 })
+
+function choiceSetup() {
+  const picks = [vi.fn(async () => bubble('dev 켬')), vi.fn(async () => bubble('start 켬'))]
+  const prompt: Presentation = {
+    kind: 'card',
+    title: '어떤 스크립트로 켤까요?',
+    rows: [],
+    actions: [
+      { id: 'pick:0', label: 'dev' },
+      { id: 'pick:1', label: 'start' },
+      { id: 'no', label: '취소' }
+    ]
+  }
+  const start = vi.fn(async () => ({ confirm: { prompt, run: picks[0], choices: picks } }))
+  const s = setup()
+  s.deps.servers.start = start
+  return { ...s, picks, prompt, start }
+}
+
+async function askStart(orch: Orchestrator, deps: Deps): Promise<void> {
+  vi.mocked(deps.match).mockReturnValueOnce({ kind: 'startServer' })
+  await orch.handleTranscript('서버 켜줘')
+}
+
+test('saying "2번" runs the second choice', async () => {
+  const { orch, presented, picks, deps, prompt } = choiceSetup()
+  await askStart(orch, deps)
+  expect(presented).toEqual([prompt])
+  vi.mocked(deps.match).mockReturnValueOnce({ kind: 'choose', index: 1 })
+  await orch.handleTranscript('2번')
+  expect(picks[1]).toHaveBeenCalledTimes(1)
+  expect(picks[0]).not.toHaveBeenCalled()
+  expect(presented[1]).toEqual(bubble('start 켬'))
+})
+
+test('pick button runs that choice; "응" runs the first', async () => {
+  const a = choiceSetup()
+  await askStart(a.orch, a.deps)
+  await a.orch.handleAction('pick:1')
+  expect(a.picks[1]).toHaveBeenCalledTimes(1)
+
+  const b = choiceSetup()
+  await askStart(b.orch, b.deps)
+  vi.mocked(b.deps.match).mockReturnValueOnce({ kind: 'confirm', yes: true })
+  await b.orch.handleTranscript('응')
+  expect(b.picks[0]).toHaveBeenCalledTimes(1)
+})
+
+test('out-of-range choice closes the card and runs nothing', async () => {
+  const { orch, presented, picks, deps } = choiceSetup()
+  await askStart(orch, deps)
+  vi.mocked(deps.match).mockReturnValueOnce({ kind: 'choose', index: 4 })
+  await orch.handleTranscript('5번')
+  expect(presented[1]).toEqual(bubble('2번까지만 있어요. 처음부터 다시 말해 주세요'))
+  await orch.handleAction('pick:0')
+  expect(picks[0]).not.toHaveBeenCalled()
+  expect(presented[2]).toEqual(bubble('고를 게 없어요'))
+})
+
+test('choose with a yes/no card or nothing pending → "고를 게 없어요"', async () => {
+  const { orch, presented, run, deps } = killSetup()
+  vi.mocked(deps.match).mockReturnValueOnce({ kind: 'killPort', port: 3000 })
+  await orch.handleTranscript('3000 죽여')
+  await orch.handleAction('pick:0')
+  expect(run).not.toHaveBeenCalled()
+  expect(presented[1]).toEqual(bubble('고를 게 없어요'))
+})
+
+test('reselect intent passes { reselect: true } to servers.start', async () => {
+  const { orch, deps } = setup({}, { kind: 'startServer', reselect: true })
+  await orch.handleTranscript('서버 다른 걸로 켜줘')
+  expect(deps.servers.start).toHaveBeenCalledWith(proj, { reselect: true })
+})
