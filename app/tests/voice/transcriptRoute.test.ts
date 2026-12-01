@@ -20,6 +20,11 @@ test('wake without wake word → ignore', () => {
   })
 })
 
+test('wake with empty transcript → ignore with its own reason', () => {
+  expect(routeTranscript('', 'wake')).toEqual({ kind: 'ignore', reason: 'empty transcript' })
+  expect(routeTranscript('  ', 'wake')).toEqual({ kind: 'ignore', reason: 'empty transcript' })
+})
+
 test('wake with only wake word → ignore', () => {
   expect(routeTranscript('하루야', 'wake')).toEqual({
     kind: 'ignore',

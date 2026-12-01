@@ -226,9 +226,11 @@ function start(): void {
         return setState('idle')
       case 'crashed':
         notify(bubble('음성 인식이 멈춰서 다시 켜는 중이에요'))
+        refreshTray() // wake state went back to 'off'
         return setState('idle')
       case 'gaveUp':
         notify(bubble(VOICE_GAVE_UP))
+        refreshTray() // wake state went back to 'off'
         return setState('idle')
     }
   }
