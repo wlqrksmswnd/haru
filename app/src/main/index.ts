@@ -25,6 +25,7 @@ import { realExec } from './shell'
 import {
   DEFAULT_CONFIG,
   DEFAULT_MEMORY,
+  clampThreshold,
   JsonStore,
   type Config,
   type Memory
@@ -33,7 +34,14 @@ import { launchAppTool } from './tools/apps'
 import { DevServerManager, realSpawner } from './tools/devServer'
 import { checkPortTool, killPortTool } from './tools/ports'
 import { openProjectTool } from './tools/vscode'
-import { realVoiceProcess, VoiceClient, type VoiceEvent } from './voice/voiceClient'
+import { routeTranscript } from './voice/transcriptRoute'
+import {
+  realVoiceProcess,
+  VoiceClient,
+  type VoiceEvent,
+  type WakeSettings,
+  type WakeState
+} from './voice/voiceClient'
 
 // The renderer may be served from http://localhost in dev, where file:// images are blocked,
 // so the user's character image is served through this scheme instead.
@@ -104,15 +112,35 @@ function start(): void {
   // Write defaults on first run so the user can edit them. A file that failed to parse has
   // already been moved to config.json.bad-<time>; if that move failed, update() writes nothing.
   config.update(() => {})
-  tray = createTray({
+  // Never throws: a throw in the voice line handler would swallow the `ready` event.
+  const wakeSettings = (): WakeSettings => {
+    try {
+      const c = config.get()
+      return { enabled: c.wakeWordEnabled === true, threshold: clampThreshold(c.wakeThreshold) }
+    } catch {
+      return { enabled: false, threshold: clampThreshold(undefined) }
+    }
+  }
+  const trayItems: TrayItems = {
     onChangeCharacter: () => void changeCharacter(config),
     onRetryVoice: () => {
       if (!voice) return
       voice.retry()
       notify(bubble('음성 인식을 다시 켜는 중이에요'))
       setState('idle')
+    },
+    wakeEnabled: () => wakeSettings().enabled,
+    wakeState: () => voice?.wakeState ?? 'off',
+    onToggleWake: (on) => {
+      config.update((c) => {
+        c.wakeWordEnabled = on
+      })
+      voice?.setWake({ ...wakeSettings(), enabled: on })
+      refreshTray()
     }
-  })
+  }
+  const refreshTray = (): void => tray?.setContextMenu(buildTrayMenu(trayItems))
+  tray = createTray(trayItems)
   const memory = new JsonStore<Memory>(path.join(userData, 'memory.json'), DEFAULT_MEMORY)
 
   protocol.handle(CHARACTER_SCHEME, () => {
@@ -178,10 +206,21 @@ function start(): void {
         return
       case 'listening':
         return setState('listening')
-      case 'transcript':
+      case 'wake':
+        return setState('listening')
+      case 'transcript': {
         setState('idle')
-        orch.handleTranscript(e.text).catch((err) => console.error('[haru]', err))
+        const route = routeTranscript(e.text, e.source)
+        if (route.kind === 'ignore') {
+          console.log(`[haru] wake ignored: ${route.reason} ${e.text}`)
+          return
+        }
+        orch.handleTranscript(route.text).catch((err) => console.error('[haru]', err))
         return
+      }
+      case 'wakeStatus':
+        if (e.state === 'unavailable') console.log(`[haru] wake word unavailable: ${e.reason ?? ''}`)
+        return refreshTray()
       case 'error':
         notify(bubble(`음성 인식에 문제가 생겼어요: ${e.message}`))
         return setState('idle')
@@ -194,7 +233,7 @@ function start(): void {
     }
   }
   const voiceDir = process.env.HARU_VOICE_DIR ?? path.resolve(app.getAppPath(), '..', 'voice')
-  voice = new VoiceClient(() => realVoiceProcess(voiceDir), onVoice)
+  voice = new VoiceClient(() => realVoiceProcess(voiceDir), onVoice, { wakeSettings })
 
   ipcMain.on('haru:action', (e, id: unknown) => {
     if (e.sender !== overlay?.webContents) return
@@ -229,22 +268,41 @@ function storeWarning(store: JsonStore<object>): string | null {
 }
 
 /** Tray with 종료 always; the other items only once startup got far enough to use them. */
-function createTray(items?: { onChangeCharacter: () => void; onRetryVoice: () => void }): Tray {
+function createTray(items?: TrayItems): Tray {
   const t = new Tray(icon)
   t.setToolTip('Haru')
-  t.setContextMenu(
-    Menu.buildFromTemplate([
-      ...(items
-        ? [
-            { label: '캐릭터 이미지 바꾸기', click: items.onChangeCharacter },
-            { label: '음성 다시 켜기', click: items.onRetryVoice },
-            { type: 'separator' as const }
-          ]
-        : []),
-      { label: '종료', click: () => app.quit() }
-    ])
-  )
+  t.setContextMenu(buildTrayMenu(items))
   return t
+}
+
+type TrayItems = {
+  onChangeCharacter: () => void
+  onRetryVoice: () => void
+  wakeEnabled: () => boolean
+  wakeState: () => WakeState
+  onToggleWake: (on: boolean) => void
+}
+
+/** Rebuilt on wakeStatus so the wake checkbox follows the voice service. */
+function buildTrayMenu(items?: TrayItems): Menu {
+  const unavailable = items?.wakeState() === 'unavailable'
+  return Menu.buildFromTemplate([
+    ...(items
+      ? [
+          { label: '캐릭터 이미지 바꾸기', click: items.onChangeCharacter },
+          { label: '음성 다시 켜기', click: items.onRetryVoice },
+          {
+            type: 'checkbox' as const,
+            label: unavailable ? '호출어 (모델 없음)' : '호출어 듣기',
+            enabled: !unavailable,
+            checked: items.wakeEnabled(),
+            click: (item: Electron.MenuItem) => items.onToggleWake(item.checked)
+          },
+          { type: 'separator' as const }
+        ]
+      : []),
+    { label: '종료', click: () => app.quit() }
+  ])
 }
 
 // A second copy would fight over the hotkey and start a second Python/Whisper process.
