@@ -180,13 +180,13 @@ def test_save_clip_writes_wav(tmp_path):
 - Consumes: `export_mlp`, `mlp_forward`(Task 1), `openwakeword.utils.AudioFeatures(inference_framework="onnx").embed_clips(x: int16 (N, 32000)) -> (N, 16, 96)`
 - Produces:
   - 녹음 CLI: `python -m haru_voice.train.record positive|negative|ambient [--count N] [--minutes M]`
-    - `positive`: 화면에 "하루야"(가끔 "하루야," 뒤에 짧은 명령 예시)를 보여 주고 Enter마다 2초 녹음, 기본 60개. 거리·크기·말투를 바꿔 가며 말하라고 안내 문구를 띄운다. `voice/data/positive/NNN.wav`.
-    - `negative`: `phrases.py`의 문장(“하루” 포함 문장 위주: "오늘 하루 어땠어", "하루 종일 코딩했어", "하루만 기다려", "하루하루가 바빠", "하루", "하루 이틀", "아 루야", "하루요" 등 40개 이상 + 평소 명령문 "서버 켜줘" 등)을 하나씩 보여 주고 3초씩 녹음. `voice/data/negative/`.
-    - `ambient`: 아무 말 없이 M분(기본 10분) 연속 녹음. 키보드 소리, 유튜브·음악·통화를 틀어 두라고 안내. `voice/data/ambient/`.
+    - `positive`: 화면에 "하루야"를 보여 주고 Enter마다 2초 녹음, 기본 60개. 거리·크기·말투를 바꿔 가며 말하라고 안내 문구를 띄운다. `voice/data/positive/NNN.wav`. (최종 리뷰에서 바뀜: 명령을 붙인 녹음은 2초에 잘리고 말 끝 정렬이 명령 끝에 맞춰지므로 "하루야"만 녹음한다.)
+    - `negative`: `phrases.py`의 문장(“하루” 포함 문장 위주: "오늘 하루 어땠어", "하루 종일 코딩했어", "하루만 기다려", "하루하루가 바빠", "하루", "하루 이틀", "아 루야", "하루요" 등 40개 이상 + 평소 명령문 "서버 켜줘" 등)을 하나씩 보여 주고 3초씩 녹음. `voice/data/negative/`, 명령문(`COMMAND_PHRASES`)은 `voice/data/command/`.
+    - `ambient`: 아무 말 없이 M분 녹음. 1분마다 파일 하나로 바로 저장해 Ctrl+C로 멈춰도 남는다. 키보드 소리, 유튜브·음악·통화를 틀어 두라고 안내. `voice/data/ambient/`.
   - `python -m haru_voice.train.train [--out models/haru_ya.onnx]`
     - 데이터를 80/20으로 나눈다(녹음 파일 단위, 고정 시드).
-    - 양성: 각 positive 녹음을 2초 창 끝 쪽에 "야"가 오도록 맞추고(끝 0.1~0.4초 무작위 이동), ambient 조각을 SNR 5~20dB로 섞고, 음량 0.5~1.5배. 원본 1개당 10개로 늘린다.
-    - 음성: negative 녹음과 ambient를 2초 창, 0.5초 간격으로 자른 것 전부 + `HARU_WAKE_CLIPS`로 모은 오인식 클립(`voice/data/clips/false/`가 있으면).
+    - 양성: 각 positive 녹음을 2초 창 끝 쪽에 "야"가 오도록 맞추고(끝 0.1~0.4초 무작위 이동), ambient 조각을 SNR 5~20dB로 섞고, 음량 0.5~1.5배. 원본 1개당 10개로 늘린다. 그중 30%는 "야" 뒤(창 끝까지 0.1~0.4초)를 학습용 명령 녹음의 앞부분으로 채운 한숨 양성("하루야, 서버 켜줘")이다.
+    - 음성: negative·command 녹음과 ambient를 2초 창, 0.5초 간격으로 자른 것 전부 + `HARU_WAKE_CLIPS`로 모은 오인식 클립(`voice/data/clips/false/`가 있으면).
     - sklearn `MLPClassifier(hidden_layer_sizes=(64,), early_stopping=True)`, 양성 가중치는 클래스 비율로 맞춤.
     - 평가: 떼어 둔 양성의 감지율, 떼어 둔 ambient·negative를 0.08초 간격으로 훑었을 때 시간당 오작동 횟수(쿨다운 2초 적용)를 임계값 0.3/0.5/0.7별로 표로 출력.
     - `export_mlp`로 저장.

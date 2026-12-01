@@ -121,3 +121,76 @@ def test_wav_round_trip_and_rejects_bad_format(tmp_path):
             w.writeframes(b"\0\0" * 100)
         with pytest.raises(ValueError):
             read_wav(q)
+
+
+# --- 한숨 양성("하루야, 명령"), 녹음 문장, ambient 조각 ---
+
+
+def test_positive_prompts_are_wake_word_only():
+    from haru_voice.train.phrases import COMMAND_PHRASES, POSITIVE_PROMPTS
+
+    assert POSITIVE_PROMPTS and all(p == "하루야" for p in POSITIVE_PROMPTS)
+    assert set(COMMAND_PHRASES) <= set(NEGATIVE_PHRASES)
+    assert "서버 켜줘" in COMMAND_PHRASES and "하루 종일 코딩했어" not in COMMAND_PHRASES
+
+
+def test_one_breath_keeps_wake_end_near_window_end_with_command_tail():
+    from haru_voice.train.train import augment_one_breath
+
+    rng = np.random.default_rng(5)
+    clip = np.zeros(32000, dtype=np.float32)
+    clip[8000:17600] = 0.3  # "하루야" (양수), 이후 무음
+    command = np.zeros(48000, dtype=np.float32)
+    command[4800:40000] = -0.3  # 0.3초 무음 뒤 명령 (음수)
+    for _ in range(20):
+        out = augment_one_breath(clip, command, np.zeros(0, dtype=np.float32), rng)
+        assert out.shape == (32000,) and out.dtype == np.float32
+        wake_end = int(np.nonzero(out > 1e-6)[0].max()) + 1
+        gap = (32000 - wake_end) / 16000
+        assert 0.1 - 0.01 <= gap <= 0.4 + 0.01
+        tail = out[wake_end:]
+        assert np.sqrt(np.mean(tail**2)) >= 0.01  # 꼬리는 명령 소리로 채워져 있다
+        assert (out[-480:] < -1e-6).all()  # 창 끝까지 명령이 이어진다
+
+
+def test_one_breath_count_is_fixed_fraction():
+    from haru_voice.train.train import ONE_BREATH_FRACTION, one_breath_count
+
+    assert ONE_BREATH_FRACTION == pytest.approx(0.3)
+    assert one_breath_count(1000, n_commands=5) == 300
+    assert one_breath_count(1000, n_commands=0) == 0
+
+
+def test_ambient_pieces_split_across_files_without_overlap():
+    from haru_voice.train.train import AMBIENT_PIECE, _ambient_pieces
+
+    files = [np.full(60 * 16000, i, dtype=np.float32) for i in range(3)]  # 1분 파일 3개
+    pieces = _ambient_pieces(files)
+    assert len(pieces) == 6 and all(len(p) == AMBIENT_PIECE for p in pieces)
+    assert [float(p[0]) for p in pieces] == [0, 0, 1, 1, 2, 2]  # 한 조각이 두 파일에 걸치지 않는다
+
+
+def test_record_ambient_saves_each_minute_and_keeps_them_on_ctrl_c(tmp_path, capsys):
+    from haru_voice.train import record as R
+
+    calls = []
+
+    def fake_record(seconds):
+        calls.append(seconds)
+        if len(calls) == 3:
+            raise KeyboardInterrupt
+        return np.zeros(int(seconds * 16000), dtype=np.float32)
+
+    saved = R.run_ambient(5, dir=str(tmp_path), record=fake_record, ask=lambda _: "")
+    assert saved == 2 and calls == [60, 60, 60]
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["001.wav", "002.wav"]
+    assert "2분" in capsys.readouterr().out
+
+
+def test_record_negative_puts_commands_in_command_dir(tmp_path):
+    from haru_voice.train import record as R
+    from haru_voice.train.phrases import COMMAND_PHRASES, NON_COMMAND_PHRASES
+
+    R.run_negative(data_dir=tmp_path, record=lambda s: np.zeros(160, dtype=np.float32), ask=lambda _: "")
+    assert len(list((tmp_path / "negative").iterdir())) == len(NON_COMMAND_PHRASES)
+    assert len(list((tmp_path / "command").iterdir())) == len(COMMAND_PHRASES)

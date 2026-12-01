@@ -2,7 +2,7 @@
 
 python -m haru_voice.train.train [--out models/haru_ya.onnx]
 
-voice/data/{positive,negative,ambient}의 녹음으로 작은 MLP를 학습해 ONNX로 내보낸다.
+voice/data/{positive,negative,command,ambient}의 녹음으로 작은 MLP를 학습해 ONNX로 내보낸다.
 """
 from __future__ import annotations
 
@@ -31,6 +31,7 @@ NEG_STEP = 8000  # 음성 학습 창 간격 (0.5초)
 EVAL_STEP = 1280  # 평가 훑기 간격 (0.08초)
 EVAL_STEP_S = EVAL_STEP / SAMPLE_RATE
 AMBIENT_PIECE = 30 * SAMPLE_RATE  # 긴 ambient 녹음은 30초 조각으로 나눠서 80/20 분할 단위로 쓴다
+ONE_BREATH_FRACTION = 0.3  # 양성 중 "하루야" 뒤에 명령이 바로 이어지는 창의 비율
 MAX_POS = 4000  # 양성 개수 상한 (임베딩 계산 시간 제한)
 THRESHOLDS = [0.3, 0.5, 0.7]
 
@@ -69,14 +70,18 @@ def speech_end(clip: np.ndarray, threshold: float = 0.01, frame: int = 480) -> i
     return last
 
 
-def augment_positive(clip: np.ndarray, ambient: np.ndarray, rng: np.random.Generator) -> np.ndarray:
-    """양성 녹음 하나를 2초 창으로 만든다.
+def speech_start(clip: np.ndarray, threshold: float = 0.01, frame: int = 480) -> int | None:
+    """speech_end의 반대: 30ms 프레임 RMS가 threshold 이상인 첫 프레임의 시작 샘플. 없으면 None."""
+    clip = np.asarray(clip, dtype=np.float32)
+    for i in range(0, len(clip), frame):
+        seg = clip[i : i + frame]
+        if len(seg) and float(np.sqrt(np.mean(seg**2))) >= threshold:
+            return i
+    return None
 
-    녹음에서 에너지 VAD(30ms RMS >= 0.01)로 말이 끝나는 지점("야")을 찾아 그 뒤 무음을 잘라 내고,
-    말의 끝이 창 끝 0.1~0.4초 전에 오도록 놓는다(말이 창보다 길면 끝쪽만 남긴다).
-    그 다음 ambient 조각을 SNR 5~20dB로 섞고, 음량을 0.5~1.5배로 바꾼 뒤 [-1, 1]로 자른다.
-    말이 감지되지 않는 클립은 녹음 전체를 쓴다(학습에서는 미리 걸러 낸다).
-    """
+
+def _place_wake(clip: np.ndarray, rng: np.random.Generator) -> tuple[np.ndarray, int]:
+    """말 끝("야")이 창 끝 0.1~0.4초 전에 오도록 놓은 2초 창과 그 말 끝 위치."""
     clip = np.asarray(clip, dtype=np.float32)
     se = speech_end(clip)
     if se is not None:
@@ -87,7 +92,11 @@ def augment_positive(clip: np.ndarray, ambient: np.ndarray, rng: np.random.Gener
         out[:end] = clip[len(clip) - end :]
     else:
         out[end - len(clip) : end] = clip
+    return out, end
 
+
+def _mix_ambient_and_gain(out: np.ndarray, ambient: np.ndarray, rng: np.random.Generator) -> np.ndarray:
+    """ambient 조각을 SNR 5~20dB로 섞고 음량을 0.5~1.5배로 바꾼 뒤 [-1, 1]로 자른다."""
     if len(ambient) > 0:
         if len(ambient) >= WINDOW:
             start = int(rng.integers(0, len(ambient) - WINDOW + 1))
@@ -103,6 +112,42 @@ def augment_positive(clip: np.ndarray, ambient: np.ndarray, rng: np.random.Gener
 
     out = out * np.float32(rng.uniform(0.5, 1.5))
     return np.clip(out, -1.0, 1.0).astype(np.float32)
+
+
+def augment_positive(clip: np.ndarray, ambient: np.ndarray, rng: np.random.Generator) -> np.ndarray:
+    """양성 녹음 하나를 2초 창으로 만든다.
+
+    녹음에서 에너지 VAD(30ms RMS >= 0.01)로 말이 끝나는 지점("야")을 찾아 그 뒤 무음을 잘라 내고,
+    말의 끝이 창 끝 0.1~0.4초 전에 오도록 놓는다(말이 창보다 길면 끝쪽만 남긴다).
+    그 다음 ambient 조각을 SNR 5~20dB로 섞고, 음량을 0.5~1.5배로 바꾼 뒤 [-1, 1]로 자른다.
+    말이 감지되지 않는 클립은 녹음 전체를 쓴다(학습에서는 미리 걸러 낸다).
+    """
+    out, _ = _place_wake(clip, rng)
+    return _mix_ambient_and_gain(out, ambient, rng)
+
+
+def augment_one_breath(
+    clip: np.ndarray, command: np.ndarray, ambient: np.ndarray, rng: np.random.Generator
+) -> np.ndarray:
+    """"하루야, 서버 켜줘"를 한숨에 말한 경우를 흉내 낸 2초 창.
+
+    augment_positive처럼 "야"를 창 끝 0.1~0.4초 전에 놓고, 그 뒤(창 끝까지)를 명령 녹음의 앞부분으로
+    채운다. 명령 녹음은 앞 무음을 잘라 "야" 바로 뒤(0~50ms 틈)에서 시작한다. 창은 "야" 뒤
+    0.1~0.4초에서 끝나므로 감지기가 실제로 발동해야 하는 순간(명령을 막 시작한 때)과 같다.
+    """
+    out, end = _place_wake(clip, rng)
+    command = np.asarray(command, dtype=np.float32)
+    cs = speech_start(command)
+    cmd = command[cs:] if cs is not None else command
+    gap = int(rng.uniform(0.0, 0.05) * SAMPLE_RATE)
+    seg = cmd[: max(0, WINDOW - end - gap)]
+    out[end + gap : end + gap + len(seg)] = seg
+    return _mix_ambient_and_gain(out, ambient, rng)
+
+
+def one_breath_count(n_pos: int, n_commands: int) -> int:
+    """양성 중 한숨 양성의 개수. 명령 녹음이 없으면 0."""
+    return int(round(n_pos * ONE_BREATH_FRACTION)) if n_commands > 0 else 0
 
 
 def sliding_windows(x: np.ndarray, window: int, step: int) -> np.ndarray:
@@ -143,6 +188,12 @@ def _split_items(items: list, rng: np.random.Generator) -> tuple[list, list]:
 
 def _pieces(audio: np.ndarray) -> list[np.ndarray]:
     return [audio[i : i + AMBIENT_PIECE] for i in range(0, len(audio), AMBIENT_PIECE) if len(audio[i : i + AMBIENT_PIECE]) >= WINDOW]
+
+
+def _ambient_pieces(files: list[np.ndarray]) -> list[np.ndarray]:
+    """ambient 파일 여러 개(record는 1분마다 한 파일)를 파일마다 30초 조각으로 나눈다.
+    조각이 두 파일에 걸치지 않으므로 조각 단위 80/20 분할에서 학습·평가가 겹치지 않는다."""
+    return [p for a in files for p in _pieces(a)]
 
 
 _features = None
@@ -209,7 +260,8 @@ def run(out: str) -> int:
     try:
         positives = _load_dir(DATA_DIR / "positive")
         negatives = _load_dir(DATA_DIR / "negative")
-        ambient_pieces = [p for a in _load_dir(DATA_DIR / "ambient") for p in _pieces(a)]
+        commands = _load_dir(DATA_DIR / "command")  # 없어도 된다(한숨 양성만 빠진다)
+        ambient_pieces = _ambient_pieces(_load_dir(DATA_DIR / "ambient"))
         false_clips = _load_dir(DATA_DIR / "clips" / "false")
     except ValueError as e:
         return _fail(f"녹음 파일을 읽을 수 없습니다 (16kHz mono 16비트 WAV만 지원): {e}")
@@ -222,20 +274,31 @@ def run(out: str) -> int:
 
     pos_tr, pos_te = _split_items(positives, rng)
     neg_tr, neg_te = _split_items(negatives, rng)
+    cmd_tr, cmd_te = _split_items(commands, rng)
     amb_tr, amb_te = _split_items(ambient_pieces, rng)
     amb_tr_cat = np.concatenate(amb_tr)
     amb_te_cat = np.concatenate(amb_te)
-    print(f"양성 {len(pos_tr)}/{len(pos_te)}, 음성 {len(neg_tr)}/{len(neg_te)}, "
+    print(f"양성 {len(pos_tr)}/{len(pos_te)}, 음성 {len(neg_tr)}/{len(neg_te)}, 명령 {len(cmd_tr)}/{len(cmd_te)}, "
           f"ambient 조각 {len(amb_tr)}/{len(amb_te)} (학습/평가)")
 
-    # 음성: negative + ambient 창 전부 + 오인식 클립
-    neg_x = embed(np.concatenate([_neg_windows(neg_tr), _neg_windows(amb_tr), _neg_windows(false_clips)]))
+    # 음성: negative + 명령 + ambient 창 전부 + 오인식 클립
+    neg_x = embed(
+        np.concatenate([_neg_windows(neg_tr), _neg_windows(cmd_tr), _neg_windows(amb_tr), _neg_windows(false_clips)])
+    )
 
     # 양성: 원본당 10개. 음성보다 적으면 클래스 비율을 맞추려고 증강을 더 만든다.
     # (MLPClassifier.fit은 sample_weight가 없어 가중치 대신 양성 오버샘플링으로 균형을 맞춘다.)
     n_pos = min(MAX_POS, max(AUG_PER_CLIP * len(pos_tr), len(neg_x)))
+    # 그중 ONE_BREATH_FRACTION만큼은 "하루야" 뒤에 학습용 명령 녹음을 이어 붙인 한숨 양성
+    n_breath = one_breath_count(n_pos, len(cmd_tr))
+    if not cmd_tr:
+        print("주의: data/command 녹음이 없어 한숨 양성(\"하루야, 명령\")을 만들지 않습니다.")
     pos_windows = np.stack(
-        [augment_positive(pos_tr[i % len(pos_tr)], amb_tr_cat, rng) for i in range(n_pos)]
+        [augment_positive(pos_tr[i % len(pos_tr)], amb_tr_cat, rng) for i in range(n_pos - n_breath)]
+        + [
+            augment_one_breath(pos_tr[i % len(pos_tr)], cmd_tr[int(rng.integers(len(cmd_tr)))], amb_tr_cat, rng)
+            for i in range(n_breath)
+        ]
     )
     pos_x = embed(pos_windows)
     print(f"학습 샘플: 양성 {len(pos_x)}, 음성 {len(neg_x)}")
@@ -249,7 +312,7 @@ def run(out: str) -> int:
     # 평가: 떼어 둔 양성(증강 5개씩)의 감지율, 떼어 둔 ambient·negative 훑기
     eval_pos = np.stack([augment_positive(c, amb_te_cat, rng) for c in pos_te for _ in range(5)])
     scores_pos = mlp_forward(weights, embed(eval_pos))[:, 0]
-    scores_neg = _stream_scores(weights, amb_te + neg_te)
+    scores_neg = _stream_scores(weights, amb_te + neg_te + cmd_te)
     rep = evaluate(scores_pos, scores_neg, EVAL_STEP_S, THRESHOLDS)
     print(format_table(rep))
     minutes = len(scores_neg) * EVAL_STEP_S / 60

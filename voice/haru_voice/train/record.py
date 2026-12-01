@@ -13,14 +13,16 @@ from pathlib import Path
 
 import numpy as np
 
-from haru_voice.train.phrases import NEGATIVE_PHRASES, POSITIVE_PROMPTS
+from haru_voice.train.phrases import COMMAND_PHRASES, NEGATIVE_PHRASES, POSITIVE_PROMPTS
 
 SAMPLE_RATE = 16000
 DATA_DIR = Path(__file__).resolve().parent.parent.parent / "data"
 
 POSITIVE_SECONDS = 2.0
 NEGATIVE_SECONDS = 3.0
+AMBIENT_FILE_SECONDS = 60  # ambient는 1분마다 파일 하나로 바로 저장한다(Ctrl+C로 멈춰도 남게)
 
+# 양성은 "하루야"만 말하고 안내 문구(거리·크기·빠르기·말투)만 바꾼다.
 _TIPS = [
     "가까이에서 보통 목소리로",
     "조금 멀리서 크게",
@@ -30,6 +32,10 @@ _TIPS = [
     "의자에 기대서 편하게",
     "일어나서 멀리서",
     "하품하듯 힘 빼고",
+    "부르듯이 끝을 올려서",
+    "심드렁하게 툭",
+    "모니터를 보면서 옆으로 고개 돌리고",
+    "조금 급하게",
 ]
 
 
@@ -73,34 +79,51 @@ def _save_next(dir: str, audio: np.ndarray) -> str:
 def run_positive(count: int) -> None:
     dir = str(DATA_DIR / "positive")
     print(f"'하루야'를 {count}번 녹음합니다. Enter를 누르고 바로 말하세요 (2초). 그만하려면 Ctrl+C.")
-    print("거리, 크기, 말투를 바꿔 가며 말해 주세요.")
+    print("'하루야'만 말하세요(뒤에 명령은 붙이지 마세요). 안내에 따라 거리, 크기, 말투를 바꿔 주세요.")
     for i in range(count):
         prompt = POSITIVE_PROMPTS[i % len(POSITIVE_PROMPTS)]
-        tip = _TIPS[(i // 3) % len(_TIPS)]
+        tip = _TIPS[i % len(_TIPS)]
         input(f"\n[{i + 1}/{count}] ({tip})  >>> {prompt}  (Enter 후 말하기)")
         path = _save_next(dir, _record(POSITIVE_SECONDS))
         print(f"저장: {path}")
 
 
-def run_negative() -> None:
-    dir = str(DATA_DIR / "negative")
+def run_negative(data_dir: Path = DATA_DIR, record=None, ask=input) -> None:
+    """음성 문장을 녹음한다. 명령문(COMMAND_PHRASES)은 data/command/에, 나머지는 data/negative/에 둔다.
+    명령 녹음은 학습 때 음성으로도 쓰고 "하루야" 뒤에 이어 붙여 한숨 양성도 만든다."""
+    record = record or _record
     total = len(NEGATIVE_PHRASES)
     print(f"호출어가 아닌 문장 {total}개를 녹음합니다. Enter를 누르고 화면의 문장을 읽으세요 (3초).")
     for i, phrase in enumerate(NEGATIVE_PHRASES):
-        input(f"\n[{i + 1}/{total}]  >>> {phrase}  (Enter 후 말하기)")
-        path = _save_next(dir, _record(NEGATIVE_SECONDS))
+        dir = str(Path(data_dir) / ("command" if phrase in COMMAND_PHRASES else "negative"))
+        ask(f"\n[{i + 1}/{total}]  >>> {phrase}  (Enter 후 말하기)")
+        path = _save_next(dir, record(NEGATIVE_SECONDS))
         print(f"저장: {path}")
 
 
-def run_ambient(minutes: float) -> None:
-    dir = str(DATA_DIR / "ambient")
-    print(f"{minutes}분 동안 아무 말 없이 주변 소리만 녹음합니다.")
+def run_ambient(minutes: float, dir: str | None = None, record=None, ask=input) -> int:
+    """주변 소리를 1분씩 녹음해 파일마다 바로 저장한다. Ctrl+C로 멈춰도 저장한 분은 남는다.
+    저장한 파일 수(분)를 돌려준다. 녹음 중이던 1분은 버린다."""
+    dir = dir or str(DATA_DIR / "ambient")
+    record = record or _record
+    print(f"{minutes}분 동안 아무 말 없이 주변 소리만 녹음합니다. 1분마다 파일로 저장합니다.")
     if minutes < 20:
         print("참고: 오작동 평가가 믿을 만하려면 20분 이상 녹음하는 것이 좋습니다.")
     print("키보드를 치고, 유튜브나 음악, 통화를 틀어 두세요. (말은 하지 마세요)")
-    input("준비되면 Enter...")
-    audio = _record(minutes * 60)
-    print(f"저장: {_save_next(dir, audio)}")
+    ask("준비되면 Enter...")
+    saved = 0
+    n = max(1, int(np.ceil(minutes * 60 / AMBIENT_FILE_SECONDS)))
+    try:
+        for i in range(n):
+            seconds = min(AMBIENT_FILE_SECONDS, minutes * 60 - i * AMBIENT_FILE_SECONDS)
+            path = _save_next(dir, record(seconds))
+            saved += 1
+            print(f"저장: {path} ({saved}/{n})")
+    except KeyboardInterrupt:
+        print(f"\n중단했습니다. ambient {saved}분을 저장했습니다.")
+        return saved
+    print(f"ambient {saved}분을 저장했습니다.")
+    return saved
 
 
 def main(argv: list[str] | None = None) -> int:
