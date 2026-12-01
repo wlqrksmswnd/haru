@@ -58,16 +58,32 @@ def evaluate(
     return rep
 
 
+def speech_end(clip: np.ndarray, threshold: float = 0.01, frame: int = 480) -> int | None:
+    """간단한 에너지 VAD. 30ms 프레임 RMS가 threshold 이상인 마지막 프레임의 끝 샘플. 없으면 None."""
+    clip = np.asarray(clip, dtype=np.float32)
+    last = None
+    for i in range(0, len(clip), frame):
+        seg = clip[i : i + frame]
+        if len(seg) and float(np.sqrt(np.mean(seg**2))) >= threshold:
+            last = i + len(seg)
+    return last
+
+
 def augment_positive(clip: np.ndarray, ambient: np.ndarray, rng: np.random.Generator) -> np.ndarray:
     """양성 녹음 하나를 2초 창으로 만든다.
 
-    "야"가 창 끝 0.1~0.4초 전에 오도록 놓고, ambient 조각을 SNR 5~20dB로 섞고,
-    음량을 0.5~1.5배로 바꾼 뒤 [-1, 1]로 자른다.
+    녹음에서 에너지 VAD(30ms RMS >= 0.01)로 말이 끝나는 지점("야")을 찾아 그 뒤 무음을 잘라 내고,
+    말의 끝이 창 끝 0.1~0.4초 전에 오도록 놓는다(말이 창보다 길면 끝쪽만 남긴다).
+    그 다음 ambient 조각을 SNR 5~20dB로 섞고, 음량을 0.5~1.5배로 바꾼 뒤 [-1, 1]로 자른다.
+    말이 감지되지 않는 클립은 녹음 전체를 쓴다(학습에서는 미리 걸러 낸다).
     """
     clip = np.asarray(clip, dtype=np.float32)
+    se = speech_end(clip)
+    if se is not None:
+        clip = clip[:se]
     out = np.zeros(WINDOW, dtype=np.float32)
     end = WINDOW - int(rng.uniform(0.1, 0.4) * SAMPLE_RATE)
-    if len(clip) >= end:  # 창보다 길면 꼬리(끝)만 남긴다
+    if len(clip) >= end:  # 창보다 길면 꼬리(말의 끝쪽)만 남긴다
         out[:end] = clip[len(clip) - end :]
     else:
         out[end - len(clip) : end] = clip
@@ -107,7 +123,13 @@ def read_wav(path: str) -> np.ndarray:
 
 
 def _load_dir(dir: Path) -> list[np.ndarray]:
-    return [read_wav(p) for p in sorted(glob.glob(str(dir / "*.wav")))]
+    out = []
+    for p in sorted(glob.glob(str(dir / "*.wav"))):
+        try:
+            out.append(read_wav(p))
+        except (ValueError, wave.Error, EOFError) as e:
+            raise ValueError(f"{p}: {e}") from e
+    return out
 
 
 def _split_items(items: list, rng: np.random.Generator) -> tuple[list, list]:
@@ -184,10 +206,17 @@ def run(out: str) -> int:
             )
 
     rng = np.random.default_rng(SEED)
-    positives = _load_dir(DATA_DIR / "positive")
-    negatives = _load_dir(DATA_DIR / "negative")
-    ambient_pieces = [p for a in _load_dir(DATA_DIR / "ambient") for p in _pieces(a)]
-    false_clips = _load_dir(DATA_DIR / "clips" / "false")
+    try:
+        positives = _load_dir(DATA_DIR / "positive")
+        negatives = _load_dir(DATA_DIR / "negative")
+        ambient_pieces = [p for a in _load_dir(DATA_DIR / "ambient") for p in _pieces(a)]
+        false_clips = _load_dir(DATA_DIR / "clips" / "false")
+    except ValueError as e:
+        return _fail(f"녹음 파일을 읽을 수 없습니다 (16kHz mono 16비트 WAV만 지원): {e}")
+    voiced = [c for c in positives if speech_end(c) is not None]
+    if len(voiced) < len(positives):
+        print(f"주의: 말소리가 감지되지 않은 양성 녹음 {len(positives) - len(voiced)}개를 제외했습니다.")
+    positives = voiced
     if len(positives) < 2 or len(ambient_pieces) < 2:
         return _fail("양성 녹음은 2개 이상, ambient는 1분 이상 필요합니다.")
 
@@ -223,7 +252,15 @@ def run(out: str) -> int:
     scores_neg = _stream_scores(weights, amb_te + neg_te)
     rep = evaluate(scores_pos, scores_neg, EVAL_STEP_S, THRESHOLDS)
     print(format_table(rep))
-    print(f"(평가 음성 길이 {len(scores_neg) * EVAL_STEP_S / 60:.1f}분)")
+    minutes = len(scores_neg) * EVAL_STEP_S / 60
+    print(f"(평가 음성 길이 {minutes:.1f}분)")
+    if minutes < 30:
+        per_fire = 60.0 / minutes if minutes > 0 else float("inf")
+        print(
+            f"경고: 평가용 음성이 {minutes:.1f}분뿐이라 시간당 오작동 수치는 거칠다. "
+            f"오작동 1회가 시간당 {per_fire:.0f}회로 계산된다. "
+            "ambient를 더 길게(20분 이상) 녹음하면 더 믿을 만하다."
+        )
 
     out_path = out if os.path.isabs(out) else str(VOICE_DIR / out)
     os.makedirs(os.path.dirname(out_path), exist_ok=True)

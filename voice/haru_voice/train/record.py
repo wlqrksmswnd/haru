@@ -95,6 +95,8 @@ def run_negative() -> None:
 def run_ambient(minutes: float) -> None:
     dir = str(DATA_DIR / "ambient")
     print(f"{minutes}분 동안 아무 말 없이 주변 소리만 녹음합니다.")
+    if minutes < 20:
+        print("참고: 오작동 평가가 믿을 만하려면 20분 이상 녹음하는 것이 좋습니다.")
     print("키보드를 치고, 유튜브나 음악, 통화를 틀어 두세요. (말은 하지 마세요)")
     input("준비되면 Enter...")
     audio = _record(minutes * 60)
@@ -105,7 +107,7 @@ def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description="호출어 학습용 녹음")
     ap.add_argument("kind", choices=["positive", "negative", "ambient"])
     ap.add_argument("--count", type=int, default=60)
-    ap.add_argument("--minutes", type=float, default=10.0)
+    ap.add_argument("--minutes", type=float, default=20.0)
     args = ap.parse_args(argv)
     try:
         if args.kind == "positive":

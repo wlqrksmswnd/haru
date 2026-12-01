@@ -52,3 +52,72 @@ def test_negative_phrases_cover_requirements():
     assert len(set(NEGATIVE_PHRASES)) == len(NEGATIVE_PHRASES)
     for p in ["오늘 하루 어땠어", "하루 종일 코딩했어", "하루", "하루요", "서버 켜줘"]:
         assert p in NEGATIVE_PHRASES
+
+
+def test_augment_aligns_speech_end_not_file_end():
+    rng = np.random.default_rng(3)
+    clip = np.zeros(32000, dtype=np.float32)
+    clip[8000:14400] = 0.5  # 0.5~0.9초 말소리, 이후 무음
+    for _ in range(10):
+        out = augment_positive(clip, np.zeros(0, dtype=np.float32), rng)
+        last = int(np.nonzero(np.abs(out) > 1e-6)[0].max()) + 1
+        gap = (32000 - last) / 16000
+        assert 0.1 - 0.01 <= gap <= 0.4 + 0.01
+
+
+def test_speech_end_none_for_silence():
+    from haru_voice.train.train import speech_end
+
+    assert speech_end(np.zeros(32000, dtype=np.float32)) is None
+
+
+def test_run_with_empty_data_returns_1(tmp_path, monkeypatch):
+    from haru_voice.train import train as T
+
+    monkeypatch.setattr(T, "DATA_DIR", tmp_path)
+    assert T.run(str(tmp_path / "m.onnx")) == 1
+
+
+def test_run_with_bad_wav_returns_1(tmp_path, monkeypatch):
+    import wave
+
+    from haru_voice.train import train as T
+
+    for k in ("positive", "negative", "ambient"):
+        (tmp_path / k).mkdir()
+        with wave.open(str(tmp_path / k / "001.wav"), "wb") as w:
+            w.setnchannels(2)
+            w.setsampwidth(2)
+            w.setframerate(44100)
+            w.writeframes(b"\0\0" * 200)
+    monkeypatch.setattr(T, "DATA_DIR", tmp_path)
+    assert T.run(str(tmp_path / "m.onnx")) == 1
+
+
+def test_split_items_disjoint():
+    from haru_voice.train.train import _split_items
+
+    items = list(range(20))
+    tr, te = _split_items(items, np.random.default_rng(0))
+    assert not set(tr) & set(te) and sorted(tr + te) == items and len(te) == 4
+
+
+def test_wav_round_trip_and_rejects_bad_format(tmp_path):
+    import wave
+
+    from haru_voice.train.record import write_wav
+    from haru_voice.train.train import read_wav
+
+    x = np.linspace(-0.9, 0.9, 1000).astype(np.float32)
+    p = str(tmp_path / "a.wav")
+    write_wav(p, x)
+    assert np.allclose(read_wav(p), x, atol=1e-3)
+    for ch, sr in [(2, 16000), (1, 44100)]:
+        q = str(tmp_path / f"b{ch}{sr}.wav")
+        with wave.open(q, "wb") as w:
+            w.setnchannels(ch)
+            w.setsampwidth(2)
+            w.setframerate(sr)
+            w.writeframes(b"\0\0" * 100)
+        with pytest.raises(ValueError):
+            read_wav(q)
