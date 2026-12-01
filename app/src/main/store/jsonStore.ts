@@ -10,7 +10,7 @@ export type Config = {
 }
 
 export const DEFAULT_CONFIG = (home: string): Config => ({
-  hotkey: 'Control+Shift+Space',
+  hotkey: 'F8',
   projectRoots: [path.join(home, 'Desktop')],
   characterImage: null,
   shortcutDirs: defaultShortcutDirs()

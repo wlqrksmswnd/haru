@@ -265,7 +265,7 @@ test('launchAppTool unknown app → bubble "\'뭔앱\' 바로가기를 못 찾�
 - Produces:
 ```ts
 export type Config = { hotkey: string; projectRoots: string[]; characterImage: string | null; shortcutDirs: string[] };
-export const DEFAULT_CONFIG: (home: string) => Config; // hotkey 'Control+Shift+Space', projectRoots [home/Desktop]
+export const DEFAULT_CONFIG: (home: string) => Config; // hotkey 'F8', projectRoots [home/Desktop]
 export type Memory = { lastProject: string | null; approvedCommands: Record<string, string[]> }; // projectPath → 승인된 명령들
 export class JsonStore<T> { constructor(file: string, defaults: T); get(): T; update(fn: (t: T) => void): void } // 파일 없거나 깨지면 defaults, update는 즉시 저장
 export type Project = { name: string; path: string };

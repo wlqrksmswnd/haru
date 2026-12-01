@@ -100,6 +100,6 @@ test('loaded values are merged over defaults so new keys get defaults', () => {
 
 test('DEFAULT_CONFIG basics', () => {
   const c = DEFAULT_CONFIG('C:/Users/me')
-  expect(c.hotkey).toBe('Control+Shift+Space')
+  expect(c.hotkey).toBe('F8')
   expect(Array.isArray(c.shortcutDirs)).toBe(true)
 })
