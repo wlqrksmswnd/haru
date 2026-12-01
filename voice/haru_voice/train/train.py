@@ -1,0 +1,243 @@
+"""호출어 "하루야" 분류기 학습.
+
+python -m haru_voice.train.train [--out models/haru_ya.onnx]
+
+voice/data/{positive,negative,ambient}의 녹음으로 작은 MLP를 학습해 ONNX로 내보낸다.
+"""
+from __future__ import annotations
+
+import argparse
+import glob
+import os
+import sys
+import wave
+from dataclasses import dataclass, field
+from pathlib import Path
+
+import numpy as np
+
+from haru_voice.train.export import export_mlp, mlp_forward
+from haru_voice.wake import WakeGate
+
+SAMPLE_RATE = 16000
+WINDOW = 32000  # 2초
+FRAMES = 16
+SEED = 1234
+DATA_DIR = Path(__file__).resolve().parent.parent.parent / "data"
+VOICE_DIR = Path(__file__).resolve().parent.parent.parent
+
+AUG_PER_CLIP = 10  # 양성 원본 1개당 기본 증강 개수
+NEG_STEP = 8000  # 음성 학습 창 간격 (0.5초)
+EVAL_STEP = 1280  # 평가 훑기 간격 (0.08초)
+EVAL_STEP_S = EVAL_STEP / SAMPLE_RATE
+AMBIENT_PIECE = 30 * SAMPLE_RATE  # 긴 ambient 녹음은 30초 조각으로 나눠서 80/20 분할 단위로 쓴다
+MAX_POS = 4000  # 양성 개수 상한 (임베딩 계산 시간 제한)
+THRESHOLDS = [0.3, 0.5, 0.7]
+
+
+@dataclass
+class TrainReport:
+    recall: dict[float, float] = field(default_factory=dict)
+    false_per_hour: dict[float, float] = field(default_factory=dict)
+
+
+def evaluate(
+    scores_pos: np.ndarray,
+    scores_neg_stream: np.ndarray,
+    step_s: float,
+    thresholds: list[float],
+) -> TrainReport:
+    """감지율(양성 점수 >= t 비율)과 시간당 오작동(스트림을 순서대로 훑을 때 쿨다운 2초 적용)."""
+    rep = TrainReport()
+    hours = len(scores_neg_stream) * step_s / 3600.0
+    for t in thresholds:
+        rep.recall[t] = float(np.mean(np.asarray(scores_pos) >= t)) if len(scores_pos) else 0.0
+        gate = WakeGate(t, cooldown_s=2.0)  # 런타임과 같은 쿨다운 규칙
+        fires = sum(1 for i, s in enumerate(scores_neg_stream) if gate.check(float(s), i * step_s))
+        rep.false_per_hour[t] = fires / hours if hours > 0 else 0.0
+    return rep
+
+
+def augment_positive(clip: np.ndarray, ambient: np.ndarray, rng: np.random.Generator) -> np.ndarray:
+    """양성 녹음 하나를 2초 창으로 만든다.
+
+    "야"가 창 끝 0.1~0.4초 전에 오도록 놓고, ambient 조각을 SNR 5~20dB로 섞고,
+    음량을 0.5~1.5배로 바꾼 뒤 [-1, 1]로 자른다.
+    """
+    clip = np.asarray(clip, dtype=np.float32)
+    out = np.zeros(WINDOW, dtype=np.float32)
+    end = WINDOW - int(rng.uniform(0.1, 0.4) * SAMPLE_RATE)
+    if len(clip) >= end:  # 창보다 길면 꼬리(끝)만 남긴다
+        out[:end] = clip[len(clip) - end :]
+    else:
+        out[end - len(clip) : end] = clip
+
+    if len(ambient) > 0:
+        if len(ambient) >= WINDOW:
+            start = int(rng.integers(0, len(ambient) - WINDOW + 1))
+            seg = ambient[start : start + WINDOW].astype(np.float32)
+        else:
+            seg = np.resize(ambient.astype(np.float32), WINDOW)
+        snr_db = rng.uniform(5.0, 20.0)
+        p_sig = float(np.mean(out**2))
+        p_amb = float(np.mean(seg**2))
+        if p_sig > 0 and p_amb > 0:
+            scale = np.sqrt(p_sig / (p_amb * 10 ** (snr_db / 10)))
+            out = out + seg * np.float32(scale)
+
+    out = out * np.float32(rng.uniform(0.5, 1.5))
+    return np.clip(out, -1.0, 1.0).astype(np.float32)
+
+
+def sliding_windows(x: np.ndarray, window: int, step: int) -> np.ndarray:
+    """x를 window 길이, step 간격으로 자른다. (N, window). 짧으면 (0, window)."""
+    if len(x) < window:
+        return np.zeros((0, window), dtype=np.float32)
+    n = (len(x) - window) // step + 1
+    idx = np.arange(window)[None, :] + step * np.arange(n)[:, None]
+    return x[idx].astype(np.float32)
+
+
+def read_wav(path: str) -> np.ndarray:
+    with wave.open(path, "rb") as w:
+        if w.getframerate() != SAMPLE_RATE or w.getnchannels() != 1 or w.getsampwidth() != 2:
+            raise ValueError(f"16kHz mono 16비트 WAV가 아닙니다: {path}")
+        raw = w.readframes(w.getnframes())
+    return np.frombuffer(raw, dtype=np.int16).astype(np.float32) / 32767.0
+
+
+def _load_dir(dir: Path) -> list[np.ndarray]:
+    return [read_wav(p) for p in sorted(glob.glob(str(dir / "*.wav")))]
+
+
+def _split_items(items: list, rng: np.random.Generator) -> tuple[list, list]:
+    """항목(파일/조각) 단위로 80/20. 항목이 2개 이상이면 평가 쪽에 최소 1개를 둔다."""
+    order = rng.permutation(len(items))
+    n_test = max(1, round(len(items) * 0.2)) if len(items) >= 2 else 0
+    test = [items[i] for i in order[:n_test]]
+    train = [items[i] for i in order[n_test:]]
+    return train, test
+
+
+def _pieces(audio: np.ndarray) -> list[np.ndarray]:
+    return [audio[i : i + AMBIENT_PIECE] for i in range(0, len(audio), AMBIENT_PIECE) if len(audio[i : i + AMBIENT_PIECE]) >= WINDOW]
+
+
+_features = None
+
+
+def embed(windows: np.ndarray) -> np.ndarray:
+    """float32 (N, 32000) -> 임베딩 (N, 16, 96)."""
+    global _features
+    if len(windows) == 0:
+        return np.zeros((0, FRAMES, 96), dtype=np.float32)
+    if _features is None:
+        from openwakeword.utils import AudioFeatures
+
+        _features = AudioFeatures(inference_framework="onnx")
+    x = (np.clip(windows, -1.0, 1.0) * 32767).astype(np.int16)
+    return _features.embed_clips(x, batch_size=64).astype(np.float32)
+
+
+def _stream_scores(weights, audios: list[np.ndarray]) -> np.ndarray:
+    """각 녹음을 0.08초 간격으로 훑은 점수를 이어 붙인다."""
+    parts = []
+    for a in audios:
+        w = sliding_windows(a, WINDOW, EVAL_STEP)
+        if len(w):
+            parts.append(mlp_forward(weights, embed(w))[:, 0])
+    return np.concatenate(parts) if parts else np.zeros(0, dtype=np.float32)
+
+
+def _neg_windows(audios: list[np.ndarray]) -> np.ndarray:
+    """음성 학습용: 2초 창을 0.5초 간격으로. 2초보다 짧으면 0으로 채워 한 개."""
+    out = []
+    for a in audios:
+        if len(a) < WINDOW:
+            a = np.concatenate([a, np.zeros(WINDOW - len(a), dtype=np.float32)])
+        w = sliding_windows(a, WINDOW, NEG_STEP)
+        if len(w):
+            out.append(w)
+    return np.concatenate(out) if out else np.zeros((0, WINDOW), dtype=np.float32)
+
+
+def format_table(rep: TrainReport) -> str:
+    lines = ["임계값  감지율   시간당 오작동"]
+    for t in sorted(rep.recall):
+        lines.append(f"{t:<6.1f}  {rep.recall[t] * 100:5.1f}%  {rep.false_per_hour[t]:8.1f}")
+    return "\n".join(lines)
+
+
+def _fail(msg: str) -> int:
+    print(f"오류: {msg}", file=sys.stderr)
+    return 1
+
+
+def run(out: str) -> int:
+    from sklearn.neural_network import MLPClassifier
+
+    for kind in ("positive", "negative", "ambient"):
+        if not glob.glob(str(DATA_DIR / kind / "*.wav")):
+            return _fail(
+                f"녹음 데이터가 없습니다: {DATA_DIR / kind}\n"
+                f"먼저 `python -m haru_voice.train.record {kind}` 로 녹음해 주세요."
+            )
+
+    rng = np.random.default_rng(SEED)
+    positives = _load_dir(DATA_DIR / "positive")
+    negatives = _load_dir(DATA_DIR / "negative")
+    ambient_pieces = [p for a in _load_dir(DATA_DIR / "ambient") for p in _pieces(a)]
+    false_clips = _load_dir(DATA_DIR / "clips" / "false")
+    if len(positives) < 2 or len(ambient_pieces) < 2:
+        return _fail("양성 녹음은 2개 이상, ambient는 1분 이상 필요합니다.")
+
+    pos_tr, pos_te = _split_items(positives, rng)
+    neg_tr, neg_te = _split_items(negatives, rng)
+    amb_tr, amb_te = _split_items(ambient_pieces, rng)
+    amb_tr_cat = np.concatenate(amb_tr)
+    amb_te_cat = np.concatenate(amb_te)
+    print(f"양성 {len(pos_tr)}/{len(pos_te)}, 음성 {len(neg_tr)}/{len(neg_te)}, "
+          f"ambient 조각 {len(amb_tr)}/{len(amb_te)} (학습/평가)")
+
+    # 음성: negative + ambient 창 전부 + 오인식 클립
+    neg_x = embed(np.concatenate([_neg_windows(neg_tr), _neg_windows(amb_tr), _neg_windows(false_clips)]))
+
+    # 양성: 원본당 10개. 음성보다 적으면 클래스 비율을 맞추려고 증강을 더 만든다.
+    # (MLPClassifier.fit은 sample_weight가 없어 가중치 대신 양성 오버샘플링으로 균형을 맞춘다.)
+    n_pos = min(MAX_POS, max(AUG_PER_CLIP * len(pos_tr), len(neg_x)))
+    pos_windows = np.stack(
+        [augment_positive(pos_tr[i % len(pos_tr)], amb_tr_cat, rng) for i in range(n_pos)]
+    )
+    pos_x = embed(pos_windows)
+    print(f"학습 샘플: 양성 {len(pos_x)}, 음성 {len(neg_x)}")
+
+    x = np.concatenate([pos_x, neg_x]).reshape(len(pos_x) + len(neg_x), -1)
+    y = np.concatenate([np.ones(len(pos_x)), np.zeros(len(neg_x))])
+    clf = MLPClassifier(hidden_layer_sizes=(64,), early_stopping=True, max_iter=300, random_state=SEED)
+    clf.fit(x, y)
+    weights = list(zip(clf.coefs_, clf.intercepts_))
+
+    # 평가: 떼어 둔 양성(증강 5개씩)의 감지율, 떼어 둔 ambient·negative 훑기
+    eval_pos = np.stack([augment_positive(c, amb_te_cat, rng) for c in pos_te for _ in range(5)])
+    scores_pos = mlp_forward(weights, embed(eval_pos))[:, 0]
+    scores_neg = _stream_scores(weights, amb_te + neg_te)
+    rep = evaluate(scores_pos, scores_neg, EVAL_STEP_S, THRESHOLDS)
+    print(format_table(rep))
+    print(f"(평가 음성 길이 {len(scores_neg) * EVAL_STEP_S / 60:.1f}분)")
+
+    out_path = out if os.path.isabs(out) else str(VOICE_DIR / out)
+    os.makedirs(os.path.dirname(out_path), exist_ok=True)
+    export_mlp(weights, frames=FRAMES, path=out_path)
+    print(f"저장: {out_path}")
+    return 0
+
+
+def main(argv: list[str] | None = None) -> int:
+    ap = argparse.ArgumentParser(description="호출어 분류기 학습")
+    ap.add_argument("--out", default="models/haru_ya.onnx", help="voice/ 기준 상대 경로 또는 절대 경로")
+    args = ap.parse_args(argv)
+    return run(args.out)
+
+
+if __name__ == "__main__":
+    sys.exit(main())
