@@ -2,10 +2,16 @@ import { spawn } from 'node:child_process'
 import { createInterface } from 'node:readline'
 import { join } from 'node:path'
 
+export type TranscriptSource = 'hotkey' | 'wake'
+export type WakeState = 'on' | 'off' | 'unavailable'
+export type WakeSettings = { enabled: boolean; threshold: number }
+
 export type VoiceEvent =
   | { type: 'ready'; device: string }
   | { type: 'listening' }
-  | { type: 'transcript'; text: string }
+  | { type: 'transcript'; text: string; source: TranscriptSource }
+  | { type: 'wake'; score: number }
+  | { type: 'wakeStatus'; state: WakeState; reason?: string }
   | { type: 'error'; message: string }
   | { type: 'crashed' }
   /** Crashed twice within a minute; nothing restarts until retry(). */
@@ -35,7 +41,19 @@ function parseEvent(line: string): VoiceEvent | null {
     case 'listening':
       return { type: 'listening' }
     case 'transcript':
-      return typeof o.text === 'string' ? { type: 'transcript', text: o.text } : null
+      return typeof o.text === 'string'
+        ? { type: 'transcript', text: o.text, source: o.source === 'wake' ? 'wake' : 'hotkey' }
+        : null
+    case 'wake':
+      return typeof o.score === 'number' && Number.isFinite(o.score)
+        ? { type: 'wake', score: o.score }
+        : null
+    case 'wakeStatus': {
+      if (o.state !== 'on' && o.state !== 'off' && o.state !== 'unavailable') return null
+      return typeof o.reason === 'string'
+        ? { type: 'wakeStatus', state: o.state, reason: o.reason }
+        : { type: 'wakeStatus', state: o.state }
+    }
     case 'error':
       return typeof o.message === 'string' ? { type: 'error', message: o.message } : null
     default:
@@ -49,13 +67,14 @@ export class VoiceClient {
   private disposed = false
   private lastCrashAt: number | null = null
   private givenUp = false
-  /** A listen request is out and its transcript/error has not come back yet. */
+  /** A recording is under way (listen sent, or wake heard) and its transcript/error has not come back yet. */
   private busy = false
+  private wake: WakeState = 'off'
 
   constructor(
     private readonly start: () => ProcLike,
     private readonly onEvent: (e: VoiceEvent) => void,
-    private readonly opts: { now?: () => number } = {}
+    private readonly opts: { now?: () => number; wakeSettings?: () => WakeSettings } = {}
   ) {
     this.spawnProc()
   }
@@ -66,6 +85,16 @@ export class VoiceClient {
 
   get hasGivenUp(): boolean {
     return this.givenUp
+  }
+
+  /** Last wake word state reported by the voice process ('off' until it says otherwise). */
+  get wakeState(): WakeState {
+    return this.wake
+  }
+
+  /** Pushes new wake settings now if ready; otherwise the next ready sends opts.wakeSettings. */
+  setWake(s: WakeSettings): void {
+    if (this.ready) this.sendWake(s)
   }
 
   /** Starts one recording. False (and nothing sent) when not ready or already recording. */
@@ -103,17 +132,28 @@ export class VoiceClient {
     p.kill()
   }
 
+  private sendWake(s: WakeSettings): void {
+    this.proc?.write(`${JSON.stringify({ cmd: 'wake', enabled: s.enabled, threshold: s.threshold })}\n`)
+  }
+
   private spawnProc(): void {
     const p = this.start()
     this.proc = p
     this.ready = false
     this.busy = false
+    this.wake = 'off'
     p.onLine((line) => {
       if (this.proc !== p) return
       const ev = parseEvent(line)
       if (!ev) return
-      if (ev.type === 'ready') this.ready = true
+      if (ev.type === 'ready') {
+        this.ready = true
+        const w = this.opts.wakeSettings?.()
+        if (w) this.sendWake(w)
+      }
+      if (ev.type === 'wake' || ev.type === 'listening') this.busy = true
       if (ev.type === 'transcript' || ev.type === 'error') this.busy = false
+      if (ev.type === 'wakeStatus') this.wake = ev.state
       this.onEvent(ev)
     })
     p.onExit(() => {
@@ -128,6 +168,7 @@ export class VoiceClient {
     this.lastCrashAt = now
     this.ready = false
     this.busy = false
+    this.wake = 'off'
     this.proc = null
     if (recent) {
       this.givenUp = true

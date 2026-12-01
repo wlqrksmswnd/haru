@@ -26,7 +26,10 @@ class FakeProc implements ProcLike {
   }
 }
 
-function setup(clock: { t: number } = { t: 1000 }): {
+function setup(
+  clock: { t: number } = { t: 1000 },
+  wakeSettings?: () => { enabled: boolean; threshold: number }
+): {
   procs: FakeProc[]
   events: VoiceEvent[]
   client: VoiceClient
@@ -41,7 +44,7 @@ function setup(clock: { t: number } = { t: 1000 }): {
       return p
     },
     (e) => events.push(e),
-    { now: () => clock.t }
+    { now: () => clock.t, wakeSettings }
   )
   return { procs, events, client, clock }
 }
@@ -56,7 +59,7 @@ test('parses JSON lines and forwards events', () => {
   expect(events).toEqual([
     { type: 'ready', device: 'cuda' },
     { type: 'listening' },
-    { type: 'transcript', text: '안녕 하루' },
+    { type: 'transcript', text: '안녕 하루', source: 'hotkey' },
     { type: 'error', message: 'mic busy' }
   ])
 })
@@ -222,4 +225,82 @@ test('dispose sends shutdown, kills, and its exit is not a crash', () => {
   expect(procs).toHaveLength(1)
   client.listen()
   expect(p.written).toHaveLength(1)
+})
+
+const WAKE_ON = '{"cmd":"wake","enabled":true,"threshold":0.5}\n'
+const wakeOpts = (): { enabled: boolean; threshold: number } => ({ enabled: true, threshold: 0.5 })
+
+test('ready sends wake settings from opts', () => {
+  const { procs } = setup({ t: 1000 }, wakeOpts)
+  procs[0].emit('{"type":"ready","device":"cuda"}')
+  expect(procs[0].written).toEqual([WAKE_ON])
+})
+
+test('wake settings are re-sent after a crash restart', () => {
+  const { procs } = setup({ t: 1000 }, wakeOpts)
+  procs[0].emit('{"type":"ready","device":"cuda"}')
+  procs[0].exit(1)
+  procs[1].emit('{"type":"ready","device":"cuda"}')
+  expect(procs[1].written).toEqual([WAKE_ON])
+})
+
+test('setWake before ready is not written; after ready it is', () => {
+  const { procs, client } = setup({ t: 1000 }, wakeOpts)
+  client.setWake({ enabled: false, threshold: 0.3 })
+  expect(procs[0].written).toEqual([])
+  procs[0].emit('{"type":"ready","device":"cuda"}')
+  procs[0].written.length = 0
+  client.setWake({ enabled: false, threshold: 0.3 })
+  expect(procs[0].written).toEqual(['{"cmd":"wake","enabled":false,"threshold":0.3}\n'])
+})
+
+test('wake event parsed and marks busy: listen() returns false until transcript', () => {
+  const { procs, events, client } = setup()
+  procs[0].emit('{"type":"ready","device":"cuda"}')
+  procs[0].emit('{"type":"wake","score":0.9}')
+  expect(events).toContainEqual({ type: 'wake', score: 0.9 })
+  expect(client.listen()).toBe(false)
+  procs[0].emit('{"type":"transcript","text":"hi","source":"wake"}')
+  expect(client.listen()).toBe(true)
+})
+
+test('listening event marks busy', () => {
+  const { procs, client } = setup()
+  procs[0].emit('{"type":"ready","device":"cuda"}')
+  procs[0].emit('{"type":"listening"}')
+  expect(client.listen()).toBe(false)
+})
+
+test('malformed wake is ignored', () => {
+  const { procs, events, client } = setup()
+  procs[0].emit('{"type":"ready","device":"cuda"}')
+  procs[0].emit('{"type":"wake","score":"high"}')
+  expect(events).toEqual([{ type: 'ready', device: 'cuda' }])
+  expect(client.listen()).toBe(true)
+})
+
+test('transcript without source defaults to hotkey; source wake kept', () => {
+  const { procs, events } = setup()
+  procs[0].emit('{"type":"transcript","text":"a"}')
+  procs[0].emit('{"type":"transcript","text":"b","source":"wake"}')
+  procs[0].emit('{"type":"transcript","text":"c","source":"bogus"}')
+  expect(events).toEqual([
+    { type: 'transcript', text: 'a', source: 'hotkey' },
+    { type: 'transcript', text: 'b', source: 'wake' },
+    { type: 'transcript', text: 'c', source: 'hotkey' }
+  ])
+})
+
+test('wakeStatus updates wakeState; malformed state ignored; resets on restart', () => {
+  const { procs, events, client } = setup()
+  expect(client.wakeState).toBe('off')
+  procs[0].emit('{"type":"wakeStatus","state":"on"}')
+  expect(client.wakeState).toBe('on')
+  procs[0].emit('{"type":"wakeStatus","state":"bogus"}')
+  expect(client.wakeState).toBe('on')
+  procs[0].emit('{"type":"wakeStatus","state":"unavailable","reason":"no model"}')
+  expect(client.wakeState).toBe('unavailable')
+  expect(events.at(-1)).toEqual({ type: 'wakeStatus', state: 'unavailable', reason: 'no model' })
+  procs[0].exit(1)
+  expect(client.wakeState).toBe('off')
 })

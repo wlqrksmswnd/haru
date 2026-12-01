@@ -5,6 +5,7 @@ import path from 'node:path'
 import {
   DEFAULT_CONFIG,
   DEFAULT_MEMORY,
+  clampThreshold,
   JsonStore,
   type Config
 } from '../../src/main/store/jsonStore'
@@ -106,4 +107,21 @@ test('DEFAULT_CONFIG basics', () => {
   const c = DEFAULT_CONFIG('C:/Users/me')
   expect(c.hotkey).toBe('F8')
   expect(Array.isArray(c.shortcutDirs)).toBe(true)
+})
+
+test('clampThreshold: non-numbers fall back to 0.5, others clamp to 0.05..0.95', () => {
+  expect(clampThreshold('x')).toBe(0.5)
+  expect(clampThreshold(NaN)).toBe(0.5)
+  expect(clampThreshold(Infinity)).toBe(0.5)
+  expect(clampThreshold(0)).toBe(0.05)
+  expect(clampThreshold(2)).toBe(0.95)
+  expect(clampThreshold(0.3)).toBe(0.3)
+})
+
+test('old config.json without wake keys gets defaults', () => {
+  const f = path.join(dir, 'c.json')
+  fs.writeFileSync(f, JSON.stringify({ hotkey: 'Alt+H' }))
+  const c: Config = new JsonStore(f, DEFAULT_CONFIG('C:/Users/me')).get()
+  expect(c.wakeWordEnabled).toBe(true)
+  expect(c.wakeThreshold).toBe(0.5)
 })
