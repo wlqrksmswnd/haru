@@ -83,13 +83,40 @@ class OwwDetector:
         self._model.reset()
 
 
+FEATURE_MODEL_FILES = ("melspectrogram.onnx", "embedding_model.onnx")
+FEATURE_MODELS_FIX = (
+    "openWakeWord 특징 모델이 없어요: "
+    r'voice\.venv\Scripts\python -c "import openwakeword.utils as u; u.download_models([])"'
+)
+
+
+def _feature_models_dir() -> str | None:
+    """openwakeword가 특징 모델(melspectrogram·embedding)을 찾는 폴더. 패키지가 없으면 None."""
+    try:
+        import openwakeword
+    except Exception:
+        return None
+    return os.path.join(os.path.dirname(os.path.abspath(openwakeword.__file__)), "resources", "models")
+
+
+def _feature_models_missing(err: Exception) -> bool:
+    """감지기 생성 실패가 특징 모델이 없어서인지: 오류 문구나 실제 파일로 판단한다."""
+    if any(name in str(err) for name in FEATURE_MODEL_FILES):
+        return True
+    d = _feature_models_dir()
+    return d is not None and not all(os.path.isfile(os.path.join(d, n)) for n in FEATURE_MODEL_FILES)
+
+
 def load_detector(path: str) -> tuple[WakeDetector | None, str | None]:
-    """감지기를 만든다. 실패해도 예외 대신 (None, 이유)를 돌려준다."""
+    """감지기를 만든다. 실패해도 예외 대신 (None, 이유)를 돌려준다.
+    openWakeWord 특징 모델이 없어서 실패하면 이유에 받는 명령을 넣는다."""
     if not os.path.isfile(path):
         return None, f"model not found: {path}"
     try:
         return OwwDetector(path), None
     except Exception as e:
+        if _feature_models_missing(e):
+            return None, FEATURE_MODELS_FIX
         return None, f"{type(e).__name__}: {e}"
 
 

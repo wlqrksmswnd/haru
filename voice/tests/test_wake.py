@@ -57,3 +57,41 @@ def test_save_clip_writes_wav(tmp_path):
         assert w.getnchannels() == 1
         assert w.getsampwidth() == 2
         assert w.getnframes() == 8000
+
+
+def test_load_detector_missing_feature_models_gives_fix_command(tmp_path, monkeypatch):
+    from haru_voice import wake as W
+
+    model = tmp_path / "haru_ya.onnx"
+    model.write_bytes(b"x")
+
+    def boom(path):
+        raise RuntimeError("[ONNXRuntimeError] : 3 : NO_SUCHFILE : Load model from .../melspectrogram.onnx failed")
+
+    monkeypatch.setattr(W, "OwwDetector", boom)
+    det, reason = W.load_detector(str(model))
+    assert det is None
+    assert "openWakeWord 특징 모델이 없어요" in reason
+    assert 'u.download_models([])' in reason and r"voice\.venv\Scripts\python" in reason
+
+
+def test_load_detector_feature_files_missing_detected_by_dir(tmp_path, monkeypatch):
+    from haru_voice import wake as W
+
+    model = tmp_path / "haru_ya.onnx"
+    model.write_bytes(b"x")
+    feat_dir = tmp_path / "oww_models"
+    feat_dir.mkdir()
+    (feat_dir / "melspectrogram.onnx").write_bytes(b"x")  # embedding_model.onnx만 없음
+
+    def boom(path):
+        raise ValueError("something opaque")
+
+    monkeypatch.setattr(W, "OwwDetector", boom)
+    monkeypatch.setattr(W, "_feature_models_dir", lambda: str(feat_dir))
+    det, reason = W.load_detector(str(model))
+    assert det is None and "openWakeWord 특징 모델이 없어요" in reason
+
+    (feat_dir / "embedding_model.onnx").write_bytes(b"x")  # 다 있으면 원래 오류를 그대로
+    det, reason = W.load_detector(str(model))
+    assert det is None and reason == "ValueError: something opaque"
