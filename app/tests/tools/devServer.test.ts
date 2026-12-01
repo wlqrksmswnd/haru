@@ -234,30 +234,20 @@ test('restart when not running just starts (still confirms first time)', async (
   expect('confirm' in (await b.mgr.restart(project))).toBe(true)
 })
 
-test('logLines keeps the latest run, ANSI stripped, ring buffer of 2000', async () => {
+test('logs returns card with last n lines, ANSI stripped, ring buffer of 500', async () => {
   const { mgr, children } = setup({ approved: true })
   await mgr.start(project)
-  for (let i = 1; i <= 2100; i++) children[0].emit(`\x1b[31mline ${i}\x1b[0m`)
-  const lines = mgr.logLines(project)!
-  expect(lines).toHaveLength(2000)
-  expect(lines[0]).toBe('line 101')
-  expect(lines[1999]).toBe('line 2100')
-  lines.push('mutated')
-  expect(mgr.logLines(project)).toHaveLength(2000) // a copy
-})
-
-test('onLog streams reset on each run and every stripped line, until unsubscribed', async () => {
-  const { mgr, children } = setup({ approved: true })
-  const events: unknown[] = []
-  const off = mgr.onLog((path, e) => events.push([path, e]))
-  await mgr.start(project)
-  children[0].emit('\x1b[32mhello\x1b[0m')
-  off()
-  children[0].emit('after')
-  expect(events).toEqual([
-    [project.path, { kind: 'reset' }],
-    [project.path, { kind: 'line', line: 'hello' }]
-  ])
+  for (let i = 1; i <= 600; i++) children[0].emit(`\x1b[31mline ${i}\x1b[0m`)
+  const out = mgr.logs(project)
+  if (!('present' in out) || out.present.kind !== 'card') throw new Error('expected card')
+  expect(out.present.title).toBe('Path Mix 로그')
+  expect(out.present.rows).toHaveLength(20)
+  expect(out.present.rows[0]).toEqual({ label: '', value: 'line 581' })
+  expect(out.present.rows[19]).toEqual({ label: '', value: 'line 600' })
+  const all = mgr.logs(project, 1000)
+  if (!('present' in all) || all.present.kind !== 'card') throw new Error('expected card')
+  expect(all.present.rows).toHaveLength(500)
+  expect(all.present.rows[0].value).toBe('line 101')
 })
 
 test('stopAll kills every running tree, stays quiet on exit, and continues past failures', async () => {
@@ -362,13 +352,15 @@ test('dev server powershell runs non-interactive with execution policy bypass', 
   ])
 })
 
-test('logs stay available after exit; never ran -> null', async () => {
+test('logs stay available after exit; none -> bubble', async () => {
   const { mgr, children } = setup({ approved: true })
-  expect(mgr.logLines(project)).toBeNull()
+  expect(text(mgr.logs(project))).toBe('Path Mix 로그가 아직 없어요')
   await mgr.start(project)
   children[0].emit('boom')
   children[0].exit(1)
-  expect(mgr.logLines(project)).toEqual(['boom'])
+  const out = mgr.logs(project, 5)
+  if (!('present' in out) || out.present.kind !== 'card') throw new Error('expected card')
+  expect(out.present.rows).toEqual([{ label: '', value: 'boom' }])
 })
 
 const expoPkg = {

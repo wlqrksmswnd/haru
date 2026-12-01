@@ -21,7 +21,6 @@ import { registerHotkey } from './hotkey'
 import { listProjects, resolveProject } from './context/projects'
 import { Orchestrator, type HaruState } from './orchestrator'
 import { createOverlayWindow } from './overlayWindow'
-import { LogWindows } from './logWindow'
 import { realExec } from './shell'
 import {
   DEFAULT_CONFIG,
@@ -129,7 +128,6 @@ function start(): void {
   servers = new DevServerManager(realSpawner, exec, memory, notify, (dir) =>
     JSON.parse(fs.readFileSync(path.join(dir, 'package.json'), 'utf8'))
   )
-  const logWindows = new LogWindows(servers)
   const orch = new Orchestrator({
     match: matchIntent,
     launchApp: (name) => launchAppTool(exec, name, config.get().shortcutDirs),
@@ -144,10 +142,6 @@ function start(): void {
       ),
     openProject: (p) => openProjectTool(exec, p),
     servers,
-    showLogs: (p) =>
-      logWindows.show(p)
-        ? { present: bubble(`${p.name} 로그 창을 열었어요`) }
-        : { present: bubble(`${p.name} 로그가 아직 없어요. 하루가 켠 서버의 로그만 볼 수 있어요`) },
     rememberProject: (p) =>
       memory.update((m) => {
         m.lastProject = p.path
