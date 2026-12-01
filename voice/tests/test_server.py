@@ -20,13 +20,15 @@ class FakeRecorder:
     def __init__(self, audio=None, block=False):
         self.audio = np.ones(16000, "float32") if audio is None else audio
         self.prerolls = []
+        self.wakes = []  # record(wake=...) 값
         self.entered = threading.Event()
         self.release = threading.Event()
         if not block:
             self.release.set()
 
-    def record(self, preroll_frames=HOTKEY_PREROLL_FRAMES):
+    def record(self, preroll_frames=HOTKEY_PREROLL_FRAMES, wake=False):
         self.prerolls.append(preroll_frames)
+        self.wakes.append(wake)
         self.entered.set()
         assert self.release.wait(TIMEOUT)
         return self.audio
@@ -271,6 +273,7 @@ def test_wake_triggers_listen_with_wake_source_and_preroll():
         {"type": "transcript", "text": "하루야 포트 확인해줘", "source": "wake"},
     ]
     assert s.recorder.prerolls == [WAKE_PREROLL_FRAMES]
+    assert s.recorder.wakes == [True]  # 호출어 녹음 방식(직전 소리 다듬기, 최소 말 길이)
 
 
 def test_hotkey_listen_has_hotkey_source():
@@ -280,6 +283,7 @@ def test_hotkey_listen_has_hotkey_source():
     lines = s.shutdown()
     assert lines[-1] == {"type": "transcript", "text": "서버 켜줘", "source": "hotkey"}
     assert s.recorder.prerolls == [HOTKEY_PREROLL_FRAMES]
+    assert s.recorder.wakes == [False]
 
 
 def test_listen_during_recording_is_dropped():
@@ -475,3 +479,28 @@ def test_wake_clip_save_failure_does_not_break_detection(tmp_path, capsys):
     wake.feed(chunk_frame())
     assert fired == [0.9]
     assert "clip" in capsys.readouterr().err
+
+
+class ResetFailDetector(FakeDetector):
+    def reset(self):
+        super().reset()
+        raise RuntimeError("reset boom")
+
+
+def test_detector_reset_error_is_logged_once_and_server_keeps_going(capsys):
+    det = ResetFailDetector(score=0.9)
+    wake = make_wake(det)
+    s = Server(transcriber=FakeTranscriber("하루야 서버 켜줘"), wake=wake)
+    s.send({"cmd": "wake", "enabled": True})  # set_enabled → reset 실패
+    s.wait_type("wakeStatus", state="on")
+    wake.feed(chunk_frame())  # 발동 → 녹음 → resume → reset 실패
+    s.wait_type("transcript", source="wake")
+    s.send({"cmd": "listen"})  # 메인 루프가 살아 있다
+    s.stdout.wait_for(lambda l: l["type"] == "transcript" and l["source"] == "hotkey")
+    lines = s.shutdown()
+    assert [l["type"] for l in lines if l["type"] in ("transcript", "error")] == ["transcript", "transcript"]
+    assert det.resets >= 2
+    err = capsys.readouterr().err
+    assert err.count("wake detector reset error: RuntimeError: reset boom") == 1
+    wake.feed(chunk_frame())  # 감지도 계속 된다(reset 실패해도 일시정지가 풀렸다)
+    assert det.fed == 2

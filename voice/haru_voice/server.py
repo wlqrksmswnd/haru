@@ -27,7 +27,7 @@ DEFAULT_UNAVAILABLE_REASON = "wake word model not loaded"
 
 
 class Recorder(Protocol):
-    def record(self, preroll_frames: int = HOTKEY_PREROLL_FRAMES) -> np.ndarray: ...
+    def record(self, preroll_frames: int = HOTKEY_PREROLL_FRAMES, wake: bool = False) -> np.ndarray: ...
 
 
 class Transcriber(Protocol):
@@ -67,6 +67,7 @@ class WakeLoop:
         self._paused = False
         self._ring: deque[np.ndarray] = deque()  # 클립 저장용 최근 프레임
         self._ring_samples = 0
+        self._last_reset_error: Optional[str] = None
         self._frames: queue.Queue[np.ndarray] = queue.Queue(maxsize=WAKE_QUEUE_FRAMES)
         self._stop = threading.Event()
         self._thread: Optional[threading.Thread] = None
@@ -107,7 +108,16 @@ class WakeLoop:
                 break
 
     def _reset_locked(self) -> None:
-        self._detector.reset()
+        # 감지기 reset이 실패해도 메인 루프(resume·set_enabled)로 예외가 나가면 안 된다.
+        # 같은 오류는 한 번만 남긴다.
+        try:
+            self._detector.reset()
+            self._last_reset_error = None
+        except Exception as e:
+            msg = f"{type(e).__name__}: {e}"
+            if msg != self._last_reset_error:
+                _log(f"wake detector reset error: {msg}")
+            self._last_reset_error = msg
         self._rechunker.reset()
         self._ring.clear()
         self._ring_samples = 0
@@ -281,12 +291,13 @@ def run_server(
         return True
 
     def record(source: str, preroll_frames: int) -> None:
+        # 호출어 녹음은 recorder가 직전 소리를 다듬고 짧은 소리로는 말 시작으로 보지 않는다
         if wake is not None:
             wake.pause()
         try:
             out.emit({"type": "listening"})
             try:
-                text = transcriber.transcribe(recorder.record(preroll_frames=preroll_frames))
+                text = transcriber.transcribe(recorder.record(preroll_frames=preroll_frames, wake=source == "wake"))
             except Exception as e:  # 서버는 계속 살아 있어야 한다
                 out.emit({"type": "error", "message": str(e)}, end_recording=True)
                 return

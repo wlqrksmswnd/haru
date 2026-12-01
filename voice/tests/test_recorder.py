@@ -5,9 +5,11 @@ from haru_voice.recorder import (
     FRAME_SAMPLES,
     HOTKEY_PREROLL_FRAMES,
     WAKE_PREROLL_FRAMES,
+    WAKE_MIN_VOICED_FRAMES,
     MicBuffer,
     collect,
     is_speech_finished,
+    trim_wake_preroll,
 )
 
 
@@ -51,8 +53,19 @@ def test_default_buffer_keeps_wake_preroll():
     b = MicBuffer()
     for i in range(60):
         b.push(np.full(480, i, "float32"))
-    assert [f[0] for f in b.begin(WAKE_PREROLL_FRAMES)] == list(range(10, 60))
-    assert HOTKEY_PREROLL_FRAMES == 16 and WAKE_PREROLL_FRAMES == 50
+    assert [f[0] for f in b.begin(WAKE_PREROLL_FRAMES)] == list(range(60))  # 60개 모두 남아 있다
+    b.end()
+    for i in range(80):
+        b.push(np.full(480, i, "float32"))
+    assert [f[0] for f in b.begin(WAKE_PREROLL_FRAMES)] == list(range(80 - WAKE_PREROLL_FRAMES, 80))
+    assert HOTKEY_PREROLL_FRAMES == 16 and WAKE_PREROLL_FRAMES == 67  # 약 2초
+
+
+def test_begin_with_fewer_frames_than_requested_returns_all():
+    b = MicBuffer(preroll_frames=67)
+    for i in range(10):
+        b.push(np.full(480, i, "float32"))
+    assert [f[0] for f in b.begin(16)] == list(range(10))
 
 
 def test_sink_gets_frames_only_while_not_listening():
@@ -88,3 +101,93 @@ def test_collect_ignores_preroll_noise_when_deciding_speech_started():
 def test_collect_stalled_mic_raises():
     with pytest.raises(RuntimeError):
         collect([], feeder([frame(0.0)] * 3))
+
+
+# --- 호출어 녹음: 직전 소리 다듬기, 말 시작 판단 ---
+
+
+def levels(frames):
+    return [round(float(f[0]), 3) for f in frames]
+
+
+def test_trim_wake_preroll_drops_earlier_unrelated_speech():
+    # 앞 문장 10프레임 → 무음 10프레임(300ms) → 무음 7 → "하루야" 20프레임 → 발동 직전 무음 3
+    frames = [frame(0.2)] * 10 + [frame(0.0)] * 17 + [frame(0.3)] * 20 + [frame(0.0)] * 3
+    out = trim_wake_preroll(frames)
+    assert levels(out) == [0.0] * 7 + [0.3] * 20 + [0.0] * 3  # "하루야" + 앞 0.2초만
+
+
+def test_trim_wake_preroll_keeps_run_with_short_gaps():
+    # "하 루 야" 사이 무음 5프레임(150ms) 이하는 한 덩어리로 본다
+    word = [frame(0.3)] * 6 + [frame(0.0)] * 5 + [frame(0.3)] * 6 + [frame(0.0)] * 3 + [frame(0.3)] * 6
+    frames = [frame(0.001)] * 30 + word
+    out = trim_wake_preroll(frames)
+    assert len(out) == 7 + len(word)
+    assert levels(out[7:]) == levels(word)
+
+
+def test_trim_wake_preroll_keeps_everything_when_too_short_to_trim():
+    frames = [frame(0.0)] * 3 + [frame(0.3)] * 20
+    assert len(trim_wake_preroll(frames)) == 23  # 앞쪽 0.2초를 채울 만큼도 없으면 있는 만큼
+
+
+def test_trim_wake_preroll_all_silent_is_kept():
+    frames = [frame(0.001)] * 67
+    assert len(trim_wake_preroll(frames)) == 67
+    assert trim_wake_preroll([]) == []
+
+
+def test_wake_collect_ignores_single_click_before_paused_command():
+    # 발동 직후 숨소리·딸깍 1프레임 → 1초 쉼 → 명령 10프레임 → 무음
+    live = [frame(0.5)] + [frame(0.0)] * 33 + [frame(0.3)] * 10 + [frame(0.0)] * 25
+    audio = collect([], feeder(live), min_voiced_frames=WAKE_MIN_VOICED_FRAMES)
+    assert audio.size == len(live) * FRAME_SAMPLES  # 명령까지 들어 있다
+    assert WAKE_MIN_VOICED_FRAMES == 5
+
+
+def test_hotkey_collect_still_starts_on_single_loud_frame():
+    live = [frame(0.5)] + [frame(0.0)] * 33 + [frame(0.3)] * 10 + [frame(0.0)] * 25
+    audio = collect([], feeder(live))
+    assert audio.size == 26 * FRAME_SAMPLES  # 단축키는 예전 그대로: 1프레임 + 무음 25프레임에서 끝
+
+
+def test_wake_collect_only_clicks_times_out_empty():
+    live = ([frame(0.5)] + [frame(0.0)] * 4) * 40  # 짧은 소리만 반복, 말은 없음
+    assert collect([], feeder(live), min_voiced_frames=WAKE_MIN_VOICED_FRAMES).size == 0
+
+
+def test_recorder_wake_record_trims_preroll_and_needs_voiced_run(monkeypatch):
+    from haru_voice import recorder as R
+
+    rec = R.Recorder()
+
+    class Active:
+        active = True
+
+    rec._stream = Active()
+    for f in [frame(0.2)] * 10 + [frame(0.0)] * 17 + [frame(0.3)] * 20 + [frame(0.0)] * 3:
+        rec._buffer.push(f)
+    live = [frame(0.5)] + [frame(0.0)] * 33 + [frame(0.3)] * 10 + [frame(0.0)] * 25
+    it = iter(live)
+    monkeypatch.setattr(rec._buffer, "next", lambda timeout: next(it, None))
+    audio = rec.record(preroll_frames=R.WAKE_PREROLL_FRAMES, wake=True)
+    assert audio.size == (30 + len(live)) * FRAME_SAMPLES
+    assert audio[0] == pytest.approx(0.0) and audio[7 * FRAME_SAMPLES] == pytest.approx(0.3)
+
+
+def test_recorder_hotkey_record_keeps_preroll_untrimmed(monkeypatch):
+    from haru_voice import recorder as R
+
+    rec = R.Recorder()
+
+    class Active:
+        active = True
+
+    rec._stream = Active()
+    for f in [frame(0.2)] * 20:
+        rec._buffer.push(f)
+    live = [frame(0.3)] * 5 + [frame(0.0)] * 25
+    it = iter(live)
+    monkeypatch.setattr(rec._buffer, "next", lambda timeout: next(it, None))
+    audio = rec.record()
+    assert audio.size == (R.HOTKEY_PREROLL_FRAMES + 30) * FRAME_SAMPLES
