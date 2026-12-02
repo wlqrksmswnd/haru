@@ -27,7 +27,9 @@ DATA_DIR = Path(__file__).resolve().parent.parent.parent / "data"
 VOICE_DIR = Path(__file__).resolve().parent.parent.parent
 
 OWW_DIR = DATA_DIR / "oww"  # fetch_negatives가 받은 공개 음성 특징
-PUBLIC_NEG = 40000  # 학습에 쓸 공개 음성 창 수 (약 14시간 분량)
+PUBLIC_NEG = 80000  # 학습에 쓸 공개 음성 창 수 (약 28시간 분량)
+NEG_WEIGHT = 100.0  # 음성 창 하나의 학습 가중치 (양성은 1)
+EPOCHS = 30  # early stopping은 정확도 기준이라 오작동을 못 보므로 끄고 고정 횟수로 학습한다
 AUG_PER_CLIP = 40  # 양성 원본 1개당 증강 개수 (복제하지 않고 새로 만든다)
 NEG_STEP = 8000  # 음성 학습 창 간격 (0.5초)
 EVAL_STEP = 1280  # 평가 훑기 간격 (0.08초)
@@ -57,11 +59,10 @@ def public_validation_windows(oww_dir: Path) -> np.ndarray | None:
     return np.lib.stride_tricks.sliding_window_view(frames, FRAMES, axis=0).transpose(0, 2, 1)
 
 
-def balance_weights(y: np.ndarray) -> np.ndarray:
-    """음성 1, 양성은 음성 합계와 같아지도록 키운 학습 가중치. 양성을 복제하는 대신 쓴다."""
-    y = np.asarray(y)
-    n_pos, n_neg = int(np.sum(y == 1)), int(np.sum(y == 0))
-    return np.where(y == 1, n_neg / max(1, n_pos), 1.0)
+def train_weights(y: np.ndarray) -> np.ndarray:
+    """양성 1, 음성 NEG_WEIGHT인 학습 가중치. 시간당 오작동 1회는 창 수만 개 중 1개 꼴이라
+    클래스를 반반으로 맞추면 오작동이 너무 많다. 음성을 크게 무겁게 둔다(2026-12-02 스윕에서 고름)."""
+    return np.where(np.asarray(y) == 1, 1.0, NEG_WEIGHT)
 
 
 @dataclass
@@ -373,7 +374,7 @@ def run(out: str) -> int:
     else:
         neg_x = np.concatenate([neg_x, public])
 
-    # 양성: 원본당 AUG_PER_CLIP개를 새로 증강한다(같은 창을 복제하지 않는다). 클래스 균형은 학습 가중치로 맞춘다.
+    # 양성: 원본당 AUG_PER_CLIP개를 새로 증강한다(같은 창을 복제하지 않는다). 음성 쪽을 train_weights로 무겁게 둔다.
     n_pos = min(MAX_POS, AUG_PER_CLIP * len(pos_tr))
     # 그중 ONE_BREATH_FRACTION만큼은 "하루야" 뒤에 학습용 명령 녹음을 이어 붙인 한숨 양성
     n_breath = one_breath_count(n_pos, len(cmd_tr))
@@ -391,8 +392,8 @@ def run(out: str) -> int:
 
     x = np.concatenate([pos_x, neg_x]).reshape(len(pos_x) + len(neg_x), -1)
     y = np.concatenate([np.ones(len(pos_x)), np.zeros(len(neg_x))])
-    clf = MLPClassifier(hidden_layer_sizes=(64,), alpha=1e-3, early_stopping=True, max_iter=200, random_state=SEED)
-    clf.fit(x, y, sample_weight=balance_weights(y))
+    clf = MLPClassifier(hidden_layer_sizes=(64,), alpha=1e-3, early_stopping=False, max_iter=EPOCHS, random_state=SEED)
+    clf.fit(x, y, sample_weight=train_weights(y))
     weights = list(zip(clf.coefs_, clf.intercepts_))
 
     # 평가: 떼어 둔 양성(증강 5개씩)의 감지율, 떼어 둔 ambient·negative 훑기, 공개 검증 세트(있으면)

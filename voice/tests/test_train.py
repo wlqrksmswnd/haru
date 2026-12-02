@@ -330,10 +330,10 @@ def test_public_validation_windows_slide_over_frames(tmp_path):
     assert np.array_equal(w[2], frames[2:18])
 
 
-def test_balance_weights_make_classes_equal_total():
-    from haru_voice.train.train import balance_weights
+def test_train_weights_favor_negatives():
+    from haru_voice.train.train import NEG_WEIGHT, train_weights
 
-    y = np.array([1, 1, 0, 0, 0, 0, 0, 0])
-    w = balance_weights(y)
-    assert w[y == 1].sum() == pytest.approx(w[y == 0].sum())
-    assert w[y == 0][0] == pytest.approx(1.0)
+    y = np.array([1, 1, 0, 0, 0])
+    w = train_weights(y)
+    assert np.all(w[y == 1] == 1.0)
+    assert np.all(w[y == 0] == NEG_WEIGHT) and NEG_WEIGHT > 1
