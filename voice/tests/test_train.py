@@ -223,3 +223,27 @@ def test_phrase_path_numbers_within_each_folder(tmp_path):
     import pytest
     with pytest.raises(ValueError):
         R.phrase_path(tmp_path, len(NEGATIVE_PHRASES) + 1)
+
+
+def test_record_positive_only_overwrites_numbered_files(tmp_path):
+    from haru_voice.train import record as R
+
+    pos = tmp_path / "positive"
+    pos.mkdir()
+    for n in (1, 36, 57):
+        R.write_wav(str(pos / f"{n:03d}.wav"), np.zeros(160, dtype=np.float32))
+    asked = []
+    R.run_positive(0, data_dir=tmp_path, record=lambda s: np.zeros(3200, dtype=np.float32),
+                   ask=asked.append, only=[36, 57])
+    sizes = {p.name: p.stat().st_size for p in pos.iterdir()}
+    assert sorted(sizes) == ["001.wav", "036.wav", "057.wav"]
+    assert sizes["036.wav"] > sizes["001.wav"] and sizes["057.wav"] > sizes["001.wav"]
+    assert len(asked) == 2 and "하루야" in asked[0]
+
+
+def test_record_only_rejected_for_ambient():
+    import pytest
+    from haru_voice.train import record as R
+
+    with pytest.raises(SystemExit):
+        R.main(["ambient", "--only", "3"])

@@ -2,6 +2,7 @@
 
 python -m haru_voice.train.record positive|negative|ambient [--count N] [--minutes M]
 python -m haru_voice.train.record negative --only 39   # 39번 문장만 다시 녹음
+python -m haru_voice.train.record positive --only 36 57   # positive/036.wav, 057.wav만 다시 녹음
 """
 from __future__ import annotations
 
@@ -77,15 +78,26 @@ def _save_next(dir: str, audio: np.ndarray) -> str:
     return path
 
 
-def run_positive(count: int) -> None:
-    dir = str(DATA_DIR / "positive")
+def run_positive(count: int, data_dir: Path = DATA_DIR, record=None, ask=input, only: list[int] | None = None) -> None:
+    """'하루야'를 count번 녹음한다. only를 주면 positive/NNN.wav 그 번호만 다시 녹음해 덮어쓴다."""
+    record = record or _record
+    dir = str(Path(data_dir) / "positive")
+    if only:
+        os.makedirs(dir, exist_ok=True)
+        for n in only:
+            tip = _TIPS[(n - 1) % len(_TIPS)]
+            ask(f"\n[{n:03d}.wav 다시 녹음] ({tip})  >>> 하루야  (Enter 후 말하기)")
+            path = os.path.join(dir, f"{n:03d}.wav")
+            write_wav(path, record(POSITIVE_SECONDS))
+            print(f"덮어씀: {path}")
+        return
     print(f"'하루야'를 {count}번 녹음합니다. Enter를 누르고 바로 말하세요 (2초). 그만하려면 Ctrl+C.")
     print("'하루야'만 말하세요(뒤에 명령은 붙이지 마세요). 안내에 따라 거리, 크기, 말투를 바꿔 주세요.")
     for i in range(count):
         prompt = POSITIVE_PROMPTS[i % len(POSITIVE_PROMPTS)]
         tip = _TIPS[i % len(_TIPS)]
-        input(f"\n[{i + 1}/{count}] ({tip})  >>> {prompt}  (Enter 후 말하기)")
-        path = _save_next(dir, _record(POSITIVE_SECONDS))
+        ask(f"\n[{i + 1}/{count}] ({tip})  >>> {prompt}  (Enter 후 말하기)")
+        path = _save_next(dir, record(POSITIVE_SECONDS))
         print(f"저장: {path}")
 
 
@@ -152,13 +164,13 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--count", type=int, default=60)
     ap.add_argument("--minutes", type=float, default=20.0)
     ap.add_argument("--only", type=int, nargs="+", metavar="N",
-                    help="negative: 이 번호의 문장만 다시 녹음해 덮어쓴다 (예: --only 39 41)")
+                    help="positive: NNN.wav 번호, negative: 화면의 문장 번호만 다시 녹음해 덮어쓴다 (예: --only 39 41)")
     args = ap.parse_args(argv)
-    if args.only and args.kind != "negative":
-        ap.error("--only는 negative에서만 쓸 수 있습니다")
+    if args.only and args.kind == "ambient":
+        ap.error("--only는 positive, negative에서만 쓸 수 있습니다")
     try:
         if args.kind == "positive":
-            run_positive(args.count)
+            run_positive(args.count, only=args.only)
         elif args.kind == "negative":
             try:
                 run_negative(only=args.only)
