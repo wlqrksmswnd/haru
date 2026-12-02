@@ -194,3 +194,32 @@ def test_record_negative_puts_commands_in_command_dir(tmp_path):
     R.run_negative(data_dir=tmp_path, record=lambda s: np.zeros(160, dtype=np.float32), ask=lambda _: "")
     assert len(list((tmp_path / "negative").iterdir())) == len(NON_COMMAND_PHRASES)
     assert len(list((tmp_path / "command").iterdir())) == len(COMMAND_PHRASES)
+
+
+def test_record_negative_only_overwrites_that_phrase_file(tmp_path):
+    from haru_voice.train import record as R
+    from haru_voice.train.phrases import NEGATIVE_PHRASES
+
+    R.run_negative(data_dir=tmp_path, record=lambda s: np.zeros(1600, dtype=np.float32), ask=lambda _: "")
+    before = {p: p.stat().st_size for p in tmp_path.rglob("*.wav")}
+    target = R.phrase_path(tmp_path, 39)
+    asked = []
+    R.run_negative(data_dir=tmp_path, record=lambda s: np.zeros(3200, dtype=np.float32),
+                   ask=asked.append, only=[39])
+    after = {p: p.stat().st_size for p in tmp_path.rglob("*.wav")}
+    assert set(after) == set(before)  # 새 파일 없이 덮어쓰기만
+    assert [p for p in after if after[p] != before[p]] == [target]
+    assert len(asked) == 1 and NEGATIVE_PHRASES[38] in asked[0]
+
+
+def test_phrase_path_numbers_within_each_folder(tmp_path):
+    from haru_voice.train import record as R
+    from haru_voice.train.phrases import COMMAND_PHRASES, NEGATIVE_PHRASES
+
+    first_cmd = next(i for i, p in enumerate(NEGATIVE_PHRASES, 1) if p in COMMAND_PHRASES)
+    first_neg = next(i for i, p in enumerate(NEGATIVE_PHRASES, 1) if p not in COMMAND_PHRASES)
+    assert R.phrase_path(tmp_path, first_cmd) == tmp_path / "command" / "001.wav"
+    assert R.phrase_path(tmp_path, first_neg) == tmp_path / "negative" / "001.wav"
+    import pytest
+    with pytest.raises(ValueError):
+        R.phrase_path(tmp_path, len(NEGATIVE_PHRASES) + 1)

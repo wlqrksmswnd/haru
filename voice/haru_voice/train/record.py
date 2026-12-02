@@ -1,6 +1,7 @@
 """호출어 학습용 녹음 도우미.
 
 python -m haru_voice.train.record positive|negative|ambient [--count N] [--minutes M]
+python -m haru_voice.train.record negative --only 39   # 39번 문장만 다시 녹음
 """
 from __future__ import annotations
 
@@ -88,11 +89,30 @@ def run_positive(count: int) -> None:
         print(f"저장: {path}")
 
 
-def run_negative(data_dir: Path = DATA_DIR, record=None, ask=input) -> None:
+def phrase_path(data_dir: Path, n: int) -> Path:
+    """negative 녹음의 n번(화면의 [n/전체]) 문장이 처음 녹음 때 저장된 파일 경로.
+    command/와 negative/는 번호를 따로 매기므로 같은 종류 안에서 몇 번째인지로 정한다."""
+    if not 1 <= n <= len(NEGATIVE_PHRASES):
+        raise ValueError(f"번호는 1~{len(NEGATIVE_PHRASES)} 사이여야 합니다: {n}")
+    is_cmd = NEGATIVE_PHRASES[n - 1] in COMMAND_PHRASES
+    k = sum((p in COMMAND_PHRASES) == is_cmd for p in NEGATIVE_PHRASES[:n])
+    return Path(data_dir) / ("command" if is_cmd else "negative") / f"{k:03d}.wav"
+
+
+def run_negative(data_dir: Path = DATA_DIR, record=None, ask=input, only: list[int] | None = None) -> None:
     """음성 문장을 녹음한다. 명령문(COMMAND_PHRASES)은 data/command/에, 나머지는 data/negative/에 둔다.
-    명령 녹음은 학습 때 음성으로도 쓰고 "하루야" 뒤에 이어 붙여 한숨 양성도 만든다."""
+    명령 녹음은 학습 때 음성으로도 쓰고 "하루야" 뒤에 이어 붙여 한숨 양성도 만든다.
+    only를 주면 그 번호의 문장만 다시 녹음해 원래 파일을 덮어쓴다."""
     record = record or _record
     total = len(NEGATIVE_PHRASES)
+    if only:
+        paths = [phrase_path(data_dir, n) for n in only]  # 번호가 틀리면 녹음 전에 멈춘다
+        for n, path in zip(only, paths):
+            ask(f"\n[{n}/{total}] 다시 녹음  >>> {NEGATIVE_PHRASES[n - 1]}  (Enter 후 말하기)")
+            path.parent.mkdir(parents=True, exist_ok=True)
+            write_wav(str(path), record(NEGATIVE_SECONDS))
+            print(f"덮어씀: {path}")
+        return
     print(f"호출어가 아닌 문장 {total}개를 녹음합니다. Enter를 누르고 화면의 문장을 읽으세요 (3초).")
     for i, phrase in enumerate(NEGATIVE_PHRASES):
         dir = str(Path(data_dir) / ("command" if phrase in COMMAND_PHRASES else "negative"))
@@ -131,12 +151,20 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("kind", choices=["positive", "negative", "ambient"])
     ap.add_argument("--count", type=int, default=60)
     ap.add_argument("--minutes", type=float, default=20.0)
+    ap.add_argument("--only", type=int, nargs="+", metavar="N",
+                    help="negative: 이 번호의 문장만 다시 녹음해 덮어쓴다 (예: --only 39 41)")
     args = ap.parse_args(argv)
+    if args.only and args.kind != "negative":
+        ap.error("--only는 negative에서만 쓸 수 있습니다")
     try:
         if args.kind == "positive":
             run_positive(args.count)
         elif args.kind == "negative":
-            run_negative()
+            try:
+                run_negative(only=args.only)
+            except ValueError as e:
+                print(e)
+                return 1
         else:
             run_ambient(args.minutes)
     except KeyboardInterrupt:
