@@ -6,3 +6,4 @@ __pycache__/
 *.pyc
 .superpowers/
 voice/data/
+voice/models/ko-zipformer/
