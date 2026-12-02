@@ -4,6 +4,15 @@ import pytest
 from haru_voice.train.phrases import NEGATIVE_PHRASES
 from haru_voice.train.record import next_index
 from haru_voice.train.train import augment_positive, evaluate, sliding_windows
+from haru_voice.train.train import speech_region as real_speech_region
+
+
+@pytest.fixture(autouse=True)
+def _whole_clip_is_speech_region(monkeypatch):
+    """합성 소리(사인파·상수)는 Silero가 말로 보지 않으므로, 테스트에서는 녹음 전체를 말소리 구간으로 둔다."""
+    from haru_voice.train import train as T
+
+    monkeypatch.setattr(T, "speech_region", lambda c: (0, len(c)))
 
 
 def test_evaluate_counts_false_wakes_with_cooldown():
@@ -247,3 +256,84 @@ def test_record_only_rejected_for_ambient():
 
     with pytest.raises(SystemExit):
         R.main(["ambient", "--only", "3"])
+
+
+def _tone(n, amp):
+    return (amp * np.sqrt(2) * np.sin(np.arange(n) * 0.3)).astype(np.float32)  # RMS가 amp인 소리
+
+
+def test_speech_end_ignores_click_after_pause():
+    from haru_voice.train.train import speech_end, speech_start
+
+    clip = np.zeros(32000, dtype=np.float32)
+    clip[8160:14400] = _tone(6240, 0.1)  # 0.51~0.9초 말소리
+    clip[25440:25920] = _tone(480, 0.05)  # 1.59초 키보드 딸깍 (말보다 작고 0.6초 뒤)
+    assert abs(speech_end(clip) - 14400) <= 480
+    assert abs(speech_start(clip) - 8160) <= 480
+
+
+def test_speech_end_finds_quiet_speech_but_not_room_noise():
+    from haru_voice.train.train import speech_end
+
+    rng = np.random.default_rng(0)
+    room = (rng.standard_normal(32000) * 0.001).astype(np.float32)
+    assert speech_end(room) is None
+    quiet = room.copy()
+    quiet[8160:14400] += _tone(6240, 0.007)  # 속삭임 수준
+    assert abs(speech_end(quiet) - 14400) <= 480
+
+
+def test_speech_end_keeps_short_gap_inside_word():
+    from haru_voice.train.train import speech_end
+
+    clip = np.zeros(32000, dtype=np.float32)
+    clip[8160:11040] = _tone(2880, 0.1)  # "하루"
+    clip[13440:16320] = _tone(2880, 0.1)  # 0.15초 쉬고 "야"
+    assert abs(speech_end(clip) - 16320) <= 480
+
+
+def test_speech_span_ignores_loud_noise_outside_vad_region(monkeypatch):
+    from haru_voice.train import train as T
+
+    clip = np.zeros(32000, dtype=np.float32)
+    clip[8160:14400] = _tone(6240, 0.05)  # 말소리
+    clip[24000:24960] = _tone(960, 0.2)  # 말보다 큰 쿵 소리 (Silero가 말로 보지 않음)
+    monkeypatch.setattr(T, "speech_region", lambda c: (8160, 14400))
+    assert abs(T.speech_end(clip) - 14400) <= 480
+    monkeypatch.setattr(T, "speech_region", lambda c: None)
+    assert T.speech_end(clip) is None
+
+
+def test_speech_region_finds_nothing_in_silence():
+    assert real_speech_region(np.zeros(32000, dtype=np.float32)) is None
+
+
+def test_public_negatives_samples_rows_or_none(tmp_path):
+    from haru_voice.train import train as T
+
+    assert T.public_negatives(tmp_path, 10, np.random.default_rng(0)) is None
+    np.save(tmp_path / "acav_slice.npy", np.arange(50 * 16 * 96, dtype=np.float16).reshape(50, 16, 96))
+    x = T.public_negatives(tmp_path, 10, np.random.default_rng(0))
+    assert x.shape == (10, 16, 96) and x.dtype == np.float32
+    assert len({float(r[0, 0]) for r in x}) == 10  # 겹치지 않는 행
+    assert T.public_negatives(tmp_path, 999, np.random.default_rng(0)).shape == (50, 16, 96)
+
+
+def test_public_validation_windows_slide_over_frames(tmp_path):
+    from haru_voice.train import train as T
+
+    assert T.public_validation_windows(tmp_path) is None
+    frames = np.arange(20 * 96, dtype=np.float32).reshape(20, 96)
+    np.save(tmp_path / "validation_set_features.npy", frames)
+    w = T.public_validation_windows(tmp_path)
+    assert w.shape == (5, 16, 96)
+    assert np.array_equal(w[2], frames[2:18])
+
+
+def test_balance_weights_make_classes_equal_total():
+    from haru_voice.train.train import balance_weights
+
+    y = np.array([1, 1, 0, 0, 0, 0, 0, 0])
+    w = balance_weights(y)
+    assert w[y == 1].sum() == pytest.approx(w[y == 0].sum())
+    assert w[y == 0][0] == pytest.approx(1.0)

@@ -26,14 +26,42 @@ SEED = 1234
 DATA_DIR = Path(__file__).resolve().parent.parent.parent / "data"
 VOICE_DIR = Path(__file__).resolve().parent.parent.parent
 
-AUG_PER_CLIP = 10  # 양성 원본 1개당 기본 증강 개수
+OWW_DIR = DATA_DIR / "oww"  # fetch_negatives가 받은 공개 음성 특징
+PUBLIC_NEG = 40000  # 학습에 쓸 공개 음성 창 수 (약 14시간 분량)
+AUG_PER_CLIP = 40  # 양성 원본 1개당 증강 개수 (복제하지 않고 새로 만든다)
 NEG_STEP = 8000  # 음성 학습 창 간격 (0.5초)
 EVAL_STEP = 1280  # 평가 훑기 간격 (0.08초)
 EVAL_STEP_S = EVAL_STEP / SAMPLE_RATE
 AMBIENT_PIECE = 30 * SAMPLE_RATE  # 긴 ambient 녹음은 30초 조각으로 나눠서 80/20 분할 단위로 쓴다
 ONE_BREATH_FRACTION = 0.3  # 양성 중 "하루야" 뒤에 명령이 바로 이어지는 창의 비율
 MAX_POS = 4000  # 양성 개수 상한 (임베딩 계산 시간 제한)
-THRESHOLDS = [0.3, 0.5, 0.7]
+THRESHOLDS = [0.3, 0.5, 0.7, 0.8, 0.9]
+
+
+def public_negatives(oww_dir: Path, n: int, rng: np.random.Generator) -> np.ndarray | None:
+    """공개 ACAV 음성 특징에서 겹치지 않게 n행(모자라면 전부)을 뽑는다. (n, 16, 96) float32. 파일이 없으면 None."""
+    path = Path(oww_dir) / "acav_slice.npy"
+    if not path.exists():
+        return None
+    data = np.load(path, mmap_mode="r")
+    idx = np.sort(rng.choice(len(data), min(n, len(data)), replace=False))
+    return np.asarray(data[idx], dtype=np.float32)
+
+
+def public_validation_windows(oww_dir: Path) -> np.ndarray | None:
+    """공개 오작동 검증 세트(약 11시간, 80ms 프레임 연속열)를 16프레임 창으로. 한 창씩 0.08초 간격. 없으면 None."""
+    path = Path(oww_dir) / "validation_set_features.npy"
+    if not path.exists():
+        return None
+    frames = np.load(path).astype(np.float32)
+    return np.lib.stride_tricks.sliding_window_view(frames, FRAMES, axis=0).transpose(0, 2, 1)
+
+
+def balance_weights(y: np.ndarray) -> np.ndarray:
+    """음성 1, 양성은 음성 합계와 같아지도록 키운 학습 가중치. 양성을 복제하는 대신 쓴다."""
+    y = np.asarray(y)
+    n_pos, n_neg = int(np.sum(y == 1)), int(np.sum(y == 0))
+    return np.where(y == 1, n_neg / max(1, n_pos), 1.0)
 
 
 @dataclass
@@ -59,25 +87,71 @@ def evaluate(
     return rep
 
 
-def speech_end(clip: np.ndarray, threshold: float = 0.01, frame: int = 480) -> int | None:
-    """간단한 에너지 VAD. 30ms 프레임 RMS가 threshold 이상인 마지막 프레임의 끝 샘플. 없으면 None."""
-    clip = np.asarray(clip, dtype=np.float32)
-    last = None
-    for i in range(0, len(clip), frame):
-        seg = clip[i : i + frame]
-        if len(seg) and float(np.sqrt(np.mean(seg**2))) >= threshold:
-            last = i + len(seg)
-    return last
+SPEECH_FRAME = 480  # 30ms
+SPEECH_MIN_PEAK = 0.004  # 가장 큰 프레임 RMS가 이보다 작으면 말소리가 없다고 본다(방 소음 수준)
+SPEECH_REL = 0.3  # 말소리 프레임 = 가장 큰 프레임 RMS의 30% 이상
+SPEECH_FLOOR = 0.003  # 단, 이 RMS 아래는 말소리로 치지 않는다
+SPEECH_MAX_GAP = 6  # 이 프레임 수(180ms)까지의 끊김은 같은 말로 본다("하루 / 야")
 
 
-def speech_start(clip: np.ndarray, threshold: float = 0.01, frame: int = 480) -> int | None:
-    """speech_end의 반대: 30ms 프레임 RMS가 threshold 이상인 첫 프레임의 시작 샘플. 없으면 None."""
+REGION_PAD = int(0.1 * SAMPLE_RATE)  # Silero 구간 앞뒤 여유
+
+
+def speech_region(clip: np.ndarray) -> tuple[int, int] | None:
+    """Silero VAD(faster-whisper 동봉)로 찾은 말소리 구간 (첫 시작, 마지막 끝) 샘플. 없으면 None.
+    딸깍·쿵 같은 짧은 잡음은 말로 치지 않는다. 경계는 거칠어서 speech_span이 에너지로 다듬는다."""
+    from faster_whisper.vad import VadOptions, get_speech_timestamps
+
+    opts = VadOptions(threshold=0.3, min_silence_duration_ms=150, speech_pad_ms=0, min_speech_duration_ms=100)
+    ts = get_speech_timestamps(np.asarray(clip, dtype=np.float32), opts)
+    if not ts:
+        return None
+    return int(ts[0]["start"]), int(ts[-1]["end"])
+
+
+def speech_span(clip: np.ndarray) -> tuple[int, int] | None:
+    """말소리 구간 (시작, 끝) 샘플. speech_region(Silero) 구간 밖은 무시하고, 그 안에서 에너지 VAD로
+    가장 큰 프레임부터 짧은 끊김만 건너며 앞뒤로 넓힌다. 기준을 녹음의 가장 큰 소리에 맞춰 작은 목소리도 잡는다."""
     clip = np.asarray(clip, dtype=np.float32)
-    for i in range(0, len(clip), frame):
-        seg = clip[i : i + frame]
-        if len(seg) and float(np.sqrt(np.mean(seg**2))) >= threshold:
-            return i
-    return None
+    region = speech_region(clip)
+    if region is None:
+        return None
+    lo, hi = max(0, region[0] - REGION_PAD), min(len(clip), region[1] + REGION_PAD)
+    masked = np.zeros_like(clip)
+    masked[lo:hi] = clip[lo:hi]
+    clip = masked
+    n = len(clip) // SPEECH_FRAME
+    if n == 0:
+        return None
+    rms = np.sqrt(np.mean(clip[: n * SPEECH_FRAME].reshape(n, SPEECH_FRAME) ** 2, axis=1))
+    peak_i = int(np.argmax(rms))
+    if rms[peak_i] < SPEECH_MIN_PEAK:
+        return None
+    voiced = rms >= max(SPEECH_FLOOR, SPEECH_REL * float(rms[peak_i]))
+
+    def reach(step: int) -> int:
+        last, i, gap = peak_i, peak_i + step, 0
+        while 0 <= i < n and gap <= SPEECH_MAX_GAP:
+            if voiced[i]:
+                last, gap = i, 0
+            else:
+                gap += 1
+            i += step
+        return last
+
+    return reach(-1) * SPEECH_FRAME, (reach(1) + 1) * SPEECH_FRAME
+
+
+def speech_end(clip: np.ndarray) -> int | None:
+    """말소리 구간의 끝 샘플("야"가 끝나는 곳). 없으면 None."""
+    span = speech_span(clip)
+    return span[1] if span else None
+
+
+def speech_start(clip: np.ndarray) -> int | None:
+    """말소리 구간의 시작 샘플. 없으면 None."""
+    span = speech_span(clip)
+    return span[0] if span else None
 
 
 def _place_wake(clip: np.ndarray, rng: np.random.Generator) -> tuple[np.ndarray, int]:
@@ -117,7 +191,7 @@ def _mix_ambient_and_gain(out: np.ndarray, ambient: np.ndarray, rng: np.random.G
 def augment_positive(clip: np.ndarray, ambient: np.ndarray, rng: np.random.Generator) -> np.ndarray:
     """양성 녹음 하나를 2초 창으로 만든다.
 
-    녹음에서 에너지 VAD(30ms RMS >= 0.01)로 말이 끝나는 지점("야")을 찾아 그 뒤 무음을 잘라 내고,
+    녹음에서 에너지 VAD(speech_span)로 말이 끝나는 지점("야")을 찾아 그 뒤 무음을 잘라 내고,
     말의 끝이 창 끝 0.1~0.4초 전에 오도록 놓는다(말이 창보다 길면 끝쪽만 남긴다).
     그 다음 ambient 조각을 SNR 5~20dB로 섞고, 음량을 0.5~1.5배로 바꾼 뒤 [-1, 1]로 자른다.
     말이 감지되지 않는 클립은 녹음 전체를 쓴다(학습에서는 미리 걸러 낸다).
@@ -234,10 +308,15 @@ def _neg_windows(audios: list[np.ndarray]) -> np.ndarray:
     return np.concatenate(out) if out else np.zeros((0, WINDOW), dtype=np.float32)
 
 
-def format_table(rep: TrainReport) -> str:
-    lines = ["임계값  감지율   시간당 오작동"]
+def format_table(rep: TrainReport, public: TrainReport | None = None) -> str:
+    """감지율과 시간당 오작동 표. public(공개 검증 세트 평가)이 있으면 열을 하나 더 붙인다."""
+    head = "임계값  감지율   시간당 오작동"
+    lines = [head + ("(내 소음)  시간당 오작동(공개 검증)" if public else "")]
     for t in sorted(rep.recall):
-        lines.append(f"{t:<6.1f}  {rep.recall[t] * 100:5.1f}%  {rep.false_per_hour[t]:8.1f}")
+        row = f"{t:<6.1f}  {rep.recall[t] * 100:5.1f}%  {rep.false_per_hour[t]:8.1f}"
+        if public:
+            row += f"           {public.false_per_hour[t]:8.1f}"
+        lines.append(row)
     return "\n".join(lines)
 
 
@@ -265,10 +344,12 @@ def run(out: str) -> int:
         false_clips = _load_dir(DATA_DIR / "clips" / "false")
     except ValueError as e:
         return _fail(f"녹음 파일을 읽을 수 없습니다 (16kHz mono 16비트 WAV만 지원): {e}")
-    voiced = [c for c in positives if speech_end(c) is not None]
-    if len(voiced) < len(positives):
-        print(f"주의: 말소리가 감지되지 않은 양성 녹음 {len(positives) - len(voiced)}개를 제외했습니다.")
-    positives = voiced
+    pos_names = [os.path.basename(p) for p in sorted(glob.glob(str(DATA_DIR / "positive" / "*.wav")))]
+    keep = [speech_end(c) is not None for c in positives]
+    if not all(keep):
+        dropped = [n for n, k in zip(pos_names, keep) if not k]
+        print(f"주의: 말소리가 감지되지 않은 양성 녹음 {len(dropped)}개를 제외했습니다: {', '.join(dropped)}")
+    positives = [c for c, k in zip(positives, keep) if k]
     if len(positives) < 2 or len(ambient_pieces) < 2:
         return _fail("양성 녹음은 2개 이상, ambient는 1분 이상 필요합니다.")
 
@@ -281,14 +362,19 @@ def run(out: str) -> int:
     print(f"양성 {len(pos_tr)}/{len(pos_te)}, 음성 {len(neg_tr)}/{len(neg_te)}, 명령 {len(cmd_tr)}/{len(cmd_te)}, "
           f"ambient 조각 {len(amb_tr)}/{len(amb_te)} (학습/평가)")
 
-    # 음성: negative + 명령 + ambient 창 전부 + 오인식 클립
+    # 음성: negative + 명령 + ambient 창 전부 + 오인식 클립 + 공개 음성 특징(있으면)
     neg_x = embed(
         np.concatenate([_neg_windows(neg_tr), _neg_windows(cmd_tr), _neg_windows(amb_tr), _neg_windows(false_clips)])
     )
+    public = public_negatives(OWW_DIR, PUBLIC_NEG, rng)
+    if public is None:
+        print("주의: 공개 음성 특징이 없어 내 녹음만으로 학습합니다. 오작동이 많을 수 있습니다.\n"
+              "  받기: python -m haru_voice.train.fetch_negatives")
+    else:
+        neg_x = np.concatenate([neg_x, public])
 
-    # 양성: 원본당 10개. 음성보다 적으면 클래스 비율을 맞추려고 증강을 더 만든다.
-    # (MLPClassifier.fit은 sample_weight가 없어 가중치 대신 양성 오버샘플링으로 균형을 맞춘다.)
-    n_pos = min(MAX_POS, max(AUG_PER_CLIP * len(pos_tr), len(neg_x)))
+    # 양성: 원본당 AUG_PER_CLIP개를 새로 증강한다(같은 창을 복제하지 않는다). 클래스 균형은 학습 가중치로 맞춘다.
+    n_pos = min(MAX_POS, AUG_PER_CLIP * len(pos_tr))
     # 그중 ONE_BREATH_FRACTION만큼은 "하루야" 뒤에 학습용 명령 녹음을 이어 붙인 한숨 양성
     n_breath = one_breath_count(n_pos, len(cmd_tr))
     if not cmd_tr:
@@ -305,19 +391,25 @@ def run(out: str) -> int:
 
     x = np.concatenate([pos_x, neg_x]).reshape(len(pos_x) + len(neg_x), -1)
     y = np.concatenate([np.ones(len(pos_x)), np.zeros(len(neg_x))])
-    clf = MLPClassifier(hidden_layer_sizes=(64,), early_stopping=True, max_iter=300, random_state=SEED)
-    clf.fit(x, y)
+    clf = MLPClassifier(hidden_layer_sizes=(64,), alpha=1e-3, early_stopping=True, max_iter=200, random_state=SEED)
+    clf.fit(x, y, sample_weight=balance_weights(y))
     weights = list(zip(clf.coefs_, clf.intercepts_))
 
-    # 평가: 떼어 둔 양성(증강 5개씩)의 감지율, 떼어 둔 ambient·negative 훑기
+    # 평가: 떼어 둔 양성(증강 5개씩)의 감지율, 떼어 둔 ambient·negative 훑기, 공개 검증 세트(있으면)
     eval_pos = np.stack([augment_positive(c, amb_te_cat, rng) for c in pos_te for _ in range(5)])
     scores_pos = mlp_forward(weights, embed(eval_pos))[:, 0]
     scores_neg = _stream_scores(weights, amb_te + neg_te + cmd_te)
     rep = evaluate(scores_pos, scores_neg, EVAL_STEP_S, THRESHOLDS)
-    print(format_table(rep))
+    val = public_validation_windows(OWW_DIR)
+    pub = None
+    if val is not None:
+        val_scores = np.concatenate([mlp_forward(weights, np.ascontiguousarray(val[i : i + 20000]))[:, 0]
+                                     for i in range(0, len(val), 20000)])
+        pub = evaluate(scores_pos, val_scores, EVAL_STEP_S, THRESHOLDS)
+    print(format_table(rep, pub))
     minutes = len(scores_neg) * EVAL_STEP_S / 60
-    print(f"(평가 음성 길이 {minutes:.1f}분)")
-    if minutes < 30:
+    print(f"(내 평가 음성 {minutes:.1f}분" + (f", 공개 검증 {len(val) * EVAL_STEP_S / 3600:.1f}시간)" if val is not None else ")"))
+    if minutes < 30 and pub is None:
         per_fire = 60.0 / minutes if minutes > 0 else float("inf")
         print(
             f"경고: 평가용 음성이 {minutes:.1f}분뿐이라 시간당 오작동 수치는 거칠다. "
