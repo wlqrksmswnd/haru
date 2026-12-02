@@ -7,3 +7,4 @@ nvidia-cudnn-cu12
 openwakeword==0.6.0
 onnx
 scikit-learn
+edge-tts
