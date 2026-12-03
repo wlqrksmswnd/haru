@@ -4,6 +4,8 @@
 
 **Goal:** 단축키 없이 "하루야"라고 부르면 하루가 깨어나 이어지는 명령을 듣고 처리한다. 평소 대화의 "하루"에는 깨지 않는다.
 
+> **2026-12-04 변경:** 감지기를 openWakeWord 학습 분류기에서 sherpa-onnx 스트리밍 음성 인식으로 바꿨다(목표 미달). 이후 작업은 `2026-12-04-haru-wake-sherpa.md`. 아래 본문은 기록으로 둔다. 프로토콜·트레이·설정은 그대로다.
+
 **Architecture:** 이미 계속 열려 있는 마이크 스트림(`recorder.py`)에서, 듣지 않는 동안의 프레임을 별도 스레드의 호출어 감지기로 보낸다. 감지기는 openWakeWord의 공용 특징 모델(melspectrogram, embedding)을 그대로 쓰고, 그 위에 **사용자 본인 녹음으로 학습한 작은 분류기(ONNX)**를 얹는다. 감지되면 Python이 Electron을 거치지 않고 바로 녹음을 시작해 `wake` → `listening` → `transcript{source:"wake"}`를 보낸다. Electron은 받아쓰기 앞부분에 "하루야"가 실제로 들어 있는지 한 번 더 확인하고(Whisper 2차 확인), 없으면 아무것도 띄우지 않는다.
 
 **Tech Stack:** 기존 그대로 + `openwakeword` 0.6.0(onnx 추론, Windows는 tflite 미지원), `onnx`(분류기 내보내기), scikit-learn(학습, openwakeword 의존성으로 설치됨).
