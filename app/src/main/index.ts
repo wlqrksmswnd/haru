@@ -1,12 +1,14 @@
 import {
   app,
   BrowserWindow,
+  clipboard,
   dialog,
   globalShortcut,
   ipcMain,
   Menu,
   net,
   protocol,
+  shell,
   Tray
 } from 'electron'
 import fs from 'node:fs'
@@ -18,7 +20,7 @@ import { matchIntent } from './commands/matcher'
 import { isActionId, type Presentation } from './commands/types'
 import { foreground } from './context/foreground'
 import { registerHotkey } from './hotkey'
-import { listProjects, resolveProject } from './context/projects'
+import { listProjects, normalizeAlias, resolveProject } from './context/projects'
 import { Orchestrator, type HaruState } from './orchestrator'
 import { createOverlayWindow, initialLayout, OverlayMover } from './overlayWindow'
 import { realExec } from './shell'
@@ -191,6 +193,21 @@ function start(): void {
       memory.update((m) => {
         m.lastProject = p.path
       }),
+    learnAlias: (kind, spoken, target) =>
+      memory.update((m) => {
+        const aliases = kind === 'app' ? m.appAliases : m.projectAliases
+        aliases[normalizeAlias(spoken)] = target
+      }),
+    copy: (text) => clipboard.writeText(text),
+    openUrl: (url) => {
+      // The orchestrator only passes http(s) source links; checked again before leaving Haru.
+      try {
+        const { protocol } = new URL(url)
+        if (protocol === 'http:' || protocol === 'https:') void shell.openExternal(url)
+      } catch {
+        // not a URL: ignore
+      }
+    },
     present,
     setState
   })

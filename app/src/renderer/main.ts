@@ -76,7 +76,8 @@ function showCard(p: Extract<Presentation, { kind: 'card' }>): void {
       b.addEventListener('click', (ev) => {
         ev.stopPropagation()
         window.haru.action(a.id)
-        clear()
+        // A source link opens in the browser; the answer card stays for the other buttons.
+        if (!a.id.startsWith('open:')) clear()
       })
       actions.append(b)
     })

@@ -24,6 +24,9 @@ function setup(over: Partial<Deps> = {}, intent: Intent | null = null) {
       logs: vi.fn((): ToolOutcome => ({ present: bubble('logs') }))
     },
     rememberProject: vi.fn(),
+    learnAlias: vi.fn(),
+    copy: vi.fn(),
+    openUrl: vi.fn(),
     present: (p) => presented.push(p),
     setState: (s) => states.push(s),
     ...over
@@ -341,4 +344,317 @@ test('reselect intent passes { reselect: true } to servers.start', async () => {
   const { orch, deps } = setup({}, { kind: 'startServer', reselect: true })
   await orch.handleTranscript('서버 다른 걸로 켜줘')
   expect(deps.servers.start).toHaveBeenCalledWith(proj, { reselect: true })
+})
+
+// ---------------------------------------------------------------------------
+// AI fallback (phase 3-1)
+
+type AiResult = import('../src/main/ai/types').AiResult
+
+/** setup() plus a fake interpreter that returns the queued results in order. */
+function aiSetup(results: AiResult[], over: Partial<Deps> = {}, now = { t: 0 }) {
+  const interpret = vi.fn(async (): Promise<AiResult> => results.shift() ?? { kind: 'unknown' })
+  const context = vi.fn(async () => ({ apps: ['Discord', 'Google Chrome'], projects: ['blog'] }))
+  const s = setup({
+    ai: { interpreter: { interpret }, context },
+    now: () => now.t,
+    ...over
+  })
+  return { ...s, interpret, context, now }
+}
+
+/** launchApp that finds Discord, Google Chrome and 크롬, and misses anything else. */
+const launcher = () =>
+  vi.fn(async (app: string): Promise<ToolOutcome> =>
+    ['Discord', 'Google Chrome', '크롬'].includes(app)
+      ? { present: bubble(`${app} 켰어요`), ok: true }
+      : { present: bubble(`'${app}' 바로가기를 못 찾았어요`), miss: true }
+  )
+const aiLaunch = (app: string, spokenName?: string): AiResult => ({
+  kind: 'intent',
+  intent: { kind: 'launchApp', app },
+  ...(spokenName ? { spokenName } : {})
+})
+
+test('unknown rule goes to AI and runs its intent', async () => {
+  const prompt: Presentation = { kind: 'card', title: '8081 끌까요?', rows: [] }
+  const killPort = vi.fn(async (): Promise<ToolOutcome> => ({
+    confirm: { prompt, run: async () => bubble('껐어요') }
+  }))
+  const { orch, presented, interpret, context } = aiSetup(
+    [{ kind: 'intent', intent: { kind: 'killPort', port: 8081 } }],
+    { killPort }
+  )
+  await orch.handleTranscript('8081에 있는 거 꺼줘')
+  expect(interpret).toHaveBeenCalledWith('8081에 있는 거 꺼줘', {
+    apps: ['Discord', 'Google Chrome'],
+    projects: ['blog']
+  })
+  expect(context).toHaveBeenCalled()
+  expect(killPort).toHaveBeenCalledWith(8081)
+  expect(presented).toEqual([prompt])
+  await orch.handleAction('yes')
+  expect(presented[1]).toEqual(bubble('껐어요'))
+})
+
+test('rule miss falls back to AI', async () => {
+  const launchApp = launcher()
+  const { orch, presented, deps, interpret } = aiSetup([aiLaunch('Discord', '디코')], {
+    launchApp,
+    match: vi.fn(() => ({ kind: 'launchApp' as const, app: '디코' }))
+  })
+  await orch.handleTranscript('디코 켜줘')
+  expect(launchApp.mock.calls.map((c) => c[0])).toEqual(['디코', 'Discord'])
+  expect(interpret).toHaveBeenCalledTimes(1)
+  expect(deps.learnAlias).toHaveBeenCalledWith('app', '디코', 'Discord')
+  expect(presented).toEqual([bubble("Discord 켰어요 · '디코'를 기억했어요")])
+})
+
+test('rule miss on a spoken project also falls back to AI', async () => {
+  const resolveProject = vi.fn(async (spoken?: string) =>
+    spoken === 'blog' ? { project: proj } : { error: `'${spoken}' 프로젝트를 못 찾았어요`, miss: true as const }
+  )
+  const openProject = vi.fn(async (): Promise<ToolOutcome> => ({ present: bubble('blog 열었어요'), ok: true }))
+  const { orch, presented, deps } = aiSetup(
+    [{ kind: 'intent', intent: { kind: 'openProject', project: 'blog' }, spokenName: '블로그' }],
+    { resolveProject, openProject, match: vi.fn(() => ({ kind: 'openProject' as const, project: '블로그' })) }
+  )
+  await orch.handleTranscript('블로그 열어줘')
+  expect(deps.learnAlias).toHaveBeenCalledWith('project', '블로그', 'blog')
+  expect(presented).toEqual([bubble("blog 열었어요 · '블로그'를 기억했어요")])
+})
+
+test('AI launchApp without learning shows AI note; no learn when tool not ok', async () => {
+  const { orch, presented, deps } = aiSetup([aiLaunch('Discord', 'discord'), aiLaunch('Discord', '디코')], {
+    launchApp: launcher()
+  })
+  await orch.handleTranscript('discord 좀')
+  expect(presented[0]).toEqual(bubble('Discord 켰어요 · AI가 알아들었어요'))
+  expect(deps.learnAlias).not.toHaveBeenCalled()
+
+  vi.mocked(deps.launchApp).mockResolvedValueOnce({ present: bubble('Discord 켜기에 실패했어요') })
+  await orch.handleTranscript('디코 좀')
+  expect(presented[1]).toEqual(bubble('Discord 켜기에 실패했어요'))
+  expect(deps.learnAlias).not.toHaveBeenCalled()
+})
+
+test('answer short → bubble, long or sourced or command → card with copy and source buttons', async () => {
+  const base = { kind: 'answer' as const, title: 'q', copyText: '', command: false, sources: [] }
+  const { orch, presented } = aiSetup([
+    { ...base, text: '5173이에요.', copyText: '5173이에요.' },
+    {
+      ...base,
+      title: 'vite 기본 포트 뭐야?',
+      text: '기본 포트는 5173이에요.\n바꾸려면 server.port를 써요.',
+      copyText: '기본 포트는 5173이에요.\n바꾸려면 server.port를 써요.',
+      sources: [
+        { host: 'vite.dev', url: 'https://vite.dev/config' },
+        { host: 'github.com', url: 'https://github.com/vitejs/vite' }
+      ]
+    },
+    { ...base, text: '`npm cache clean --force`', copyText: 'npm cache clean --force', command: true },
+    { ...base, text: '가'.repeat(41), copyText: '가'.repeat(41) }
+  ])
+  await orch.handleTranscript('q1')
+  expect(presented[0]).toEqual(bubble('5173이에요.'))
+  await orch.handleTranscript('q2')
+  expect(presented[1]).toEqual({
+    kind: 'card',
+    title: 'vite 기본 포트 뭐야?',
+    rows: [
+      { label: '', value: '기본 포트는 5173이에요.' },
+      { label: '', value: '바꾸려면 server.port를 써요.' },
+      { label: '', value: '출처: vite.dev, github.com' }
+    ],
+    actions: [
+      { id: 'copy', label: '복사' },
+      { id: 'open:0', label: 'vite.dev' },
+      { id: 'open:1', label: 'github.com' }
+    ]
+  })
+  await orch.handleTranscript('q3')
+  expect(presented[2]).toMatchObject({ kind: 'card', actions: [{ id: 'copy', label: '복사' }] })
+  await orch.handleTranscript('q4')
+  expect(presented[3]).toMatchObject({ kind: 'card' })
+})
+
+const cmdAnswer: AiResult = {
+  kind: 'answer',
+  title: 'npm 캐시 지우는 명령 뭐야?',
+  text: '`npm cache clean --force`로 지워요.',
+  copyText: 'npm cache clean --force',
+  command: true,
+  sources: [
+    { host: 'docs.npmjs.com', url: 'https://docs.npmjs.com/cli/cache' },
+    { host: 'bad.example', url: 'javascript:alert(1)' }
+  ]
+}
+
+test('copy button copies command', async () => {
+  const { orch, presented, deps } = aiSetup([cmdAnswer])
+  await orch.handleTranscript('npm 캐시 지우는 명령 뭐야?')
+  await orch.handleAction('copy')
+  expect(deps.copy).toHaveBeenCalledWith('npm cache clean --force')
+  expect(presented[1]).toEqual(bubble('복사했어요'))
+})
+
+test('copy after another presentation → 복사할 게 없어요', async () => {
+  const { orch, presented, deps } = aiSetup([cmdAnswer])
+  await orch.handleTranscript('npm 캐시 지우는 명령 뭐야?')
+  orch.notify(bubble('서버가 꺼졌어요'))
+  await orch.handleAction('copy')
+  expect(deps.copy).not.toHaveBeenCalled()
+  expect(presented[2]).toEqual(bubble('복사할 게 없어요'))
+})
+
+test('open button opens source url and keeps the card', async () => {
+  const { orch, presented, deps } = aiSetup([cmdAnswer])
+  await orch.handleTranscript('npm 캐시 지우는 명령 뭐야?')
+  await orch.handleAction('open:0')
+  expect(deps.openUrl).toHaveBeenCalledWith('https://docs.npmjs.com/cli/cache')
+  expect(presented).toHaveLength(1)
+  await orch.handleAction('copy') // the answer is still live
+  expect(deps.copy).toHaveBeenCalled()
+})
+
+test('open ignores non-http url and bad index', async () => {
+  const { orch, presented, deps } = aiSetup([cmdAnswer])
+  await orch.handleTranscript('npm 캐시 지우는 명령 뭐야?')
+  await orch.handleAction('open:1')
+  await orch.handleAction('open:7')
+  expect(deps.openUrl).not.toHaveBeenCalled()
+  expect(presented).toHaveLength(1)
+})
+
+test('AI unknown after rule miss shows the miss message', async () => {
+  const { orch, presented } = aiSetup([{ kind: 'unknown' }], {
+    launchApp: launcher(),
+    match: vi.fn(() => ({ kind: 'launchApp' as const, app: '어쩌구' }))
+  })
+  await orch.handleTranscript('어쩌구 켜줘')
+  expect(presented).toEqual([bubble("'어쩌구' 바로가기를 못 찾았어요")])
+})
+
+test('AI unknown without a rule → 아직 모르는 명령이에요', async () => {
+  const { orch, presented } = aiSetup([{ kind: 'unknown' }])
+  await orch.handleTranscript('뭐라뭐라')
+  expect(presented).toEqual([bubble('아직 모르는 명령이에요: 뭐라뭐라')])
+})
+
+test('no key notice once', async () => {
+  const noKey: AiResult = { kind: 'error', reason: 'noKey' }
+  const { orch, presented, deps } = aiSetup([noKey, noKey])
+  await orch.handleTranscript('뭐라뭐라')
+  expect(presented[0]).toEqual(bubble('AI 키가 없어서 이 말은 못 알아들어요 (ANTHROPIC_API_KEY)'))
+  await orch.handleTranscript('뭐라뭐라')
+  expect(presented[1]).toEqual(bubble('아직 모르는 명령이에요: 뭐라뭐라'))
+  // rule commands keep working
+  vi.mocked(deps.match).mockReturnValueOnce({ kind: 'checkPort', port: 3000 })
+  await orch.handleTranscript('3000번 포트 확인해줘')
+  expect(presented[2]).toEqual(bubble('checked'))
+})
+
+test('AI failed → AI가 응답하지 않아요', async () => {
+  const { orch, presented } = aiSetup([{ kind: 'error', reason: 'failed', detail: 'timeout' }])
+  await orch.handleTranscript('뭐라뭐라')
+  expect(presented).toEqual([bubble('AI가 응답하지 않아요')])
+})
+
+test('working state during AI call', async () => {
+  const { orch, states, interpret } = aiSetup([])
+  interpret.mockImplementationOnce(async () => {
+    expect(states.at(-1)).toBe('working')
+    return { kind: 'unknown' }
+  })
+  await orch.handleTranscript('뭐라뭐라')
+  expect(interpret).toHaveBeenCalled()
+  expect(states.at(-1)).toBe('idle')
+})
+
+test('no AI when ai:false', async () => {
+  const { orch, presented, interpret } = aiSetup([aiLaunch('Discord', '디코')], {
+    launchApp: launcher(),
+    match: vi.fn(() => ({ kind: 'launchApp' as const, app: '어쩌구' }))
+  })
+  await orch.handleTranscript('어쩌구 켜줘', { ai: false })
+  expect(interpret).not.toHaveBeenCalled()
+  expect(presented).toEqual([bubble("'어쩌구' 바로가기를 못 찾았어요")])
+})
+
+/** "디코 켜줘" → AI picks Discord and learns 디코. */
+async function afterAiLaunch(now = { t: 0 }) {
+  const s = aiSetup([aiLaunch('Discord', '디코'), aiLaunch('Google Chrome', '크롬')], { launchApp: launcher() }, now)
+  await s.orch.handleTranscript('디코 켜줘')
+  vi.mocked(s.deps.learnAlias).mockClear()
+  return s
+}
+
+test('correction reruns with corrected name and relearns', async () => {
+  const { orch, presented, deps, interpret } = await afterAiLaunch()
+  await orch.handleTranscript('아니, 크롬')
+  expect(deps.launchApp).toHaveBeenLastCalledWith('크롬')
+  expect(deps.learnAlias).toHaveBeenCalledWith('app', '디코', '크롬')
+  expect(presented[1]).toEqual(bubble("크롬 켰어요 · '디코'를 크롬으로 고쳤어요"))
+  expect(interpret).toHaveBeenCalledTimes(1)
+  // the correction's own result can be corrected again
+  await orch.handleTranscript('아니 디스코드 말고 Discord')
+  expect(deps.learnAlias).toHaveBeenLastCalledWith('app', '디코', 'Discord')
+  expect(interpret).toHaveBeenCalledTimes(1)
+})
+
+test('correction to an unknown name → 못 찾았어요, no AI', async () => {
+  const { orch, presented, deps, interpret } = await afterAiLaunch()
+  await orch.handleTranscript('아니, 노션')
+  expect(presented[1]).toEqual(bubble("'노션'을 못 찾았어요"))
+  expect(deps.learnAlias).not.toHaveBeenCalled()
+  expect(interpret).toHaveBeenCalledTimes(1)
+})
+
+test('project correction reopens and relearns', async () => {
+  const news: Project = { name: 'news', path: 'C:\\p\\news' }
+  const resolveProject = vi.fn(async (spoken?: string) =>
+    spoken === 'blog' ? { project: proj } : spoken === '뉴스' ? { project: news } : { error: 'x', miss: true as const }
+  )
+  const openProject = vi.fn(async (p: Project): Promise<ToolOutcome> => ({ present: bubble(`${p.name} 열었어요`), ok: true }))
+  const { orch, presented, deps } = aiSetup(
+    [{ kind: 'intent', intent: { kind: 'openProject', project: 'blog' }, spokenName: '블로그' }],
+    { resolveProject, openProject }
+  )
+  await orch.handleTranscript('블로그 좀')
+  await orch.handleTranscript('아니, 뉴스')
+  expect(openProject).toHaveBeenLastCalledWith(news)
+  expect(deps.rememberProject).toHaveBeenLastCalledWith(news)
+  expect(deps.learnAlias).toHaveBeenLastCalledWith('project', '블로그', 'news')
+  expect(presented[1]).toEqual(bubble("news 열었어요 · '블로그'를 뉴스로 고쳤어요"))
+})
+
+test('correction after 30s is ignored', async () => {
+  const now = { t: 0 }
+  const { orch, interpret } = await afterAiLaunch(now)
+  now.t = 30_000
+  await orch.handleTranscript('아니, 크롬')
+  expect(interpret).toHaveBeenCalledTimes(2)
+})
+
+test('correction while confirm pending cancels', async () => {
+  const run = vi.fn(async () => bubble('껐어요'))
+  const prompt: Presentation = { kind: 'card', title: '끌까요?', rows: [] }
+  const { orch, presented, deps, interpret } = await afterAiLaunch()
+  vi.mocked(deps.killPort).mockResolvedValueOnce({ confirm: { prompt, run } })
+  vi.mocked(deps.match).mockReturnValueOnce({ kind: 'killPort', port: 3000 })
+  await orch.handleTranscript('3000번 포트 꺼줘')
+  const launches = vi.mocked(deps.launchApp).mock.calls.length
+  await orch.handleTranscript('아니, 디스코드')
+  expect(presented.at(-1)).toEqual(bubble('취소했어요'))
+  expect(run).not.toHaveBeenCalled()
+  expect(deps.launchApp).toHaveBeenCalledTimes(launches)
+  expect(deps.learnAlias).not.toHaveBeenCalled()
+  expect(interpret).toHaveBeenCalledTimes(1)
+})
+
+test('lastAi dropped when another presentation appears', async () => {
+  const { orch, interpret } = await afterAiLaunch()
+  orch.notify(bubble('서버가 꺼졌어요'))
+  await orch.handleTranscript('아니, 크롬')
+  expect(interpret).toHaveBeenCalledTimes(2)
 })

@@ -11,11 +11,19 @@ export type Intent =
   /** "2번", "두 번째": 0-based index into the pending card's choices */
   | { kind: 'choose'; index: number }
 export type CardRow = { label: string; value: string }
-/** Card buttons: yes/no, or `pick:<i>` for the i-th (0-based) choice. */
-export type ActionId = 'yes' | 'no' | `pick:${number}`
+/**
+ * Card buttons: yes/no, `pick:<i>` for the i-th (0-based) choice, and on an AI answer card
+ * `copy` (answer's command to the clipboard) and `open:<i>` (open the i-th source, at most 3).
+ */
+export type ActionId = 'yes' | 'no' | 'copy' | `pick:${number}` | `open:${number}`
 export const pickId = (i: number): ActionId => `pick:${i}`
 export function isActionId(v: unknown): v is ActionId {
-  return v === 'yes' || v === 'no' || (typeof v === 'string' && /^pick:\d{1,2}$/.test(v))
+  return (
+    v === 'yes' ||
+    v === 'no' ||
+    v === 'copy' ||
+    (typeof v === 'string' && (/^pick:\d{1,2}$/.test(v) || /^open:\d$/.test(v)))
+  )
 }
 export type Presentation =
   | { kind: 'bubble'; text: string }

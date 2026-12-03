@@ -1,15 +1,19 @@
 import {
   CONFIRM_TTL_MS,
   type ActionId,
+  type CardRow,
   type Intent,
   type PendingAction,
   type Presentation,
   type ToolOutcome
 } from './commands/types'
-import type { Project, Resolution } from './context/projects'
+import { CORRECTION_TTL_MS, matchCorrection } from './ai/correction'
+import type { AiContext, AiResult, ExecIntent, Interpreter } from './ai/types'
+import { normalizeAlias, type Project, type Resolution } from './context/projects'
 import type { DevServerManager } from './tools/devServer'
 
 export type HaruState = 'idle' | 'listening' | 'working'
+export type AliasKind = 'app' | 'project'
 
 export type Deps = {
   match: (t: string) => Intent | null
@@ -20,15 +24,61 @@ export type Deps = {
   openProject: (p: Project) => Promise<ToolOutcome>
   servers: Pick<DevServerManager, 'start' | 'stop' | 'restart' | 'logs'>
   rememberProject: (p: Project) => void
+  /** Without it Haru works as before: rules only. */
+  ai?: { interpreter: Interpreter; context: () => Promise<AiContext> }
+  learnAlias: (kind: AliasKind, spoken: string, target: string) => void
+  copy: (text: string) => void
+  openUrl: (url: string) => void
   present: (p: Presentation) => void
   setState: (s: HaruState) => void
   now?: () => number
 }
 
 const bubble = (text: string): Presentation => ({ kind: 'bubble', text })
+const NO_KEY = 'AI 키가 없어서 이 말은 못 알아들어요 (ANTHROPIC_API_KEY)'
+/** Answers longer than this, with sources, or with a command go on a card. */
+const ANSWER_BUBBLE_MAX = 40
+
+/** Whether the last Hangul syllable has a final consonant; null for anything else. */
+function batchim(word: string): { has: boolean; rieul: boolean } | null {
+  const c = word.trim().slice(-1).charCodeAt(0)
+  if (!(c >= 0xac00 && c <= 0xd7a3)) return null
+  const jong = (c - 0xac00) % 28
+  return { has: jong !== 0, rieul: jong === 8 }
+}
+const eul = (w: string): string => {
+  const b = batchim(w)
+  return b ? (b.has ? '을' : '를') : '을(를)'
+}
+const euro = (w: string): string => {
+  const b = batchim(w)
+  return b ? (b.has && !b.rieul ? '으로' : '로') : '(으)로'
+}
+
+const isWebUrl = (url: string): boolean => {
+  try {
+    const p = new URL(url).protocol
+    return p === 'http:' || p === 'https:'
+  } catch {
+    return false
+  }
+}
+
+const withNote = (o: ToolOutcome, note: string): ToolOutcome =>
+  'present' in o && o.present.kind === 'bubble'
+    ? { ...o, present: bubble(`${o.present.text} · ${note}`) }
+    : o
+
+/** The AI's last app/project command, which "아니, ○○" may correct. */
+type LastAi = { kind: AliasKind; spokenName?: string; at: number; shown: Presentation }
+/** The AI answer card on screen, whose copy/open buttons still work. */
+type LastAnswer = { copyText: string; urls: string[]; shown: Presentation }
 
 export class Orchestrator {
   private pending: { action: PendingAction; at: number } | null = null
+  private lastAi: LastAi | null = null
+  private lastAnswer: LastAnswer | null = null
+  private noKeyNoticed = false
 
   constructor(private readonly deps: Deps) {}
 
@@ -36,37 +86,176 @@ export class Orchestrator {
    * The single way anything reaches the overlay. Showing something other than the pending
    * prompt replaces the confirm card on screen, so the pending action is dropped with it:
    * a later stray "네" can then never run an action whose card the user no longer sees.
+   * The same goes for a correctable AI command and an answer card's buttons.
    */
   notify(p: Presentation): void {
     if (this.pending && p !== this.pending.action.prompt) this.pending = null
+    if (this.lastAi && p !== this.lastAi.shown) this.lastAi = null
+    if (this.lastAnswer && p !== this.lastAnswer.shown) this.lastAnswer = null
     this.deps.present(p)
   }
 
-  async handleTranscript(text: string): Promise<void> {
+  /** `ai: false` for speech that may be a false wake: rules only, never an AI call. */
+  async handleTranscript(text: string, opts: { ai?: boolean } = {}): Promise<void> {
     if (text.trim() === '') {
       this.notify(bubble('잘 못 들었어요'))
       return
     }
     const intent = this.deps.match(text)
-    if (!intent) {
-      this.notify(bubble(`아직 모르는 명령이에요: ${text}`))
-      return
-    }
-    if (intent.kind === 'confirm') {
+    if (intent?.kind === 'confirm') {
       await this.answer(intent.yes)
       return
     }
-    if (intent.kind === 'choose') {
+    if (intent?.kind === 'choose') {
       await this.choose(intent.index)
       return
     }
+    const correction = matchCorrection(text)
+    if (correction && this.pending) {
+      // A confirm card is waiting: "아니, …" is a no before it is anything else.
+      await this.answer(false)
+      return
+    }
+    const last = this.lastAi
+    if (correction && last && this.now() - last.at < CORRECTION_TTL_MS) {
+      await this.guarded(() => this.correct(last, correction.name))
+      return
+    }
     this.pending = null // a new command cancels any pending confirmation
-    await this.guarded(() => this.dispatch(intent))
+    const ai = opts.ai !== false ? this.deps.ai : undefined
+    await this.guarded(async () => {
+      let miss: ToolOutcome | null = null
+      if (intent) {
+        const o = await this.run(intent)
+        if (!ai || !('present' in o) || !o.miss) return this.show(o)
+        miss = o // the AI may know the name the rules could not find
+      }
+      if (!ai) return this.notify(bubble(`아직 모르는 명령이에요: ${text}`))
+      await this.viaAi(ai, text, miss)
+    })
   }
 
   async handleAction(id: ActionId): Promise<void> {
+    if (id === 'copy') return this.copyAnswer()
+    if (id.startsWith('open:')) return this.openSource(Number(id.slice(5)))
     if (id.startsWith('pick:')) await this.choose(Number(id.slice(5)))
     else await this.answer(id === 'yes')
+  }
+
+  private copyAnswer(): void {
+    const a = this.lastAnswer
+    if (!a) return this.notify(bubble('복사할 게 없어요'))
+    this.deps.copy(a.copyText)
+    this.notify(bubble('복사했어요'))
+  }
+
+  /** Opens in the browser and leaves the card up so another source can be opened too. */
+  private openSource(index: number): void {
+    const url = this.lastAnswer?.urls[index]
+    if (url && isWebUrl(url)) this.deps.openUrl(url)
+  }
+
+  private async viaAi(
+    ai: NonNullable<Deps['ai']>,
+    text: string,
+    miss: ToolOutcome | null
+  ): Promise<void> {
+    const r = await ai.interpreter.interpret(text, await ai.context())
+    const unknown = (): void =>
+      miss ? this.show(miss) : this.notify(bubble(`아직 모르는 명령이에요: ${text}`))
+    switch (r.kind) {
+      case 'intent':
+        return this.runAi(r.intent, r.spokenName)
+      case 'answer':
+        return this.showAnswer(r)
+      case 'unknown':
+        return unknown()
+      case 'error':
+        if (r.reason === 'failed') {
+          console.error('[haru] ai failed:', r.detail)
+          return this.notify(bubble('AI가 응답하지 않아요'))
+        }
+        if (this.noKeyNoticed) return unknown()
+        this.noKeyNoticed = true
+        return this.notify(bubble(NO_KEY))
+    }
+  }
+
+  private async runAi(intent: ExecIntent, spokenName?: string): Promise<void> {
+    if (intent.kind !== 'launchApp' && intent.kind !== 'openProject') {
+      return this.show(await this.run(intent)) // ports and servers: same cards as by rule
+    }
+    const kind: AliasKind = intent.kind === 'launchApp' ? 'app' : 'project'
+    const target = intent.kind === 'launchApp' ? intent.app : intent.project
+    let o = await this.run(intent)
+    if ('present' in o && o.ok) {
+      if (spokenName && target && normalizeAlias(spokenName) !== normalizeAlias(target)) {
+        this.deps.learnAlias(kind, spokenName, target)
+        o = withNote(o, `'${spokenName}'${eul(spokenName)} 기억했어요`)
+      } else {
+        o = withNote(o, 'AI가 알아들었어요')
+      }
+    }
+    this.showCorrectable(o, kind, spokenName)
+  }
+
+  /** "아니, ○○": run the same kind of command on the corrected name, and relearn the alias. */
+  private async correct(last: LastAi, name: string): Promise<void> {
+    let o: ToolOutcome
+    let target: string
+    if (last.kind === 'app') {
+      o = await this.deps.launchApp(name)
+      target = name
+    } else {
+      const r = await this.deps.resolveProject(name)
+      if ('error' in r) {
+        o = { present: bubble(r.error), miss: true }
+        target = name
+      } else {
+        this.deps.rememberProject(r.project)
+        o = await this.deps.openProject(r.project)
+        target = r.project.name
+      }
+    }
+    if ('present' in o && o.miss) return this.notify(bubble(`'${name}'${eul(name)} 못 찾았어요`))
+    const spoken = last.spokenName
+    if ('present' in o && o.ok && spoken) {
+      this.deps.learnAlias(last.kind, spoken, target)
+      o = withNote(o, `'${spoken}'${eul(spoken)} ${name}${euro(name)} 고쳤어요`)
+    }
+    this.showCorrectable(o, last.kind, spoken)
+  }
+
+  private showCorrectable(o: ToolOutcome, kind: AliasKind, spokenName?: string): void {
+    this.show(o)
+    if ('present' in o) {
+      this.lastAi = { kind, ...(spokenName ? { spokenName } : {}), at: this.now(), shown: o.present }
+    }
+  }
+
+  private showAnswer(a: Extract<AiResult, { kind: 'answer' }>): void {
+    if (a.sources.length === 0 && !a.command && a.text.length <= ANSWER_BUBBLE_MAX) {
+      return this.notify(bubble(a.text))
+    }
+    const rows: CardRow[] = a.text
+      .split('\n')
+      .map((l) => l.trim())
+      .filter((l) => l !== '')
+      .map((value) => ({ label: '', value }))
+    if (a.sources.length > 0) {
+      rows.push({ label: '', value: `출처: ${a.sources.map((s) => s.host).join(', ')}` })
+    }
+    const card: Presentation = {
+      kind: 'card',
+      title: a.title,
+      rows,
+      actions: [
+        { id: 'copy', label: '복사' },
+        ...a.sources.map((s, i) => ({ id: `open:${i}` as const, label: s.host }))
+      ]
+    }
+    this.notify(card)
+    this.lastAnswer = { copyText: a.copyText, urls: a.sources.map((s) => s.url), shown: card }
   }
 
   /** Run the index-th choice of the pending card. Anything else closes the card. */
@@ -124,46 +313,42 @@ export class Orchestrator {
     }
   }
 
-  private async dispatch(intent: Exclude<Intent, { kind: 'confirm' | 'choose' }>): Promise<void> {
+  /** Runs the intent and returns what to show; nothing is shown yet. */
+  private async run(intent: ExecIntent): Promise<ToolOutcome> {
     const d = this.deps
     switch (intent.kind) {
       case 'launchApp':
-        return this.outcome(await d.launchApp(intent.app))
+        return d.launchApp(intent.app)
       case 'checkPort':
-        return this.outcome(await d.checkPort(intent.port))
+        return d.checkPort(intent.port)
       case 'killPort':
-        return this.outcome(await d.killPort(intent.port))
+        return d.killPort(intent.port)
       case 'openProject':
       case 'startServer':
       case 'stopServer':
       case 'restartServer':
       case 'showLogs': {
         const r = await d.resolveProject(intent.project)
-        if ('error' in r) {
-          this.notify(bubble(r.error))
-          return
-        }
+        if ('error' in r) return { present: bubble(r.error), ...(r.miss ? { miss: true } : {}) }
         d.rememberProject(r.project)
         const p = r.project
         switch (intent.kind) {
           case 'openProject':
-            return this.outcome(await d.openProject(p))
+            return d.openProject(p)
           case 'startServer':
-            return this.outcome(
-              await (intent.reselect ? d.servers.start(p, { reselect: true }) : d.servers.start(p))
-            )
+            return intent.reselect ? d.servers.start(p, { reselect: true }) : d.servers.start(p)
           case 'stopServer':
-            return this.outcome(await d.servers.stop(p))
+            return d.servers.stop(p)
           case 'restartServer':
-            return this.outcome(await d.servers.restart(p))
+            return d.servers.restart(p)
           case 'showLogs':
-            return this.outcome(d.servers.logs(p))
+            return d.servers.logs(p)
         }
       }
     }
   }
 
-  private outcome(o: ToolOutcome): void {
+  private show(o: ToolOutcome): void {
     if ('confirm' in o) {
       this.pending = { action: o.confirm, at: this.now() }
       this.notify(o.confirm.prompt)
