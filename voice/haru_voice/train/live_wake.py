@@ -34,27 +34,53 @@ def _norm(text: str) -> str:
     return re.sub(r"[^가-힣]", "", text)
 
 
+CARRY_SECONDS = 1.5  # "하루 / 야"처럼 끊긴 문장을 이어 붙여 볼 시간
+
+
 class Spotter:
-    """스트리밍 인식기에 소리를 넣고, 부분 결과에 호출어가 나오면 바로 알린다."""
+    """스트리밍 인식기에 소리를 넣고, 부분 결과에 호출어가 나오면 바로 알린다.
+
+    "하루"와 "야" 사이에 잠깐 쉬면 끝점 규칙 때문에 문장이 둘로 끊긴다.
+    그래서 끝난 문장이 호출어의 앞부분("하", "하루")으로 끝나면 잠시 들고 있다가
+    곧 이어지는 문장 앞에 붙여서 다시 확인한다.
+    """
 
     def __init__(self, rec, wake: str = WAKE) -> None:
         self.rec = rec
         self.wake = wake
         self.stream = rec.create_stream()
+        self.samples = 0
+        self.carry = ""  # 이어 붙일 호출어 앞부분(정규화된 글)
+        self.carry_text = ""  # 보고용 원래 문장
+        self.carry_until = 0
+
+    def _set_carry(self, text: str) -> None:
+        n = _norm(text)
+        for k in range(len(self.wake) - 1, 0, -1):
+            if n.endswith(self.wake[:k]):
+                self.carry, self.carry_text = self.wake[:k], text
+                self.carry_until = self.samples + int(CARRY_SECONDS * SAMPLE_RATE)
+                return
+        self.carry = self.carry_text = ""
 
     def feed(self, samples: np.ndarray) -> list[tuple[str, str]]:
         """("wake", 글) 또는 ("text", 끝난 문장) 목록."""
         self.stream.accept_waveform(SAMPLE_RATE, samples)
+        self.samples += len(samples)
         events = []
         while self.rec.is_ready(self.stream):
             self.rec.decode_stream(self.stream)
             text = self.rec.get_result(self.stream)
-            if self.wake in _norm(text):
-                events.append(("wake", text))
+            if self.carry and self.samples > self.carry_until:
+                self.carry = self.carry_text = ""
+            if self.wake in self.carry + _norm(text):
+                events.append(("wake", f"{self.carry_text} {text}" if self.carry and self.wake not in _norm(text) else text))
+                self.carry = self.carry_text = ""
                 self.rec.reset(self.stream)
             elif self.rec.is_endpoint(self.stream):
                 if _norm(text):
                     events.append(("text", text))
+                    self._set_carry(text)
                 self.rec.reset(self.stream)
         return events
 
