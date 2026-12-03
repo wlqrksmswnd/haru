@@ -4,6 +4,8 @@
 
 **Goal:** 단축키 없이 "하루야"라고 부르면 하루가 깨어나 이어지는 명령을 듣고 처리한다. 평소 대화의 "하루"에는 깨지 않는다.
 
+> **2026-12-04 변경:** 감지기를 openWakeWord 학습 분류기에서 sherpa-onnx 스트리밍 음성 인식으로 바꿨다(목표 미달). 이후 작업은 `2026-12-04-haru-wake-sherpa.md`. 아래 본문은 기록으로 둔다. 프로토콜·트레이·설정은 그대로다.
+
 **Architecture:** 이미 계속 열려 있는 마이크 스트림(`recorder.py`)에서, 듣지 않는 동안의 프레임을 별도 스레드의 호출어 감지기로 보낸다. 감지기는 openWakeWord의 공용 특징 모델(melspectrogram, embedding)을 그대로 쓰고, 그 위에 **사용자 본인 녹음으로 학습한 작은 분류기(ONNX)**를 얹는다. 감지되면 Python이 Electron을 거치지 않고 바로 녹음을 시작해 `wake` → `listening` → `transcript{source:"wake"}`를 보낸다. Electron은 받아쓰기 앞부분에 "하루야"가 실제로 들어 있는지 한 번 더 확인하고(Whisper 2차 확인), 없으면 아무것도 띄우지 않는다.
 
 **Tech Stack:** 기존 그대로 + `openwakeword` 0.6.0(onnx 추론, Windows는 tflite 미지원), `onnx`(분류기 내보내기), scikit-learn(학습, openwakeword 의존성으로 설치됨).
@@ -44,7 +46,7 @@
 voice/
   requirements.txt              # + openwakeword==0.6.0, onnx
   haru_voice/wake.py            # Rechunker, WakeGate, OwwDetector, load_detector, save_clip
-  haru_voice/recorder.py        # MicBuffer: preroll 1.5초 보관, 감지기로 프레임 전달
+  haru_voice/recorder.py        # MicBuffer: preroll 약 2초 보관, 감지기로 프레임 전달
   haru_voice/server.py          # 이벤트 큐 + stdin 스레드, wake 명령, source 필드
   haru_voice/__main__.py        # 감지기 로드·연결
   haru_voice/train/record.py    # python -m haru_voice.train.record : 녹음 도우미
@@ -52,7 +54,7 @@ voice/
   haru_voice/train/export.py    # numpy MLP 가중치 → ONNX
   haru_voice/train/phrases.py   # 음성(negative) 녹음용 문장 목록
   models/haru_ya.onnx           # 커밋함
-  data/                         # .gitignore. positive/ negative/ ambient/ clips/
+  data/                         # .gitignore. positive/ negative/ command/ ambient/ clips/
   tests/test_wake.py, test_export.py, test_server.py(확장), test_recorder.py(확장)
 app/src/main/
   store/jsonStore.ts            # Config + wakeWordEnabled, wakeThreshold
@@ -107,6 +109,8 @@ def test_openwakeword_model_loads_exported_onnx(tmp_path):
 - [ ] **Step 5: 통과 확인** — 같은 명령 → PASS
 - [ ] **Step 6: CPU 측정(수동)** — 마이크에서 1280샘플씩 읽어 위 무작위 모델로 `predict`를 60초 돌리는 일회용 스크립트(커밋 안 함, 스크래치에 둠). 작업 관리자 또는 `psutil`로 프로세스 CPU 확인. Expected: 전체 CPU의 5% 이하. 결과 수치를 이 계획 문서 Task 1 아래에 한 줄로 적는다.
 - [ ] **Step 7: Commit** — `git add .gitignore voice && git commit -m "feat(voice): export small MLP wake word heads to ONNX for openWakeWord"`
+
+- 측정 (2026-12-02): CPU 약 0.5% (코어 16개 기준, 1코어 환산 8.4%). 마이크 대신 무작위 int16 잡음을 80ms 간격으로 60초(750청크) 넣어 `predict`만 측정.
 
 **실패 시:** openwakeword 설치·특징 모델 다운로드가 Windows에서 안 되거나, 직접 만든 ONNX를 `Model`이 읽지 못하거나, CPU가 5%를 크게 넘으면 다음 Task로 가지 말고 사용자에게 결과와 대안(예: `AudioFeatures`만 쓰고 분류기 추론은 onnxruntime으로 직접, 또는 다른 엔진)을 보고한다.
 
@@ -178,13 +182,13 @@ def test_save_clip_writes_wav(tmp_path):
 - Consumes: `export_mlp`, `mlp_forward`(Task 1), `openwakeword.utils.AudioFeatures(inference_framework="onnx").embed_clips(x: int16 (N, 32000)) -> (N, 16, 96)`
 - Produces:
   - 녹음 CLI: `python -m haru_voice.train.record positive|negative|ambient [--count N] [--minutes M]`
-    - `positive`: 화면에 "하루야"(가끔 "하루야," 뒤에 짧은 명령 예시)를 보여 주고 Enter마다 2초 녹음, 기본 60개. 거리·크기·말투를 바꿔 가며 말하라고 안내 문구를 띄운다. `voice/data/positive/NNN.wav`.
-    - `negative`: `phrases.py`의 문장(“하루” 포함 문장 위주: "오늘 하루 어땠어", "하루 종일 코딩했어", "하루만 기다려", "하루하루가 바빠", "하루", "하루 이틀", "아 루야", "하루요" 등 40개 이상 + 평소 명령문 "서버 켜줘" 등)을 하나씩 보여 주고 3초씩 녹음. `voice/data/negative/`.
-    - `ambient`: 아무 말 없이 M분(기본 10분) 연속 녹음. 키보드 소리, 유튜브·음악·통화를 틀어 두라고 안내. `voice/data/ambient/`.
+    - `positive`: 화면에 "하루야"를 보여 주고 Enter마다 2초 녹음, 기본 60개. 거리·크기·말투를 바꿔 가며 말하라고 안내 문구를 띄운다. `voice/data/positive/NNN.wav`. (최종 리뷰에서 바뀜: 명령을 붙인 녹음은 2초에 잘리고 말 끝 정렬이 명령 끝에 맞춰지므로 "하루야"만 녹음한다.)
+    - `negative`: `phrases.py`의 문장(“하루” 포함 문장 위주: "오늘 하루 어땠어", "하루 종일 코딩했어", "하루만 기다려", "하루하루가 바빠", "하루", "하루 이틀", "아 루야", "하루요" 등 40개 이상 + 평소 명령문 "서버 켜줘" 등)을 하나씩 보여 주고 3초씩 녹음. `voice/data/negative/`, 명령문(`COMMAND_PHRASES`)은 `voice/data/command/`.
+    - `ambient`: 아무 말 없이 M분 녹음. 1분마다 파일 하나로 바로 저장해 Ctrl+C로 멈춰도 남는다. 키보드 소리, 유튜브·음악·통화를 틀어 두라고 안내. `voice/data/ambient/`.
   - `python -m haru_voice.train.train [--out models/haru_ya.onnx]`
     - 데이터를 80/20으로 나눈다(녹음 파일 단위, 고정 시드).
-    - 양성: 각 positive 녹음을 2초 창 끝 쪽에 "야"가 오도록 맞추고(끝 0.1~0.4초 무작위 이동), ambient 조각을 SNR 5~20dB로 섞고, 음량 0.5~1.5배. 원본 1개당 10개로 늘린다.
-    - 음성: negative 녹음과 ambient를 2초 창, 0.5초 간격으로 자른 것 전부 + `HARU_WAKE_CLIPS`로 모은 오인식 클립(`voice/data/clips/false/`가 있으면).
+    - 양성: 각 positive 녹음을 2초 창 끝 쪽에 "야"가 오도록 맞추고(끝 0.1~0.4초 무작위 이동), ambient 조각을 SNR 5~20dB로 섞고, 음량 0.5~1.5배. 원본 1개당 10개로 늘린다. 그중 30%는 "야" 뒤(창 끝까지 0.1~0.4초)를 학습용 명령 녹음의 앞부분으로 채운 한숨 양성("하루야, 서버 켜줘")이다.
+    - 음성: negative·command 녹음과 ambient를 2초 창, 0.5초 간격으로 자른 것 전부 + `HARU_WAKE_CLIPS`로 모은 오인식 클립(`voice/data/clips/false/`가 있으면).
     - sklearn `MLPClassifier(hidden_layer_sizes=(64,), early_stopping=True)`, 양성 가중치는 클래스 비율로 맞춤.
     - 평가: 떼어 둔 양성의 감지율, 떼어 둔 ambient·negative를 0.08초 간격으로 훑었을 때 시간당 오작동 횟수(쿨다운 2초 적용)를 임계값 0.3/0.5/0.7별로 표로 출력.
     - `export_mlp`로 저장.
@@ -234,8 +238,8 @@ def test_augment_keeps_length_and_range():
   - 출력 `{"type":"wake","score":float}` → 곧바로 `listening` → `transcript`.
   - `transcript`에 `"source":"hotkey"|"wake"` 추가.
   - 녹음 중(호출어·단축키 무관) 들어온 `listen`은 **버린다**(아무것도 출력 안 함). Electron이 이미 `busy`로 막지만 경쟁 상태를 Python에서도 막는다.
-- `MicBuffer(preroll_frames=50)` (1.5초), `begin(preroll_frames: int) -> list[np.ndarray]`(뒤쪽 n개만), `set_wake_sink(cb: Callable[[np.ndarray], None] | None)` — 듣지 않는 동안 push된 프레임을 sink에도 넘긴다. sink는 큐에 넣기만 하고 곧바로 돌아와야 한다(오디오 콜백 스레드).
-- `Recorder.record(preroll_frames: int = PREROLL_FRAMES) -> np.ndarray`. 상수 `HOTKEY_PREROLL_FRAMES = 16`(0.5초, 지금과 같음), `WAKE_PREROLL_FRAMES = 50`(1.5초: 받아쓰기에 "하루야"가 들어가게 해서 Electron이 2차 확인).
+- `MicBuffer(preroll_frames=67)` (약 2초. 최종 리뷰에서 50→67), `begin(preroll_frames: int) -> list[np.ndarray]`(뒤쪽 n개만), `set_wake_sink(cb: Callable[[np.ndarray], None] | None)` — 듣지 않는 동안 push된 프레임을 sink에도 넘긴다. sink는 큐에 넣기만 하고 곧바로 돌아와야 한다(오디오 콜백 스레드).
+- `Recorder.record(preroll_frames: int = PREROLL_FRAMES, wake: bool = False) -> np.ndarray`. 상수 `HOTKEY_PREROLL_FRAMES = 16`(0.5초, 지금과 같음), `WAKE_PREROLL_FRAMES = 67`(약 2초: 받아쓰기에 "하루야"가 들어가게 해서 Electron이 2차 확인). (최종 리뷰에서 추가) `wake=True`면 직전 소리를 `trim_wake_preroll`로 발동 지점에서 끝나는 말 덩어리(사이 무음 150ms까지 허용) + 앞 0.2초로 다듬고, 말 시작은 5프레임(150ms) 이상 이어진 소리로만 판단한다.
 - `run_server(stdin, stdout, recorder, transcriber, wake: WakeLoop | None = None)`.
   - 구조: stdin 읽기 스레드와 `WakeLoop` 스레드가 하나의 `queue.Queue`에 일을 넣고, 메인 스레드가 하나씩 처리한다. `_emit`은 lock으로 감싼다.
   - `class WakeLoop: __init__(detector: WakeDetector, gate: WakeGate, on_wake: Callable[[float], None], clock=time.monotonic); feed(frame); pause(); resume()` — `resume()`은 detector·Rechunker reset 후 재개. 메인 스레드는 녹음 전에 `pause()`, 인식이 끝나면 `resume()`.

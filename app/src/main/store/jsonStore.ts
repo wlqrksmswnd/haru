@@ -7,14 +7,24 @@ export type Config = {
   projectRoots: string[]
   characterImage: string | null
   shortcutDirs: string[]
+  wakeWordEnabled: boolean
+  wakeThreshold: number
 }
 
 export const DEFAULT_CONFIG = (home: string): Config => ({
   hotkey: 'F8',
   projectRoots: [path.join(home, 'Desktop')],
   characterImage: null,
-  shortcutDirs: defaultShortcutDirs()
+  shortcutDirs: defaultShortcutDirs(),
+  wakeWordEnabled: true,
+  wakeThreshold: 0.5
 })
+
+/** Wake word threshold: non-finite or non-number falls back to 0.5, otherwise clamped to 0.05..0.95. */
+export function clampThreshold(n: unknown): number {
+  if (typeof n !== 'number' || !Number.isFinite(n)) return 0.5
+  return Math.min(0.95, Math.max(0.05, n))
+}
 
 export type Memory = {
   lastProject: string | null

@@ -20,7 +20,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 **작업 중 "나중에 하자"처럼 미룬 일이나 결정은 메모리가 아니라 로드맵의 해당 단계 아래에 `[추가] … (날짜)`로 적고 커밋한다.** 맞는 단계가 없으면 사용자와 상의해 단계를 정한다.
 
-현재 상태: 1단계(핵심 루프) 완료, main에 병합됨. 다음은 2단계(호출어).
+현재 상태: 1단계(핵심 루프) 완료. 2단계(호출어) 구현 완료(`feat/wake-word`), 수동 E2E 일부는 미룸(로드맵 2단계 `[추가]`). 다음은 3단계(AI와 기억).
 
 ## 명령어
 
@@ -39,11 +39,15 @@ npx electron-vite build   # 번들만 (npm run build = typecheck + build)
 ```powershell
 .venv\Scripts\python -m pytest tests -q
 .venv\Scripts\python -m haru_voice    # 수동 실행: {"cmd":"listen"} 한 줄 입력 후 말하기
+.venv\Scripts\python -m haru_voice.fetch_model       # 호출어 모델 받기(약 160MB, 커밋 안 함)
+.venv\Scripts\python -m haru_voice.train.live_wake   # 호출어 실시간 시험(--quiet: 오작동 시험)
 ```
 
 ## 구조 (여러 파일을 읽어야 보이는 큰 그림)
 
-**두 프로세스.** Electron 앱(`app/`)이 모든 판단·실행·표시를 맡고, 녹음·음성 인식은 Python 자식 프로세스(`voice/haru_voice`, faster-whisper)가 맡는다. 둘은 stdin/stdout **JSON Lines**로 통신한다. 입력 `{"cmd":"listen"|"shutdown"}`, 출력 `ready{device}` / `listening` / `transcript{text}` / `error{message}`. `app/src/main/voice/voiceClient.ts`가 `voice/.venv/Scripts/python.exe -m haru_voice`를 띄우고, 죽으면 재시작하며, 반복해서 죽으면 포기한다(트레이 "음성 다시 켜기"). 음성 폴더는 `HARU_VOICE_DIR` 환경 변수로 바꿀 수 있다.
+**두 프로세스.** Electron 앱(`app/`)이 모든 판단·실행·표시를 맡고, 녹음·음성 인식은 Python 자식 프로세스(`voice/haru_voice`, faster-whisper)가 맡는다. 둘은 stdin/stdout **JSON Lines**로 통신한다. 입력 `{"cmd":"listen"|"shutdown"}`, `{"cmd":"wake","enabled","threshold"}`, 출력 `ready{device}` / `wakeStatus{state:on|off|unavailable,reason?}` / `wake{score}` / `listening` / `transcript{text,source:hotkey|wake}` / `error{message}`. `app/src/main/voice/voiceClient.ts`가 `voice/.venv/Scripts/python.exe -m haru_voice`를 띄우고, 죽으면 재시작하며, 반복해서 죽으면 포기한다(트레이 "음성 다시 켜기"). 음성 폴더는 `HARU_VOICE_DIR` 환경 변수로 바꿀 수 있다.
+
+**호출어 "하루야"** (`voice/haru_voice/wake.py`, `server.py`의 `WakeLoop`): 듣지 않는 동안의 마이크 프레임을 sherpa-onnx 한국어 스트리밍 인식기(CPU 1스레드, 모델 `voice/models/ko-zipformer`)에 넣고, 받아쓴 글에 "하루야"(핫워드)가 나오면 깬다. "하루 / 야"로 끊기면 1.5초 안에 이어 붙인다. 깨면 Python이 바로 녹음해 Whisper로 받아쓰고 `transcript{source:"wake"}`를 보낸다. Electron(`voice/transcriptRoute.ts`)은 앞의 호출어를 떼고, 호출어가 안 보이면 알아듣는 명령일 때만 처리한다(확인·선택 답은 받지 않음). 모델이 없으면 `wakeStatus unavailable`이고 단축키만 쓴다. openWakeWord 학습 도구(`haru_voice.train.*`)는 대안으로 남겨 둔 것이고 실행 경로에서는 쓰지 않는다.
 
 **마이크는 앱이 켜져 있는 동안 계속 열려 있다** (`voice/haru_voice/recorder.py`). 듣지 않는 동안 최근 0.5초만 보관하고, 듣기를 시작하면 그 직전 소리부터 녹음한다(단축키 직후 말이 잘리지 않게). 말 시작·끝 판단은 단축키 이후 프레임으로만 한다.
 
