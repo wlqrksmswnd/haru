@@ -13,11 +13,17 @@ test('hotkey text is passed through untouched', () => {
   })
 })
 
-test('wake without wake word → ignore', () => {
-  expect(routeTranscript('오늘 하루 종일 바빴어', 'wake')).toEqual({
-    kind: 'ignore',
-    reason: 'no wake word'
+// sherpa already heard "하루야" before waking, so a misspelled or missing wake word in the
+// Whisper transcript is still a command
+test('wake with misspelled wake word → handle the whole text', () => {
+  expect(routeTranscript('아로야 서버 켜줘', 'wake')).toEqual({
+    kind: 'handle',
+    text: '아로야 서버 켜줘'
   })
+})
+
+test('wake without wake word → handle trimmed text', () => {
+  expect(routeTranscript('  서버 켜줘 ', 'wake')).toEqual({ kind: 'handle', text: '서버 켜줘' })
 })
 
 test('wake with empty transcript → ignore with its own reason', () => {
