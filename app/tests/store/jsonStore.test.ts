@@ -20,7 +20,13 @@ afterEach(() => {
 
 test('returns defaults for missing file', () => {
   const s = new JsonStore(path.join(dir, 'a.json'), DEFAULT_MEMORY)
-  expect(s.get()).toEqual({ lastProject: null, approvedCommands: {}, characterPos: null })
+  expect(s.get()).toEqual({
+    lastProject: null,
+    approvedCommands: {},
+    characterPos: null,
+    appAliases: {},
+    projectAliases: {}
+  })
 })
 
 test('returns defaults for corrupt file', () => {
@@ -81,7 +87,9 @@ test('update persists immediately, creating parent dir, and reloads', () => {
   expect(again).toEqual({
     lastProject: 'C:/d/x',
     approvedCommands: { 'C:/d/x': ['npm run dev'] },
-    characterPos: null
+    characterPos: null,
+    appAliases: {},
+    projectAliases: {}
   })
   expect(fs.existsSync(f + '.tmp')).toBe(false)
 })
@@ -124,4 +132,12 @@ test('old config.json without wake keys gets defaults', () => {
   const c: Config = new JsonStore(f, DEFAULT_CONFIG('C:/Users/me')).get()
   expect(c.wakeWordEnabled).toBe(true)
   expect(c.wakeThreshold).toBe(0.5)
+})
+
+test('memory defaults include empty alias maps', () => {
+  expect(DEFAULT_MEMORY.appAliases).toEqual({})
+  expect(DEFAULT_MEMORY.projectAliases).toEqual({})
+  const f = path.join(dir, 'old.json')
+  fs.writeFileSync(f, JSON.stringify({ lastProject: 'C:/x' }))
+  expect(new JsonStore(f, DEFAULT_MEMORY).get().appAliases).toEqual({})
 })

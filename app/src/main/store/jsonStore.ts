@@ -32,9 +32,19 @@ export type Memory = {
   approvedCommands: Record<string, string[]>
   /** Where the user dragged the character (its top-left, screen DIPs); null = default corner */
   characterPos: { x: number; y: number } | null
+  /** Learned app names: normalizeAlias(spoken) -> shortcut name ("디코" -> "Discord") */
+  appAliases: Record<string, string>
+  /** Learned project names: normalizeAlias(spoken) -> project folder name */
+  projectAliases: Record<string, string>
 }
 
-export const DEFAULT_MEMORY: Memory = { lastProject: null, approvedCommands: {}, characterPos: null }
+export const DEFAULT_MEMORY: Memory = {
+  lastProject: null,
+  approvedCommands: {},
+  characterPos: null,
+  appAliases: {},
+  projectAliases: {}
+}
 
 export class JsonStore<T extends object> {
   private data: T

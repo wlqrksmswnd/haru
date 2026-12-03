@@ -3,7 +3,8 @@ import path from 'node:path'
 
 export type Project = { name: string; path: string }
 export type ForegroundInfo = { title: string; processName: string } | null
-export type Resolution = { project: Project } | { error: string }
+/** `miss`: the spoken project name matched nothing (as opposed to "no project known"). */
+export type Resolution = { project: Project } | { error: string; miss?: true }
 
 export function listProjects(roots: string[]): Project[] {
   const out: Project[] = []
@@ -38,6 +39,9 @@ export function normalizeName(s: string): string {
   return s.toLowerCase().replace(/[\s_-]+/g, '')
 }
 
+/** Key form for learned aliases: same rule as project names (case, spaces, _ and - ignored). */
+export const normalizeAlias = normalizeName
+
 const normalizePath = (p: string): string => p.replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase()
 
 function findByName(name: string, projects: Project[]): Project | undefined {
@@ -53,11 +57,13 @@ export function resolveProject(
   spoken: string | undefined,
   fg: ForegroundInfo,
   lastProject: string | null,
-  projects: Project[]
+  projects: Project[],
+  aliases: Record<string, string> = {}
 ): Resolution {
   if (spoken) {
-    const hit = findByName(spoken, projects)
-    return hit ? { project: hit } : { error: `'${spoken}' 프로젝트를 못 찾았어요` }
+    const learned = aliases[normalizeAlias(spoken)]
+    const hit = (learned && findByName(learned, projects)) || findByName(spoken, projects)
+    return hit ? { project: hit } : { error: `'${spoken}' 프로젝트를 못 찾았어요`, miss: true }
   }
   const title = fg ? projectFromVSCodeTitle(fg.title) : null
   const fromFg = title

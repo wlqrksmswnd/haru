@@ -2,6 +2,7 @@ import { readdir } from 'node:fs/promises'
 import path from 'node:path'
 import { runPowerShell, type Exec } from '../shell'
 import type { ToolOutcome } from '../commands/types'
+import { normalizeAlias } from '../context/projects'
 
 export const APP_ALIASES: Record<string, string> = {
   디스코드: 'Discord',
@@ -45,8 +46,14 @@ function rank(base: string, needle: string): number | null {
   return null
 }
 
-export async function findShortcut(name: string, dirs: string[]): Promise<string | null> {
-  const needles = [APP_ALIASES[name], name].filter(Boolean).map((s) => s.toLowerCase())
+export async function findShortcut(
+  name: string,
+  dirs: string[],
+  learned?: string
+): Promise<string | null> {
+  const needles = [learned, APP_ALIASES[name], name]
+    .filter((s): s is string => !!s)
+    .map((s) => s.toLowerCase())
   const files: string[] = []
   for (const dir of dirs) await walkLnk(dir, files)
   for (const needle of needles) {
@@ -60,15 +67,34 @@ export async function findShortcut(name: string, dirs: string[]): Promise<string
   return null
 }
 
+const MAX_SHORTCUT_NAMES = 300
+
+/** Shortcut names (no extension) the AI may choose from: no installers, no duplicates, sorted. */
+export async function listShortcutNames(dirs: string[]): Promise<string[]> {
+  const files: string[] = []
+  for (const dir of dirs) await walkLnk(dir, files)
+  const names = new Set<string>()
+  for (const f of files) {
+    const base = path.basename(f, path.extname(f))
+    if (!INSTALLER.test(base)) names.add(base)
+  }
+  return [...names].sort((a, b) => a.localeCompare(b, 'ko')).slice(0, MAX_SHORTCUT_NAMES)
+}
+
 const bubble = (text: string): ToolOutcome => ({ present: { kind: 'bubble', text } })
 
-export async function launchAppTool(exec: Exec, app: string, dirs: string[]): Promise<ToolOutcome> {
-  const lnk = await findShortcut(app, dirs)
-  if (!lnk) return bubble(`'${app}' 바로가기를 못 찾았어요`)
+export async function launchAppTool(
+  exec: Exec,
+  app: string,
+  dirs: string[],
+  aliases: Record<string, string> = {}
+): Promise<ToolOutcome> {
+  const lnk = await findShortcut(app, dirs, aliases[normalizeAlias(app)])
+  if (!lnk) return { ...bubble(`'${app}' 바로가기를 못 찾았어요`), miss: true }
   const res = await runPowerShell(
     exec,
     `Start-Process -FilePath '${lnk.replace(/(['‘’‚‛])/g, '$1$1')}'`
   )
   if (res.code !== 0) return bubble(`${app} 켜기에 실패했어요`)
-  return bubble(`${app} 켰어요`)
+  return { ...bubble(`${app} 켰어요`), ok: true }
 }

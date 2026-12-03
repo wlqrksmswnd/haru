@@ -33,4 +33,10 @@ export type PendingAction = {
   run: () => Promise<Presentation>
   choices?: (() => Promise<Presentation>)[]
 }
-export type ToolOutcome = { present: Presentation } | { confirm: PendingAction }
+/**
+ * `ok`: the tool really did it (app started, project opened). `miss`: the named target was not
+ * found. Only launchApp and openProject set them; they decide alias learning and AI fallback.
+ */
+export type ToolOutcome =
+  | { present: Presentation; ok?: true; miss?: true }
+  | { confirm: PendingAction }

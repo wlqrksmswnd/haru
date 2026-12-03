@@ -21,7 +21,7 @@ test('opens project via code and confirms', async () => {
   const exec = fakeExec()
   const out = await openProjectTool(exec, proj)
   expect(exec.calls).toEqual([{ file: 'cmd.exe', args: ['/c', 'code', 'C:/d/Path Mix'] }])
-  expect(out).toEqual({ present: { kind: 'bubble', text: 'Path Mix 열었어요' } })
+  expect(out).toEqual({ present: { kind: 'bubble', text: 'Path Mix 열었어요' }, ok: true })
 })
 
 test('non-zero exit gives failure bubble', async () => {
