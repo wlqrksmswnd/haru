@@ -201,7 +201,10 @@ export function createClaudeInterpreter(make: () => Pick<Anthropic, 'messages'>)
         }
         return { kind: 'error', reason: 'failed', detail: 'paused twice' }
       } catch (e) {
-        if (e instanceof Anthropic.AuthenticationError) return { kind: 'error', reason: 'noKey' }
+        // No credentials at all surfaces at request time (CredentialsError), a bad key as a 401.
+        if (e instanceof Anthropic.AuthenticationError || e instanceof Anthropic.CredentialsError) {
+          return { kind: 'error', reason: 'noKey' }
+        }
         return { kind: 'error', reason: 'failed', detail: e instanceof Error ? e.message : String(e) }
       }
     }

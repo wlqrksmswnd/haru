@@ -15,7 +15,10 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { electronApp, optimizer } from '@electron-toolkit/utils'
+import Anthropic from '@anthropic-ai/sdk'
 import icon from '../../resources/icon.png?asset'
+import { createClaudeInterpreter } from './ai/claudeInterpreter'
+import type { AiContext } from './ai/types'
 import { matchIntent } from './commands/matcher'
 import { isActionId, type Presentation } from './commands/types'
 import { foreground } from './context/foreground'
@@ -32,7 +35,7 @@ import {
   type Config,
   type Memory
 } from './store/jsonStore'
-import { launchAppTool } from './tools/apps'
+import { launchAppTool, listShortcutNames } from './tools/apps'
 import { DevServerManager, realSpawner } from './tools/devServer'
 import { checkPortTool, killPortTool } from './tools/ports'
 import { openProjectTool } from './tools/vscode'
@@ -61,6 +64,8 @@ let voice: VoiceClient | null = null
 let orchestrator: Orchestrator | null = null
 
 const bubble = (text: string): Presentation => ({ kind: 'bubble', text })
+/** Walking the Start Menu on every AI call is slow; shortcuts rarely change. */
+const SHORTCUT_NAMES_TTL_MS = 60_000
 const VOICE_GAVE_UP = "음성 인식을 켤 수 없어요. 트레이에서 '음성 다시 켜기'를 눌러 주세요"
 
 /** Send to the overlay, waiting for the page if it is still loading. */
@@ -172,12 +177,26 @@ function start(): void {
   })
 
   const exec = realExec
+  // SDK default credentials (ANTHROPIC_API_KEY, or an `ant auth login` profile). Never stored
+  // by Haru. A constructor that finds no key throws, which the interpreter reports as noKey.
+  const interpreter = createClaudeInterpreter(() => new Anthropic())
+  let shortcutNames: { names: string[]; at: number } | null = null
+  const aiContext = async (): Promise<AiContext> => {
+    if (!shortcutNames || Date.now() - shortcutNames.at >= SHORTCUT_NAMES_TTL_MS) {
+      shortcutNames = { names: await listShortcutNames(config.get().shortcutDirs), at: Date.now() }
+    }
+    return {
+      apps: shortcutNames.names,
+      projects: listProjects(config.get().projectRoots).map((p) => p.name)
+    }
+  }
   servers = new DevServerManager(realSpawner, exec, memory, notify, (dir) =>
     JSON.parse(fs.readFileSync(path.join(dir, 'package.json'), 'utf8'))
   )
   const orch = new Orchestrator({
     match: matchIntent,
-    launchApp: (name) => launchAppTool(exec, name, config.get().shortcutDirs),
+    launchApp: (name) =>
+      launchAppTool(exec, name, config.get().shortcutDirs, memory.get().appAliases),
     checkPort: (port) => checkPortTool(exec, port),
     killPort: (port) => killPortTool(exec, port),
     resolveProject: async (spoken) =>
@@ -185,10 +204,12 @@ function start(): void {
         spoken,
         await foreground(),
         memory.get().lastProject,
-        listProjects(config.get().projectRoots)
+        listProjects(config.get().projectRoots),
+        memory.get().projectAliases
       ),
     openProject: (p) => openProjectTool(exec, p),
     servers,
+    ai: { interpreter, context: aiContext },
     rememberProject: (p) =>
       memory.update((m) => {
         m.lastProject = p.path
@@ -232,7 +253,7 @@ function start(): void {
           console.log(`[haru] wake ignored: ${route.reason} ${e.text}`)
           return
         }
-        orch.handleTranscript(route.text).catch((err) => console.error('[haru]', err))
+        orch.handleTranscript(route.text, { ai: route.ai }).catch((err) => console.error('[haru]', err))
         return
       }
       case 'wakeStatus':

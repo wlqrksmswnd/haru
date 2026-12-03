@@ -228,6 +228,11 @@ describe('createClaudeInterpreter', () => {
     expect(await createClaudeInterpreter(() => client).interpret('x', ctx)).toEqual({ kind: 'error', reason: 'noKey' })
   })
 
+  it('CredentialsError (no key anywhere, thrown at request time) → noKey', async () => {
+    const { client } = fakeClient(new Anthropic.CredentialsError('Could not resolve authentication method'))
+    expect(await createClaudeInterpreter(() => client).interpret('x', ctx)).toEqual({ kind: 'error', reason: 'noKey' })
+  })
+
   it('other error → failed', async () => {
     const { client } = fakeClient(new Error('network down'))
     expect(await createClaudeInterpreter(() => client).interpret('x', ctx)).toEqual({

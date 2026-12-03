@@ -2,7 +2,13 @@ import { matchIntent } from '../commands/matcher'
 import { splitWakeWord } from '../commands/wakeWord'
 import type { TranscriptSource } from './voiceClient'
 
-export type Route = { kind: 'handle'; text: string } | { kind: 'ignore'; reason: string }
+/**
+ * `ai`: whether the text may go to the AI. False when a wake had no wake word in its transcript:
+ * it may be video/TV speech, so it gets rules only, never an AI call (cost and odd answers).
+ */
+export type Route =
+  | { kind: 'handle'; text: string; ai: boolean }
+  | { kind: 'ignore'; reason: string }
 
 /**
  * Hotkey transcripts always go through. Wake transcripts drop a leading wake word if Whisper
@@ -11,7 +17,7 @@ export type Route = { kind: 'handle'; text: string } | { kind: 'ignore'; reason:
  * through to the final "야".
  */
 export function routeTranscript(text: string, source: TranscriptSource): Route {
-  if (source === 'hotkey') return { kind: 'handle', text }
+  if (source === 'hotkey') return { kind: 'handle', text, ai: true }
   // Separate reason so an empty wake recording is not mistaken for a missed wake word in logs
   if (text.trim() === '') return { kind: 'ignore', reason: 'empty transcript' }
   const { heard, rest } = splitWakeWord(text)
@@ -23,8 +29,8 @@ export function routeTranscript(text: string, source: TranscriptSource): Route {
     if (!intent || intent.kind === 'confirm' || intent.kind === 'choose') {
       return { kind: 'ignore', reason: 'no wake word, not a command' }
     }
-    return { kind: 'handle', text: text.trim() }
+    return { kind: 'handle', text: text.trim(), ai: false }
   }
   if (rest.trim() === '') return { kind: 'ignore', reason: 'nothing after wake word' }
-  return { kind: 'handle', text: rest }
+  return { kind: 'handle', text: rest, ai: true }
 }
