@@ -8,3 +8,4 @@ openwakeword==0.6.0
 onnx
 scikit-learn
 edge-tts
+sherpa-onnx==2.0.1
