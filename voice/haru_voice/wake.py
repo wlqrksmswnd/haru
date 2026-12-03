@@ -1,7 +1,9 @@
-"""호출어 감지기 부품: 프레임 재분할, 발동 게이트, openWakeWord 감싸기, 클립 저장."""
+"""호출어 감지기 부품: 프레임 재분할, 발동 게이트, sherpa-onnx 스트리밍 인식 감지기, 클립 저장."""
 from __future__ import annotations
 
+import glob
 import os
+import re
 import time
 import wave
 from pathlib import Path
@@ -9,11 +11,13 @@ from typing import Protocol
 
 import numpy as np
 
-SAMPLE_RATE = 16000
-CHUNK = 1280  # openWakeWord가 받는 덩어리(80ms)
+from .fetch_model import MODEL_DIR
 
-# voice/models/haru_ya.onnx. 환경 변수 HARU_WAKE_MODEL로 바꾸는 일은 호출하는 쪽이 한다.
-DEFAULT_MODEL_PATH = str(Path(__file__).resolve().parent.parent / "models" / "haru_ya.onnx")
+SAMPLE_RATE = 16000
+CHUNK = 1280  # 감지기에 넣는 덩어리(80ms)
+
+# voice/models/ko-zipformer. 환경 변수 HARU_WAKE_MODEL로 바꾸는 일은 호출하는 쪽이 한다.
+DEFAULT_MODEL_DIR = str(MODEL_DIR)
 
 
 def _to_int16(x: np.ndarray) -> np.ndarray:
@@ -67,56 +71,134 @@ class WakeDetector(Protocol):
     def reset(self) -> None: ...
 
 
-class OwwDetector:
-    """openwakeword.Model 하나를 감싼다. Windows에는 tflite가 없어 onnx로 고정."""
+WAKE = "하루야"
+HOTWORD_SCORE = 2.0  # 핫워드 가산점. 실시간 시험(live_wake)에서 잰 값
+CARRY_SECONDS = 1.5  # "하루 / 야"처럼 끊긴 문장을 이어 붙여 볼 시간
+MODEL_MISSING_FIX = r"호출어 모델이 없어요: voice\.venv\Scripts\python -m haru_voice.fetch_model"
+_MODEL_KINDS = ("encoder", "decoder", "joiner")
 
-    def __init__(self, path: str):
-        from openwakeword.model import Model
 
-        self._model = Model(wakeword_models=[path], inference_framework="onnx")
+def _norm(text: str) -> str:
+    return re.sub(r"[^가-힣]", "", text)
 
-    def feed(self, chunk: np.ndarray) -> float:
-        scores = self._model.predict(chunk)
-        return float(next(iter(scores.values())))
+
+class Spotter:
+    """스트리밍 인식기에 소리를 넣고, 부분 결과에 호출어가 나오면 바로 알린다.
+
+    "하루"와 "야" 사이에 잠깐 쉬면 끝점 규칙 때문에 문장이 둘로 끊긴다.
+    그래서 끝난 문장이 호출어의 앞부분("하", "하루")으로 끝나면 잠시 들고 있다가
+    곧 이어지는 문장 앞에 붙여서 다시 확인한다.
+    """
+
+    def __init__(self, rec, wake: str = WAKE) -> None:
+        self.rec = rec
+        self.wake = wake
+        self.reset()
 
     def reset(self) -> None:
-        self._model.reset()
+        """새 스트림으로 바꾸고 이어 붙이기 상태를 비운다."""
+        self.stream = self.rec.create_stream()
+        self.samples = 0
+        self.carry = ""  # 이어 붙일 호출어 앞부분(정규화된 글)
+        self.carry_text = ""  # 보고용 원래 문장
+        self.carry_until = 0
+
+    def _set_carry(self, text: str) -> None:
+        n = _norm(text)
+        for k in range(len(self.wake) - 1, 0, -1):
+            if n.endswith(self.wake[:k]):
+                self.carry, self.carry_text = self.wake[:k], text
+                self.carry_until = self.samples + int(CARRY_SECONDS * SAMPLE_RATE)
+                return
+        self.carry = self.carry_text = ""
+
+    def feed(self, samples: np.ndarray) -> list[tuple[str, str]]:
+        """float32 소리를 넣는다. ("wake", 글) 또는 ("text", 끝난 문장) 목록."""
+        self.stream.accept_waveform(SAMPLE_RATE, samples)
+        self.samples += len(samples)
+        events = []
+        while self.rec.is_ready(self.stream):
+            self.rec.decode_stream(self.stream)
+            text = self.rec.get_result(self.stream)
+            if self.carry and self.samples > self.carry_until:
+                self.carry = self.carry_text = ""
+            if self.wake in self.carry + _norm(text):
+                joined = self.carry and self.wake not in _norm(text)
+                events.append(("wake", f"{self.carry_text} {text}" if joined else text))
+                self.carry = self.carry_text = ""
+                self.rec.reset(self.stream)
+            elif self.rec.is_endpoint(self.stream):
+                if _norm(text):
+                    events.append(("text", text))
+                    self._set_carry(text)
+                self.rec.reset(self.stream)
+        return events
 
 
-FEATURE_MODEL_FILES = ("melspectrogram.onnx", "embedding_model.onnx")
-FEATURE_MODELS_FIX = (
-    "openWakeWord 특징 모델이 없어요: "
-    r'voice\.venv\Scripts\python -c "import openwakeword.utils as u; u.download_models([])"'
-)
+def _pick(model_dir: Path, kind: str) -> str:
+    """encoder/decoder/joiner int8 파일. 청크 크기가 여러 개면 측정한 chunk-16을 고른다."""
+    found = sorted(glob.glob(str(model_dir / f"{kind}*.int8.onnx")))
+    if not found:
+        raise FileNotFoundError(f"{model_dir}에 {kind} 모델이 없습니다")
+    return next((f for f in found if "chunk-16" in os.path.basename(f)), found[0])
 
 
-def _feature_models_dir() -> str | None:
-    """openwakeword가 특징 모델(melspectrogram·embedding)을 찾는 폴더. 패키지가 없으면 None."""
-    try:
-        import openwakeword
-    except Exception:
-        return None
-    return os.path.join(os.path.dirname(os.path.abspath(openwakeword.__file__)), "resources", "models")
+def load_recognizer(model_dir: Path, hotword_score: float = HOTWORD_SCORE):
+    """sherpa-onnx 한국어 스트리밍 인식기. CPU 1스레드, "하루야" 핫워드."""
+    import sherpa_onnx
+
+    model_dir = Path(model_dir)
+    hot = model_dir / "hotwords.txt"
+    hot.write_text(WAKE + "\n", encoding="utf-8")
+    return sherpa_onnx.OnlineRecognizer.from_transducer(
+        tokens=str(model_dir / "tokens.txt"),
+        encoder=_pick(model_dir, "encoder"),
+        decoder=_pick(model_dir, "decoder"),
+        joiner=_pick(model_dir, "joiner"),
+        num_threads=1,
+        sample_rate=SAMPLE_RATE,
+        feature_dim=80,
+        provider="cpu",
+        decoding_method="modified_beam_search",
+        hotwords_file=str(hot),
+        hotwords_score=hotword_score,
+        modeling_unit="cjkchar",
+        enable_endpoint_detection=True,
+        rule1_min_trailing_silence=1.2,
+        rule2_min_trailing_silence=0.5,
+        rule3_min_utterance_length=8.0,
+    )
 
 
-def _feature_models_missing(err: Exception) -> bool:
-    """감지기 생성 실패가 특징 모델이 없어서인지: 오류 문구나 실제 파일로 판단한다."""
-    if any(name in str(err) for name in FEATURE_MODEL_FILES):
-        return True
-    d = _feature_models_dir()
-    return d is not None and not all(os.path.isfile(os.path.join(d, n)) for n in FEATURE_MODEL_FILES)
+class SherpaDetector:
+    """WakeDetector: 받아쓴 글에 "하루야"가 나오면 1.0, 아니면 0.0."""
+
+    def __init__(self, rec):
+        self._spotter = Spotter(rec)
+
+    def feed(self, chunk: np.ndarray) -> float:
+        events = self._spotter.feed(chunk.astype(np.float32) / 32768.0)
+        return 1.0 if any(kind == "wake" for kind, _ in events) else 0.0
+
+    def reset(self) -> None:
+        self._spotter.reset()
 
 
-def load_detector(path: str) -> tuple[WakeDetector | None, str | None]:
+def _model_complete(model_dir: Path) -> bool:
+    if not (model_dir / "tokens.txt").is_file():
+        return False
+    return all(glob.glob(str(model_dir / f"{k}*.int8.onnx")) for k in _MODEL_KINDS)
+
+
+def load_detector(model_dir: str) -> tuple[WakeDetector | None, str | None]:
     """감지기를 만든다. 실패해도 예외 대신 (None, 이유)를 돌려준다.
-    openWakeWord 특징 모델이 없어서 실패하면 이유에 받는 명령을 넣는다."""
-    if not os.path.isfile(path):
-        return None, f"model not found: {path}"
+    모델 파일이 없으면 이유에 받는 명령을 넣는다."""
+    d = Path(model_dir)
+    if not d.is_dir() or not _model_complete(d):
+        return None, MODEL_MISSING_FIX
     try:
-        return OwwDetector(path), None
+        return SherpaDetector(load_recognizer(d)), None
     except Exception as e:
-        if _feature_models_missing(e):
-            return None, FEATURE_MODELS_FIX
         return None, f"{type(e).__name__}: {e}"
 
 
