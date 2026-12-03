@@ -51,7 +51,8 @@ export async function findShortcut(
   dirs: string[],
   learned?: string
 ): Promise<string | null> {
-  const needles = [learned, APP_ALIASES[name], name]
+  // A learned alias may point at a name the user said ("디코" -> "크롬"), so expand it too.
+  const needles = [learned && APP_ALIASES[learned], learned, APP_ALIASES[name], name]
     .filter((s): s is string => !!s)
     .map((s) => s.toLowerCase())
   const files: string[] = []

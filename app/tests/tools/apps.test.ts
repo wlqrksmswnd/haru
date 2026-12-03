@@ -159,3 +159,9 @@ test('listShortcutNames skips installers, dedupes, caps 300', async () => {
   expect(names).toHaveLength(300)
   expect(names[0]).toBe('App000')
 })
+
+test('learned alias that is itself a built-in alias name resolves through it', async () => {
+  await writeFile(path.join(tmp, 'Google Chrome.lnk'), '')
+  const out = await launchAppTool(fakeExec(), '디코', [tmp], { 디코: '크롬' })
+  expect(out).toMatchObject({ ok: true })
+})
