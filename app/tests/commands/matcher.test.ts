@@ -21,6 +21,8 @@ test.each([
   ['응', { kind: 'confirm', yes: true }],
   ['어 그래', { kind: 'confirm', yes: true }],
   ['아니', { kind: 'confirm', yes: false }],
+  ['아니요', { kind: 'confirm', yes: false }],
+  ['아니에요', { kind: 'confirm', yes: false }],
   ['취소해', { kind: 'confirm', yes: false }],
   ['2번', { kind: 'choose', index: 1 }],
   ['1번이요.', { kind: 'choose', index: 0 }],

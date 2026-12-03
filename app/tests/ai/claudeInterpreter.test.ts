@@ -81,6 +81,13 @@ describe('buildTools', () => {
     }
   })
 
+  it('buildTools uses no schema keywords strict mode rejects, and dedupes names', () => {
+    const tools = buildTools({ apps: ['Discord', 'Discord'], projects: ['Haru', 'Haru'] })
+    expect(JSON.stringify(tools)).not.toMatch(/minimum|maximum|minLength|maxLength|multipleOf/)
+    expect(toolNamed(tools, 'launchApp')?.input_schema?.properties?.app.enum).toEqual(['Discord'])
+    expect(toolNamed(tools, 'showLogs')?.input_schema?.properties?.project.enum).toEqual(['Haru'])
+  })
+
   it('buildTools drops enum tools when lists are empty', () => {
     const tools = buildTools({ apps: [], projects: [] })
     expect(toolNamed(tools, 'launchApp')).toBeUndefined()
@@ -117,6 +124,12 @@ describe('parseResponse', () => {
       kind: 'intent',
       intent: { kind: 'showLogs' }
     })
+  })
+
+  it('cut-off or refused tool call is never run', () => {
+    expect(parseResponse(msg([toolUse('stopServer', {})], 'max_tokens'), ctx, 'x')).toEqual({ kind: 'unknown' })
+    expect(parseResponse(msg([toolUse('killPort', { port: 3000 })], 'refusal'), ctx, 'x')).toEqual({ kind: 'unknown' })
+    expect(parseResponse(msg([text('말할 수 없어요')], 'refusal'), ctx, 'x')).toEqual({ kind: 'unknown' })
   })
 
   it('rejects tool input outside lists', () => {
@@ -254,6 +267,6 @@ describe('createClaudeInterpreter', () => {
     expect(body.output_config).toEqual({ effort: 'low' })
     expect(body.messages).toEqual([{ role: 'user', content: '8081에 있는 거 꺼줘' }])
     expect(body.thinking).toBeUndefined()
-    expect(opts).toMatchObject({ timeout: 15_000 })
+    expect(opts).toMatchObject({ timeout: 15_000, maxRetries: 0 })
   })
 })

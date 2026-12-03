@@ -39,10 +39,10 @@ function tool(
   }
 }
 
-export function buildTools(ctx: AiContext): Anthropic.Messages.ToolUnion[] {
-  const port = {
-    port: { type: 'integer', minimum: 1, maximum: 65535, description: '포트 번호' }
-  }
+export function buildTools(input: AiContext): Anthropic.Messages.ToolUnion[] {
+  const ctx = { apps: [...new Set(input.apps)], projects: [...new Set(input.projects)] }
+  // Strict tool schemas reject minimum/maximum; toIntent checks the range instead.
+  const port = { port: { type: 'integer', description: '포트 번호(1~65535)' } }
   const tools: Anthropic.Messages.ToolUnion[] = []
   if (ctx.apps.length > 0) {
     tools.push(
@@ -150,8 +150,11 @@ function firstCommand(text: string): string | null {
 }
 
 export function parseResponse(msg: Anthropic.Message, ctx: AiContext, text: string): AiResult {
+  // A refused reply, or a tool call cut off by max_tokens (its input may be partial or empty,
+  // and `{}` is a valid "current project" call), is never acted on.
+  if (msg.stop_reason === 'refusal') return { kind: 'unknown' }
   const use = msg.content.find((b): b is Anthropic.Messages.ToolUseBlock => b.type === 'tool_use')
-  if (use) return toIntent(use, ctx)
+  if (use) return msg.stop_reason === 'max_tokens' ? { kind: 'unknown' } : toIntent(use, ctx)
   const answer = msg.content
     .filter((b): b is Anthropic.Messages.TextBlock => b.type === 'text')
     .map((b) => b.text)
@@ -192,7 +195,8 @@ export function createClaudeInterpreter(make: () => Pick<Anthropic, 'messages'>)
               tools,
               messages
             },
-            { timeout: AI_TIMEOUT_MS }
+            // No SDK retries: on a dead network Haru must answer within one timeout, not three.
+            { timeout: AI_TIMEOUT_MS, maxRetries: 0 }
           )
           console.log('[haru] ai usage', msg.usage)
           if (msg.stop_reason !== 'pause_turn') return parseResponse(msg, ctx, text)

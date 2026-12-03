@@ -2,7 +2,7 @@ import { parseKoreanNumber } from './koreanNumber'
 import type { Intent } from './types'
 
 const YES = /^(응|어|네|예|넵|그래|좋아|맞아|웅)(\s*(그래|좋아|해|해줘))?$/
-const NO = /^(아니|아니야|아냐|아뇨|싫어|취소|취소해|취소해줘|하지\s*마|그만|됐어)$/
+const NO = /^(아니|아니요|아니에요|아니야|아냐|아뇨|싫어|취소|취소해|취소해줘|하지\s*마|그만|됐어)$/
 
 function normalize(text: string): string {
   return text
