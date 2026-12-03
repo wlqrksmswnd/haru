@@ -1,0 +1,254 @@
+import { describe, expect, it } from 'vitest'
+import Anthropic from '@anthropic-ai/sdk'
+import {
+  buildTools,
+  createClaudeInterpreter,
+  parseResponse
+} from '../../src/main/ai/claudeInterpreter'
+import type { AiContext } from '../../src/main/ai/types'
+
+const ctx: AiContext = { apps: ['Discord', 'Google Chrome'], projects: ['Haru', 'playlist-maker'] }
+
+type Block = Record<string, unknown>
+function msg(content: Block[], stop_reason = 'end_turn'): Anthropic.Message {
+  return {
+    id: 'msg_1',
+    type: 'message',
+    role: 'assistant',
+    model: 'claude-haiku-5-5',
+    content,
+    stop_reason,
+    stop_sequence: null,
+    usage: { input_tokens: 10, output_tokens: 5 }
+  } as unknown as Anthropic.Message
+}
+const toolUse = (name: string, input: Record<string, unknown>): Block => ({
+  type: 'tool_use',
+  id: 'tu_1',
+  name,
+  input
+})
+const text = (t: string): Block => ({ type: 'text', text: t })
+const searchResult = (urls: string[]): Block => ({
+  type: 'web_search_tool_result',
+  tool_use_id: 'srv_1',
+  content: urls.map((url) => ({
+    type: 'web_search_result',
+    url,
+    title: url,
+    encrypted_content: '',
+    page_age: null
+  }))
+})
+
+/** A fake client whose create returns the queued replies (or throws them). */
+function fakeClient(...replies: (Anthropic.Message | Error)[]) {
+  const calls: { body: Record<string, unknown>; opts: unknown }[] = []
+  const client = {
+    messages: {
+      create: async (body: Record<string, unknown>, opts: unknown) => {
+        calls.push({ body: structuredClone(body), opts })
+        const r = replies.shift()
+        if (!r) throw new Error('no reply queued')
+        if (r instanceof Error) throw r
+        return r
+      }
+    }
+  }
+  return { client: client as unknown as Pick<Anthropic, 'messages'>, calls }
+}
+
+type AnyTool = { name: string; input_schema?: { properties?: Record<string, Record<string, unknown>> } }
+const toolNamed = (tools: unknown[], name: string) =>
+  (tools as AnyTool[]).find((t) => t.name === name)
+
+describe('buildTools', () => {
+  it('buildTools puts app and project names in enums and adds web search with max_uses 2', () => {
+    const tools = buildTools(ctx)
+    expect(toolNamed(tools, 'launchApp')?.input_schema?.properties?.app.enum).toEqual(ctx.apps)
+    for (const n of ['openProject', 'startServer', 'stopServer', 'restartServer', 'showLogs']) {
+      expect(toolNamed(tools, n)?.input_schema?.properties?.project.enum).toEqual(ctx.projects)
+    }
+    expect(toolNamed(tools, 'killPort')).toBeDefined()
+    expect(toolNamed(tools, 'checkPort')).toBeDefined()
+    const search = tools.find((t) => 'type' in t && t.type?.startsWith('web_search'))
+    expect(search).toMatchObject({ name: 'web_search', max_uses: 2 })
+    for (const t of tools as Record<string, unknown>[]) {
+      if (t.input_schema) {
+        expect(t.strict).toBe(true)
+        expect((t.input_schema as Record<string, unknown>).additionalProperties).toBe(false)
+      }
+    }
+  })
+
+  it('buildTools drops enum tools when lists are empty', () => {
+    const tools = buildTools({ apps: [], projects: [] })
+    expect(toolNamed(tools, 'launchApp')).toBeUndefined()
+    const open = toolNamed(tools, 'openProject')
+    expect(open).toBeDefined()
+    expect(open?.input_schema?.properties?.project).toBeUndefined()
+  })
+})
+
+describe('parseResponse', () => {
+  it('tool_use killPort 8081 → intent killPort', () => {
+    const r = parseResponse(msg([toolUse('killPort', { port: 8081 })], 'tool_use'), ctx, '8081에 있는 거 꺼줘')
+    expect(r).toEqual({ kind: 'intent', intent: { kind: 'killPort', port: 8081 } })
+  })
+
+  it('tool_use launchApp Discord with spokenName 디코 → intent + spokenName', () => {
+    const r = parseResponse(
+      msg([toolUse('launchApp', { app: 'Discord', spokenName: '디코' })], 'tool_use'),
+      ctx,
+      '디코 켜줘'
+    )
+    expect(r).toEqual({
+      kind: 'intent',
+      intent: { kind: 'launchApp', app: 'Discord' },
+      spokenName: '디코'
+    })
+  })
+
+  it('project tool with and without project', () => {
+    expect(
+      parseResponse(msg([toolUse('startServer', { project: 'Haru', spokenName: '하루' })]), ctx, 'x')
+    ).toEqual({ kind: 'intent', intent: { kind: 'startServer', project: 'Haru' }, spokenName: '하루' })
+    expect(parseResponse(msg([toolUse('showLogs', {})]), ctx, 'x')).toEqual({
+      kind: 'intent',
+      intent: { kind: 'showLogs' }
+    })
+  })
+
+  it('rejects tool input outside lists', () => {
+    expect(parseResponse(msg([toolUse('launchApp', { app: 'Notepad', spokenName: '메모장' })]), ctx, 'x')).toEqual({ kind: 'unknown' })
+    expect(parseResponse(msg([toolUse('killPort', { port: 70000 })]), ctx, 'x')).toEqual({ kind: 'unknown' })
+    expect(parseResponse(msg([toolUse('checkPort', { port: '80' })]), ctx, 'x')).toEqual({ kind: 'unknown' })
+    expect(parseResponse(msg([toolUse('openProject', { project: 'Other' })]), ctx, 'x')).toEqual({ kind: 'unknown' })
+    expect(parseResponse(msg([toolUse('rmrf', {})]), ctx, 'x')).toEqual({ kind: 'unknown' })
+  })
+
+  it('text 모르겠음 → unknown', () => {
+    expect(parseResponse(msg([text('모르겠음')]), ctx, 'x')).toEqual({ kind: 'unknown' })
+    expect(parseResponse(msg([text(' 모르겠음. ')]), ctx, 'x')).toEqual({ kind: 'unknown' })
+  })
+
+  it('text answer with web search results → answer with up to 3 unique hosts', () => {
+    const r = parseResponse(
+      msg([
+        { type: 'server_tool_use', id: 'srv_1', name: 'web_search', input: { query: 'vite port' } },
+        searchResult([
+          'https://vite.dev/config/server-options',
+          'https://vite.dev/guide/',
+          'javascript:alert(1)',
+          'file:///C:/x',
+          'https://stackoverflow.com/q/1',
+          'http://example.com/a',
+          'https://fourth.example.org/'
+        ]),
+        text('기본 포트는 5173이에요.')
+      ]),
+      ctx,
+      'vite 기본 포트 뭐야?'
+    )
+    expect(r).toEqual({
+      kind: 'answer',
+      title: 'vite 기본 포트 뭐야?',
+      text: '기본 포트는 5173이에요.',
+      copyText: '기본 포트는 5173이에요.',
+      command: false,
+      sources: [
+        { host: 'vite.dev', url: 'https://vite.dev/config/server-options' },
+        { host: 'stackoverflow.com', url: 'https://stackoverflow.com/q/1' },
+        { host: 'example.com', url: 'http://example.com/a' }
+      ]
+    })
+  })
+
+  it('search error object is ignored', () => {
+    const r = parseResponse(
+      msg([
+        { type: 'web_search_tool_result', tool_use_id: 's', content: { type: 'web_search_tool_result_error', error_code: 'unavailable' } },
+        text('검색이 안 됐어요.')
+      ]),
+      ctx,
+      'q'
+    )
+    expect(r).toMatchObject({ kind: 'answer', sources: [] })
+  })
+
+  it('copyText is the first backtick span', () => {
+    const r = parseResponse(msg([text('`npm cache clean --force`로 지워요. 확인은 `npm cache verify`.')]), ctx, 'q')
+    expect(r).toMatchObject({ kind: 'answer', copyText: 'npm cache clean --force', command: true })
+  })
+
+  it('copyText handles a fenced block', () => {
+    const r = parseResponse(msg([text('이렇게 하세요:\n```powershell\nnpm cache clean --force\n```')]), ctx, 'q')
+    expect(r).toMatchObject({ copyText: 'npm cache clean --force', command: true })
+  })
+
+  it('copyText falls back to whole answer', () => {
+    const r = parseResponse(msg([text('그냥 다시 켜 보세요.')]), ctx, 'q')
+    expect(r).toMatchObject({ kind: 'answer', copyText: '그냥 다시 켜 보세요.', command: false })
+  })
+
+  it('joins multiple text blocks', () => {
+    const r = parseResponse(msg([text('첫 줄. '), text('둘째 줄.')]), ctx, 'q')
+    expect(r).toMatchObject({ kind: 'answer', text: '첫 줄. 둘째 줄.' })
+  })
+})
+
+describe('createClaudeInterpreter', () => {
+  it('pause_turn is continued once', async () => {
+    const paused = msg([{ type: 'server_tool_use', id: 's', name: 'web_search', input: {} }], 'pause_turn')
+    const { client, calls } = fakeClient(paused, msg([text('답이에요.')]))
+    const r = await createClaudeInterpreter(() => client).interpret('질문', ctx)
+    expect(r).toMatchObject({ kind: 'answer', text: '답이에요.' })
+    expect(calls).toHaveLength(2)
+    const second = calls[1].body.messages as { role: string }[]
+    expect(second.map((m) => m.role)).toEqual(['user', 'assistant'])
+  })
+
+  it('pause_turn twice → failed', async () => {
+    const paused = msg([], 'pause_turn')
+    const { client } = fakeClient(paused, paused)
+    const r = await createClaudeInterpreter(() => client).interpret('질문', ctx)
+    expect(r).toMatchObject({ kind: 'error', reason: 'failed' })
+  })
+
+  it('make throws → noKey', async () => {
+    const r = await createClaudeInterpreter(() => {
+      throw new Error('no key')
+    }).interpret('x', ctx)
+    expect(r).toEqual({ kind: 'error', reason: 'noKey' })
+  })
+
+  it('AuthenticationError → noKey', async () => {
+    const err = new Anthropic.AuthenticationError(401, {}, 'bad key', new Headers())
+    const { client } = fakeClient(err)
+    expect(await createClaudeInterpreter(() => client).interpret('x', ctx)).toEqual({ kind: 'error', reason: 'noKey' })
+  })
+
+  it('other error → failed', async () => {
+    const { client } = fakeClient(new Error('network down'))
+    expect(await createClaudeInterpreter(() => client).interpret('x', ctx)).toEqual({
+      kind: 'error',
+      reason: 'failed',
+      detail: 'network down'
+    })
+  })
+
+  it('sends only text and names', async () => {
+    const { client, calls } = fakeClient(msg([text('모르겠음')]))
+    await createClaudeInterpreter(() => client).interpret('8081에 있는 거 꺼줘', ctx)
+    const { body, opts } = calls[0]
+    expect(Object.keys(body).sort()).toEqual(
+      ['max_tokens', 'messages', 'model', 'output_config', 'system', 'tools'].sort()
+    )
+    expect(body.model).toBe('claude-haiku-5-5')
+    expect(body.max_tokens).toBe(1024)
+    expect(body.output_config).toEqual({ effort: 'low' })
+    expect(body.messages).toEqual([{ role: 'user', content: '8081에 있는 거 꺼줘' }])
+    expect(body.thinking).toBeUndefined()
+    expect(opts).toMatchObject({ timeout: 15_000 })
+  })
+})

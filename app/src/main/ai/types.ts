@@ -1,0 +1,30 @@
+import type { Intent } from '../commands/types'
+
+/** The Intents the AI may choose: everything that does something (no card answers). */
+export type ExecIntent = Exclude<Intent, { kind: 'confirm' | 'choose' }>
+
+/** Everything the AI is told besides the spoken sentence: names only, never paths. */
+export type AiContext = { apps: string[]; projects: string[] }
+
+export type AiSource = { host: string; url: string }
+
+export type AiResult =
+  /** spokenName: the name as the user said it ("디코"), the raw material for an alias. */
+  | { kind: 'intent'; intent: ExecIntent; spokenName?: string }
+  | {
+      kind: 'answer'
+      title: string
+      text: string
+      /** First backtick command in the answer, or the whole answer. */
+      copyText: string
+      /** Whether copyText is a command taken from backticks. */
+      command: boolean
+      sources: AiSource[]
+    }
+  | { kind: 'unknown' }
+  | { kind: 'error'; reason: 'noKey' | 'failed'; detail?: string }
+
+/** Swappable AI back end (Claude API now; another API or a local model later). */
+export interface Interpreter {
+  interpret(text: string, ctx: AiContext): Promise<AiResult>
+}
