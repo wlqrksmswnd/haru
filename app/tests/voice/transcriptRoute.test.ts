@@ -26,6 +26,23 @@ test('wake without wake word → handle trimmed text', () => {
   expect(routeTranscript('  서버 켜줘 ', 'wake')).toEqual({ kind: 'handle', text: '서버 켜줘' })
 })
 
+// A false wake on video/TV speech must not show "모르는 명령" bubbles or answer a pending card
+test('wake without wake word and no known command → ignore quietly', () => {
+  expect(routeTranscript('오늘 날씨가 참 좋네요', 'wake')).toEqual({
+    kind: 'ignore',
+    reason: 'no wake word, not a command'
+  })
+})
+
+test('wake without wake word never answers a confirm or choice card', () => {
+  expect(routeTranscript('네', 'wake')).toEqual({ kind: 'ignore', reason: 'no wake word, not a command' })
+  expect(routeTranscript('2번', 'wake')).toEqual({ kind: 'ignore', reason: 'no wake word, not a command' })
+})
+
+test('wake with wake word may still answer a card', () => {
+  expect(routeTranscript('하루야 네', 'wake')).toEqual({ kind: 'handle', text: '네' })
+})
+
 test('wake with empty transcript → ignore with its own reason', () => {
   expect(routeTranscript('', 'wake')).toEqual({ kind: 'ignore', reason: 'empty transcript' })
   expect(routeTranscript('  ', 'wake')).toEqual({ kind: 'ignore', reason: 'empty transcript' })
