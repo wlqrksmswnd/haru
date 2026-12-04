@@ -55,6 +55,7 @@ import { DevServerManager, realSpawner } from './tools/devServer'
 import { checkPortTool, killPortTool, type PortContext } from './tools/ports'
 import { TaskRunner } from './tools/taskRunner'
 import { openProjectTool } from './tools/vscode'
+import { guessName } from './commands/fuzzyName'
 import { buildHints } from './voice/hints'
 import { routeTranscript } from './voice/transcriptRoute'
 import {
@@ -380,6 +381,14 @@ function start(): void {
         const aliases = kind === 'app' ? m.appAliases : m.projectAliases
         aliases[normalizeAlias(spoken)] = target
       }),
+    guessName: async (kind, spoken) => {
+      const m = memory.get()
+      const names =
+        kind === 'app'
+          ? [...Object.keys(APP_ALIASES), ...Object.keys(m.appAliases), ...(await appNames())]
+          : [...projectNames(), ...Object.keys(m.projectAliases)]
+      return guessName(spoken, names)
+    },
     copy: (text) => clipboard.writeText(text),
     openUrl: (url) => {
       // The orchestrator only passes http(s) source links; checked again before leaving Haru.

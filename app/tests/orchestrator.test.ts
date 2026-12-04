@@ -1388,3 +1388,62 @@ test('a candidate that leads to a confirm card gets the forget button', async ()
   expect(learning.forget).toHaveBeenCalledWith('learned-key')
   expect(presented[2]).toEqual(bubble('그 말은 잊을게요'))
 })
+
+// --- 비슷한 이름 맞추기 (voice accuracy B3) ---
+
+test('guessed app name runs with a note', async () => {
+  const launchApp = launcher()
+  const guessName = vi.fn(async (kind: 'app' | 'project', spoken: string) =>
+    kind === 'app' && spoken === '그럼' ? '크롬' : null
+  )
+  const { orch, presented, interpret } = aiSetup([], {
+    launchApp,
+    guessName,
+    match: vi.fn(() => ({ kind: 'launchApp' as const, app: '그럼' }))
+  })
+  await orch.handleTranscript('그럼 열어줘')
+  expect(launchApp.mock.calls.map((c) => c[0])).toEqual(['그럼', '크롬'])
+  expect(interpret).not.toHaveBeenCalled()
+  expect(presented).toEqual([bubble("크롬 켰어요 · '크롬'으로 알아들었어요")])
+})
+
+test('guessed project name runs with a note', async () => {
+  const resolveProject = vi.fn(async (spoken?: string) =>
+    spoken === 'blog'
+      ? { project: proj }
+      : { error: `'${spoken}' 프로젝트를 못 찾았어요`, miss: true as const }
+  )
+  const openProject = vi.fn(async (): Promise<ToolOutcome> => ({ present: bubble('blog 열었어요'), ok: true }))
+  const { orch, presented } = aiSetup([], {
+    resolveProject,
+    openProject,
+    guessName: vi.fn(async () => 'blog'),
+    match: vi.fn(() => ({ kind: 'openProject' as const, project: 'blgo' }))
+  })
+  await orch.handleTranscript('blgo 열어줘')
+  expect(resolveProject.mock.calls.map((c) => c[0])).toEqual(['blgo', 'blog'])
+  expect(presented).toEqual([bubble("blog 열었어요 · 'blog'(으)로 알아들었어요")])
+})
+
+test('no guess without wake word', async () => {
+  const guessName = vi.fn(async () => '크롬')
+  const { orch } = setup({
+    launchApp: launcher(),
+    guessName,
+    match: vi.fn(() => ({ kind: 'launchApp' as const, app: '그럼' }))
+  })
+  await orch.handleTranscript('그럼 열어줘', { ai: false })
+  expect(guessName).not.toHaveBeenCalled()
+})
+
+test('guess that also misses falls through to ai', async () => {
+  const launchApp = launcher()
+  const { orch, interpret } = aiSetup([aiLaunch('Discord', '디코')], {
+    launchApp,
+    guessName: vi.fn(async () => '디스코'),
+    match: vi.fn(() => ({ kind: 'launchApp' as const, app: '디코' }))
+  })
+  await orch.handleTranscript('디코 켜줘')
+  expect(launchApp.mock.calls.map((c) => c[0])).toEqual(['디코', '디스코', 'Discord'])
+  expect(interpret).toHaveBeenCalledTimes(1)
+})

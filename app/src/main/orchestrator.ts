@@ -48,6 +48,8 @@ export type Deps = {
   /** Without it nothing is learned or recorded. */
   learning?: Learning
   learnAlias: (kind: AliasKind, spoken: string, target: string) => void
+  /** The one known app/project name close to a misspelled one (fuzzyName.guessName), or null. */
+  guessName?: (kind: 'app' | 'project', spoken: string) => Promise<string | null>
   copy: (text: string) => void
   openUrl: (url: string) => void
   /** Brings the Claude app window to the front (a Claude Code notice was clicked). */
@@ -264,6 +266,13 @@ export class Orchestrator {
           this.log(u, 'rule', resultOf(o), intent)
           return this.show(o)
         }
+        // Whisper may have misspelled the name: try the one close known name (never for speech
+        // without the wake word, which may be a video)
+        const guessed = allowAsk ? await this.withGuessedName(intent) : null
+        if (guessed) {
+          this.log(u, 'rule', resultOf(guessed.outcome), guessed.intent)
+          return this.show(guessed.outcome)
+        }
         miss = o // a learned phrase or the AI may know the name the rules could not find
       }
       const learned = await this.viaLearned(u)
@@ -273,6 +282,30 @@ export class Orchestrator {
       if (allowAsk && (await this.offerCandidates(u))) return
       this.showUnknown(u, miss)
     }, u)
+  }
+
+  /**
+   * Runs `intent` again with the one known name close to the app/project name that missed.
+   * Null when there is no guess or the guess misses too.
+   */
+  private async withGuessedName(
+    intent: ExecIntent
+  ): Promise<{ intent: ExecIntent; outcome: ToolOutcome } | null> {
+    const guess = this.deps.guessName
+    if (!guess) return null
+    let retry: ExecIntent | null = null
+    if (intent.kind === 'launchApp') {
+      const g = await guess('app', intent.app)
+      if (g) retry = { ...intent, app: g }
+    } else if ('project' in intent && typeof intent.project === 'string') {
+      const g = await guess('project', intent.project)
+      if (g) retry = { ...intent, project: g } as ExecIntent
+    }
+    if (!retry) return null
+    const o = await this.run(retry)
+    if (isMiss(o)) return null
+    const name = retry.kind === 'launchApp' ? retry.app : (retry as { project: string }).project
+    return { intent: retry, outcome: withNote(o, `'${name}'${euro(name)} 알아들었어요`) }
   }
 
   /** Neither rules nor anyone else understood: the miss message, or "아직 모르는 명령이에요". */

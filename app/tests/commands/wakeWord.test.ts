@@ -38,3 +38,11 @@ test.each([
   ['그 루야는 뭐야', false, '그 루야는 뭐야'],
   ['루야는 누구야', false, '루야는 누구야']
 ])('splitWakeWord(%s)', (t, heard, rest) => expect(splitWakeWord(t)).toEqual({ heard, rest }))
+
+test.each([
+  ['로야 서버 켜줘', true, '서버 켜줘'],
+  ['로 야, 서버 켜줘', true, '서버 켜줘'],
+  ['그 로야는', false, '그 로야는']
+])('cut wake word "로야": %s', (text, heard, rest) => {
+  expect(splitWakeWord(text)).toEqual({ heard, rest })
+})
