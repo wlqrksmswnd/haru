@@ -35,6 +35,10 @@ import { isClaudeInFront, showClaudeTool } from './claude/window'
 import { foreground } from './context/foreground'
 import { registerHotkey } from './hotkey'
 import { listProjects, normalizeAlias, resolveProject } from './context/projects'
+import { RecentProjects, SAMPLE_MS } from './context/recentProjects'
+import { buildCandidates } from './learn/candidates'
+import { HistoryLog } from './learn/history'
+import { PhraseBook } from './learn/phrases'
 import { Orchestrator, type HaruState } from './orchestrator'
 import { createOverlayWindow, initialLayout, OverlayMover } from './overlayWindow'
 import { realExec } from './shell'
@@ -46,7 +50,7 @@ import {
   type Config,
   type Memory
 } from './store/jsonStore'
-import { launchAppTool, listShortcutNames } from './tools/apps'
+import { APP_ALIASES, launchAppTool, listShortcutNames } from './tools/apps'
 import { DevServerManager, realSpawner } from './tools/devServer'
 import { checkPortTool, killPortTool, type PortContext } from './tools/ports'
 import { TaskRunner } from './tools/taskRunner'
@@ -76,10 +80,20 @@ let tasks: TaskRunner | null = null
 let voice: VoiceClient | null = null
 let orchestrator: Orchestrator | null = null
 let notifyServer: NotifyServer | null = null
+/** The front-window sampling for "recently viewed project"; stopped on quit. */
+let recentTimer: NodeJS.Timeout | null = null
+let quitting = false
 
 const bubble = (text: string): Presentation => ({ kind: 'bubble', text })
 /** Walking the Start Menu on every AI call is slow; shortcuts rarely change. */
 const SHORTCUT_NAMES_TTL_MS = 60_000
+/** Most used first; names used equally keep their order. */
+function byUse(names: string[], uses: Map<string, number>): string[] {
+  return names
+    .map((name, i) => ({ name, i, n: uses.get(name) ?? 0 }))
+    .sort((a, b) => b.n - a.n || a.i - b.i)
+    .map((x) => x.name)
+}
 const VOICE_GAVE_UP = "음성 인식을 켤 수 없어요. 트레이에서 '음성 다시 켜기'를 눌러 주세요"
 
 /** Send to the overlay, waiting for the page if it is still loading. */
@@ -262,16 +276,47 @@ function start(): void {
   // SDK default credentials (ANTHROPIC_API_KEY, or an `ant auth login` profile). Never stored
   // by Haru. A constructor that finds no key throws, which the interpreter reports as noKey.
   const interpreter = createClaudeInterpreter(() => new Anthropic())
+  // Phrase learning: templates in memory.json, the history next to it (this PC only).
+  const phrases = new PhraseBook(memory)
+  const history = new HistoryLog(path.join(app.getPath('userData'), 'history.jsonl'))
   let shortcutNames: { names: string[]; at: number } | null = null
-  const aiContext = async (): Promise<AiContext> => {
+  const appNames = async (): Promise<string[]> => {
     if (!shortcutNames || Date.now() - shortcutNames.at >= SHORTCUT_NAMES_TTL_MS) {
       shortcutNames = { names: await listShortcutNames(config.get().shortcutDirs), at: Date.now() }
     }
+    return shortcutNames.names
+  }
+  const projectNames = (): string[] => listProjects(config.get().projectRoots).map((p) => p.name)
+  // Names only, as before; the ones used most come first so the AI picks them more easily.
+  const aiContext = async (): Promise<AiContext> => {
+    const used = history.frequency()
     return {
-      apps: shortcutNames.names,
-      projects: listProjects(config.get().projectRoots).map((p) => p.name)
+      apps: byUse(await appNames(), used.apps),
+      projects: byUse(projectNames(), used.projects)
     }
   }
+  const candidates = async (text: string) => {
+    const used = history.frequency()
+    const m = memory.get()
+    return buildCandidates(text, {
+      projects: [...byUse(projectNames(), used.projects), ...Object.keys(m.projectAliases)],
+      apps: [...(await appNames()), ...Object.keys(APP_ALIASES), ...Object.keys(m.appAliases)],
+      kinds: used.kinds
+    })
+  }
+  // "서버 켜줘" with no name: the project the user has been looking at in VS Code lately.
+  const recent = new RecentProjects()
+  const sampleFront = (): void => {
+    recentTimer = null
+    void foreground()
+      .then((fg) => recent.sample(fg, Date.now()))
+      .catch(() => {})
+      .finally(() => {
+        // Chained, not setInterval: a slow PowerShell start must not stack calls.
+        if (!quitting) recentTimer = setTimeout(sampleFront, SAMPLE_MS)
+      })
+  }
+  recentTimer = setTimeout(sampleFront, SAMPLE_MS)
   const devServers = new DevServerManager(realSpawner, exec, memory, notify, (dir) =>
     JSON.parse(fs.readFileSync(path.join(dir, 'package.json'), 'utf8'))
   )
@@ -296,12 +341,22 @@ function start(): void {
         await foreground(),
         memory.get().lastProject,
         listProjects(config.get().projectRoots),
-        memory.get().projectAliases
+        memory.get().projectAliases,
+        recent.mostViewed(Date.now())
       ),
     openProject: (p) => openProjectTool(exec, p),
     servers: devServers,
     tasks: taskRunner,
     ai: { interpreter, context: aiContext },
+    learning: {
+      match: (text) => phrases.match(text),
+      learn: (text, intent, spokenName) => phrases.learn(text, intent, spokenName),
+      used: (key) => phrases.used(key),
+      forget: (key) => phrases.forget(key),
+      candidates,
+      record: (e) => history.record(e),
+      stats: () => ({ phrases: phrases.count(), noAiRate: history.noAiRate(7) })
+    },
     rememberProject: (p) =>
       memory.update((m) => {
         m.lastProject = p.path
@@ -341,13 +396,13 @@ function start(): void {
         return setState('listening')
       case 'transcript': {
         setState('idle')
-        const route = routeTranscript(e.text, e.source)
+        const route = routeTranscript(e.text, e.source, (t) => phrases.match(t).length > 0)
         if (route.kind === 'ignore') {
           console.log(`[haru] wake ignored: ${route.reason} ${e.text}`)
           return
         }
         orch
-          .handleTranscript(route.text, { ai: route.ai })
+          .handleTranscript(route.text, { ai: route.ai, source: e.source })
           .catch((err) => console.error('[haru]', err))
         return
       }
@@ -478,6 +533,8 @@ app.on('before-quit', (e) => {
   e.preventDefault()
   if (cleanup === 'running') return
   cleanup = 'running'
+  quitting = true
+  if (recentTimer) clearTimeout(recentTimer)
   // A hung taskkill must not keep Haru from quitting.
   let timer: NodeJS.Timeout | undefined
   const timeout = new Promise<void>((resolve) => {

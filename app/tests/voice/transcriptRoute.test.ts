@@ -66,3 +66,20 @@ test('wake "하루야 서버 켜줘" → handle "서버 켜줘", which is startS
   expect(r).toEqual({ kind: 'handle', text: '서버 켜줘', ai: true })
   if (r.kind === 'handle') expect(matchIntent(r.text).kind).toBe('startServer')
 })
+
+test('wake without wake word: a learned phrase counts as a command', () => {
+  const learned = (t: string) => t === '3000 날려'
+  expect(routeTranscript('3000 날려', 'wake', learned)).toEqual({
+    kind: 'handle',
+    text: '3000 날려',
+    ai: false
+  })
+  expect(routeTranscript('오늘 날씨 좋다', 'wake', learned)).toMatchObject({ kind: 'ignore' })
+})
+
+test('wake without wake word: misheard and learning questions are not commands', () => {
+  expect(routeTranscript('잘못 알아들었어', 'wake')).toMatchObject({ kind: 'ignore' })
+  expect(routeTranscript('얼마나 배웠어', 'wake')).toMatchObject({ kind: 'ignore' })
+  // with the wake word they go through
+  expect(routeTranscript('하루야 잘못 알아들었어', 'wake')).toMatchObject({ kind: 'handle' })
+})
