@@ -26,8 +26,8 @@
 
 1. `hints` 명령에 리스트가 아닌 값, 문자열이 아닌 항목, 아주 긴 단어나 너무 많은 단어가 들어옴 → 걸러서 쓰고 서버는 계속 돈다. (Task 4 `test_hints_cmd_sanitizes_and_server_continues`)
 2. "하루야"만 말하고 아무 말도 안 함 → Python은 소리를 보내고, Electron은 `nothing after wake word`로 아무것도 띄우지 않는다. (Task 1 `test_wake_collect_timeout_returns_audio`, 기존 `transcriptRoute` 테스트)
-3. 비슷한 이름이 둘 이상(예: "크롬"과 "크롭"이 둘 다 아는 이름) → 추측하지 않고 지금처럼 다음 단계로 간다. (Task 7 `two close names give no guess`)
-4. 호출어 없이 들어온 말(영상 소리)의 "그럼 열어줘" → 크롬을 열지 않는다. (Task 7 `no guess without wake word`)
+3. 비슷한 이름이 둘 이상(예: "크롬"과 "크롭"이 둘 다 아는 이름) → 추측하지 않고 지금처럼 다음 단계로 간다. (Task 8 `two close names give no guess`)
+4. 호출어 없이 들어온 말(영상 소리)의 "그럼 열어줘" → 크롬을 열지 않는다. (Task 8 `no guess without wake word`)
 5. 호출어 모델 로딩이 예외를 던짐 → 받아쓰기는 준비되고 `wakeStatus unavailable`. (Task 2 `test_load_both_wake_exception_becomes_reason`)
 
 ---
@@ -103,12 +103,14 @@
   - `DEFAULT_HINTS = ["하루야", "서버", "포트", "로그"]`, `MAX_HINTS = 12`, `MAX_HINT_CHARS = 20`
   - `clean_hints(words: object) -> list[str]`: 리스트가 아니면 `[]`. 문자열만 남기고 strip하고, 빈 것과 `MAX_HINT_CHARS`보다 긴 것은 빼고, 중복을 빼고(처음 것 유지), 앞에서 `MAX_HINTS`개.
   - `Transcriber.set_hints(words: list[str]) -> None`. `transcribe`는 `**TRANSCRIBE_OPTIONS`에 `hotwords=" ".join(hints) or None`을 더해 부른다. 처음 힌트는 `DEFAULT_HINTS`다.
+  - `whisper_model_name(env: Mapping[str, str]) -> str`: `env.get("HARU_WHISPER_MODEL", "").strip()`가 있으면 그것, 없으면 `"large-v3-turbo"`. `load_transcriber()`가 `whisper_model_name(os.environ)`으로 GPU 모델을 고른다. CPU 대체는 `small` 그대로다. 비교 결과 large-v3가 확실히 나으면 이 값 하나로 바꾼다(2026-12-04 시험: large-v3는 한숨 명령 CER 3.7%로 turbo의 4.9%보다 조금 낫지만, 407ms 대 269ms, VRAM 약 3.1GB 대 1.2GB, 로딩 8.6초 대 5.1초).
 - Produces (protocol): 입력 `{"cmd":"hints","words":[...]}`. 녹음 중에도 큐로 들어가 다음 녹음부터 쓰인다. 응답 줄은 없다.
 
 - [ ] **Step 1: 실패하는 테스트 쓰기**
   - `test_transcribe_uses_options_and_default_hints`: 가짜 모델이 받은 kwargs에 `beam_size=5, without_timestamps=True, vad_filter=True, language="ko", hotwords="하루야 서버 포트 로그"`.
   - `test_set_hints_replaces_hotwords` / `test_empty_hints_send_none`: `set_hints(["크롬"])` → `hotwords == "크롬"`, `set_hints([])` → `hotwords is None`.
   - `test_clean_hints`: `clean_hints("x") == []`, `clean_hints([" 크롬 ", 3, "", "크롬", "가"*21]) == ["크롬"]`, 15개 → 12개.
+  - `test_whisper_model_name`: `{}` → `"large-v3-turbo"`, `{"HARU_WHISPER_MODEL": " large-v3 "}` → `"large-v3"`, `{"HARU_WHISPER_MODEL": ""}` → `"large-v3-turbo"`.
   - `test_hints_cmd_sanitizes_and_server_continues`(test_server.py): `{"cmd":"hints","words":[" 디코 ", 7]}` 다음 `listen` → `FakeTranscriber.hints == ["디코"]`이고 transcript가 나온다. `{"cmd":"hints","words":"nope"}`도 오류 줄 없이 `[]`로 처리한다.
 - [ ] **Step 2: 실패 확인** — `pytest tests/test_transcriber.py tests/test_server.py -q`. FAIL.
 - [ ] **Step 3: 구현** — `_read_stdin`이 `hints`를 `("hints", msg.get("words"))` 일로 넣고, 메인 루프가 `transcriber.set_hints(clean_hints(arg))`를 부른다. CPU 대체 모델에도 같은 옵션을 쓴다. 시작할 때 부르는 웜업 호출은 `beam_size=1` 그대로 둔다.
@@ -123,7 +125,7 @@
 
 **Interfaces:**
 - Consumes: `TRANSCRIBE_OPTIONS`, `DEFAULT_HINTS`, `_add_nvidia_dll_dirs` (Task 4, transcriber.py), `COMMAND_PHRASES`, `NON_COMMAND_PHRASES` (train/phrases.py).
-- Produces: `python -m haru_voice.train.bench_asr [--clips DIR] [--hints "단어 …"]`. 순수 함수 `normalize(s) -> str`, `cer(hyp: str, ref: str) -> float`(정답의 "3000번"은 "삼천번"·"3,000번"도 정답으로 본다), `wake_heard(text) -> bool`(첫 낱말이 `^\S{0,2}[루로]야`).
+- Produces: `python -m haru_voice.train.bench_asr [--model NAME …] [--clips DIR] [--hints "단어 …"]`. `--model`은 여러 번 줄 수 있고(기본 `large-v3-turbo`), 모델마다 아래 두 설정 묶음을 돌린다. 모델별 로딩 시간과 로딩 뒤 VRAM(`nvidia-smi --query-gpu=memory.used`, 실패하면 생략)도 출력한다. `data/bench/`가 있으면(Task 6) 그것도 시험한다. 순수 함수 `normalize(s) -> str`, `cer(hyp: str, ref: str) -> float`(정답의 "3000번"은 "삼천번"·"3,000번"도 정답으로 본다), `wake_heard(text) -> bool`(첫 낱말이 `^\S{0,2}[루로]야`).
 
   설정 묶음 두 개를 비교한다.
   - "이전": `beam_size=1`, VAD 켬, 힌트 없음
@@ -143,7 +145,48 @@
 - [ ] **Step 4: 통과 확인** — `pytest tests -q` PASS. 그다음 GPU에서 `.venv\Scripts\python -m haru_voice.train.bench_asr`를 한 번 돌린다. 기대: "지금"의 한숨 명령 CER이 "이전"보다 낮고(설계 시험: 10.9% → 4.9%), 잡음 환각은 늘지 않는다. 출력은 커밋 메시지 본문에 붙인다.
 - [ ] **Step 5: 커밋** — `feat(voice): bench_asr tool to compare whisper settings`
 
-### Task 6: 앱이 힌트를 만들어 보내기 (B2 Electron)
+### Task 6: 시험용 녹음 세트
+
+**Files:**
+- Modify: `voice/haru_voice/train/phrases.py` (`BENCH_PHRASES`), `voice/haru_voice/train/record.py` (`bench` 종류), `voice/haru_voice/train/bench_asr.py`
+- Test: `voice/tests/test_record.py`(있으면 거기, 없으면 새 파일), `voice/tests/test_bench_asr.py`
+
+**Interfaces:**
+- Consumes: Task 5의 `cer`, `wake_heard`, 설정 묶음 실행 루프.
+- Produces:
+  - `BENCH_PHRASES: list[str]` (아래 목록 그대로)
+  - `python -m haru_voice.train.record bench [--only N …]`: 문장을 하나씩 보여 주고 4초(`BENCH_SECONDS = 4.0`) 녹음해 `data/bench/{n:03d}.wav`(n은 1부터, `BENCH_PHRASES[n-1]`과 짝)로 저장한다. `--only`는 그 번호만 다시 녹음해 덮어쓴다. 녹음 파일은 지금처럼 커밋하지 않는다(`voice/data`는 git 밖).
+  - `bench_kind(phrase: str) -> str`: `"하루야"`로 시작하면 `"breath"`, 공백을 뺀 길이가 3 이하면 `"short"`, 아니면 `"command"`.
+  - bench_asr는 `data/bench`를 세 종류로 나눠 출력한다.
+    - short: 정확히 맞은 수 / 전체, 빈 받아쓰기 수
+    - command: CER
+    - breath: `wake_heard` 수와 호출어를 뗀 명령 CER
+
+- `BENCH_PHRASES` (63개):
+  - short(14): 응, 아니, 그래, 됐어, 취소, 1번, 2번, 3번, 첫 번째, 두 번째, 맞아, 아니야, 그만, 잠깐
+  - command(29): 크롬 열어줘, 크롬 켜줘, 디코 열어줘, 디스코드 켜줘, 스팀 켜줘, 스포티파이 틀어줘, 카카오톡 열어줘, 메모장 열어줘, VS 코드로 하루 열어줘, 하루 프로젝트 열어줘, 하루 서버 켜줘, 하루 서버 꺼줘, 서버 다시 켜줘, 서버 로그 보여줘, 테스트 돌려줘, 빌드해줘, 테스트 멈춰, 포트 3000번 확인해줘, 포트 8081 확인해줘, 5173 포트 꺼줘, 8080번 포트 날려, 삼천 번 포트 확인해줘, 클로드 보여줘, 잘못 알아들었어, 얼마나 배웠어, 아니 크롬, 오늘 날씨 어때, 리액트 최신 버전 알려줘, 이 에러 무슨 뜻이야
+  - breath(20, 한숨에): 하루야 서버 켜줘, 하루야 응, 하루야 아니, 하루야 2번, 하루야 크롬 열어줘, 하루야 디코 열어줘, 하루야 포트 3000번 확인해줘, 하루야 8081 날려, 하루야 테스트 돌려줘, 하루야 빌드해줘, 하루야 서버 로그 보여줘, 하루야 하루 열어줘, 하루야 클로드 보여줘, 하루야 잘못 알아들었어, 하루야 1번, 하루야 그만, 하루야 스팀 켜줘, 하루야 서버 꺼줘, 하루야 오늘 날씨 어때, 하루야 얼마나 배웠어
+
+- [ ] **Step 1: 실패하는 테스트 쓰기**
+  - `test_bench_phrases_kinds`: `len(BENCH_PHRASES) == 63`, 종류별 수 `short 14, command 29, breath 20`, 중복 없음.
+  - `test_run_bench_saves_numbered_files`(가짜 `record`·`ask`, tmp_path): 전체 녹음 → `bench/001.wav`…`063.wav`. `only=[5]` → `005.wav`만 다시 쓴다.
+  - `test_bench_kind`: `"하루야 응"` → breath, `"1번"` → short, `"크롬 열어줘"` → command.
+- [ ] **Step 2: 실패 확인** — `pytest tests -q`. 새 테스트 FAIL.
+- [ ] **Step 3: 구현** — `run_bench(data_dir, record=None, ask=input, only=None)`. 안내 문구에 "평소처럼, 마이크와 평소 거리에서"를 넣는다.
+- [ ] **Step 4: 통과 확인** — `pytest tests -q` PASS.
+- [ ] **Step 5: 커밋** — `feat(voice): bench recording set for comparing speech settings and models`
+- [ ] **Step 6: 사용자 녹음 요청** — 사용자에게 `voice\`에서 `.venv\Scripts\python -m haru_voice.train.record bench`(약 10분)를 부탁한다. 녹음이 끝나면 다음을 돌린다.
+
+  ```powershell
+  .venv\Scripts\python -m haru_voice.train.bench_asr --model large-v3-turbo --model large-v3
+  ```
+
+  결과로 다음 셋을 정하고 로드맵 `[추가]`에 숫자와 함께 적는다.
+  1. **모델**: large-v3가 command·breath CER 모두에서 turbo보다 2%p 넘게 낮고 short 정답 수도 같거나 많을 때만 기본값을 `large-v3`로 바꾼다. 아니면 turbo 유지.
+  2. **A1 기준**: short·breath에서 빈 받아쓰기가 3개 이상이면 원인(녹음 vs Whisper)을 로그로 보고 Task 1의 기준을 다시 본다.
+  3. **고침 표**: 두 번 이상 똑같이 틀린 이름이나 단어는 Task 8의 `fixMishearing`이나 별명 후보에 더한다.
+
+### Task 7: 앱이 힌트를 만들어 보내기 (B2 Electron)
 
 **Files:**
 - Create: `app/src/main/voice/hints.ts`
@@ -167,7 +210,7 @@
 - [ ] **Step 4: 통과 확인** — `npm test`, `npm run typecheck` PASS.
 - [ ] **Step 5: 커밋** — `feat(voice): send frequent app and project names as whisper hints`
 
-### Task 7: 호출어 변형·자주 틀리는 말·비슷한 이름 (B3)
+### Task 8: 호출어 변형·자주 틀리는 말·비슷한 이름 (B3)
 
 **Files:**
 - Modify: `app/src/main/commands/wakeWord.ts`, `app/src/main/commands/matcher.ts` (`normalize`), `app/src/main/orchestrator.ts` (`Deps`, `handle` 규칙 경로, `run`), `app/src/main/index.ts`
@@ -209,7 +252,7 @@
 - [ ] **Step 4: 통과 확인** — `npm test`, `npm run typecheck`, `npx electron-vite build` PASS.
 - [ ] **Step 5: 커밋** — `feat(commands): wake word "로야", common mishearings and close-name guesses`
 
-### Task 8: 문서와 PC 확인
+### Task 9: 문서와 PC 확인
 
 **Files:**
 - Modify: `CLAUDE.md` (음성 프로토콜에 `{"cmd":"hints","words"}`, 호출어 녹음 시간 초과 동작, `HARU_VOICE_CLIPS`, `bench_asr` 명령, 명령 흐름에 비슷한 이름 추측), `docs/superpowers/plans/2026-12-01-haru-core-loop.md` (3단계 `[추가] 음성 인식 개선`에 결과)
@@ -221,5 +264,5 @@
   2. "하루야" 뒤에 짧게 "응", "아니", "2번"을 각 10번 말하고, 또 "하루야 응"을 한숨에 10번 말한다. 몇 번 받는지 센다. `no speech start … sending anyway`, `whisper empty` 로그도 본다.
   3. "크롬 열어줘", "디코 열어줘", "포트 3000번 확인해줘"를 말한다. 바로잡힌 경우 `'○○'으로 알아들었어요`가 뜨는지 본다.
   4. 영상을 틀어 두고 10분 동안 엉뚱한 실행이 없는지 본다.
-  5. 모은 녹음의 `index.jsonl`에서 몇 줄에 `"truth"`를 적고 `python -m haru_voice.train.bench_asr --clips … --hints "<로그에 찍힌 실제 힌트>"`를 돌린다. 실제 힌트가 고정 힌트(`DEFAULT_HINTS`만)보다 한숨 명령 CER이 나쁘면, Task 6의 앱·프로젝트 힌트를 끄고 고정 단어만 보내도록 바꾼다(설계 B2).
+  5. 모은 녹음의 `index.jsonl`에서 몇 줄에 `"truth"`를 적고 `python -m haru_voice.train.bench_asr --clips … --hints "<로그에 찍힌 실제 힌트>"`를 돌린다. 실제 힌트가 고정 힌트(`DEFAULT_HINTS`만)보다 한숨 명령 CER이 나쁘면, Task 7의 앱·프로젝트 힌트를 끄고 고정 단어만 보내도록 바꾼다(설계 B2).
 - [ ] **Step 4: 커밋** — `docs: voice accuracy work in CLAUDE.md and roadmap`
