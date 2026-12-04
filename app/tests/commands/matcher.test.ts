@@ -76,3 +76,18 @@ test.each([
   ['빌드 로그 보여줘', { kind: 'showTestLogs' }],
   ['블로그 빌드 로그 보여줘', { kind: 'showTestLogs', project: '블로그' }]
 ])('%s → %j (build stop/logs)', (text, want) => expect(matchIntent(text)).toEqual(want))
+
+test.each([
+  ['잘못 알아들었어', { kind: 'misheard' }],
+  ['잘못 들었어.', { kind: 'misheard' }],
+  ['그거 아니야', { kind: 'misheard' }],
+  ['얼마나 배웠어?', { kind: 'learningStats' }],
+  ['뭐 배웠어', { kind: 'learningStats' }]
+])('learning phrases: %s', (text, intent) => {
+  expect(matchIntent(text)).toEqual(intent)
+})
+
+test('아니 still confirm no; 서버 켜줘 still startServer', () => {
+  expect(matchIntent('아니')).toEqual({ kind: 'confirm', yes: false })
+  expect(matchIntent('서버 켜줘')).toEqual({ kind: 'startServer' })
+})

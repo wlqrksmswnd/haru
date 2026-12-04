@@ -161,6 +161,10 @@ export class Orchestrator {
       await this.choose(intent.index)
       return
     }
+    if (intent?.kind === 'misheard' || intent?.kind === 'learningStats') {
+      this.notify(bubble('아직 준비 중이에요'))
+      return
+    }
     const correction = matchCorrection(text)
     if (correction && this.pending) {
       // A confirm card is waiting: "아니, …" is a no before it is anything else.
@@ -334,7 +338,12 @@ export class Orchestrator {
       this.notify(bubble(`${choices.length}번까지만 있어요. 처음부터 다시 말해 주세요`))
       return
     }
-    await this.guarded(async () => this.notify(await choice()))
+    await this.guarded(async () => {
+      const r = await choice()
+      // A choice may lead to another card (a candidate that needs confirming).
+      if ('kind' in r) this.notify(r)
+      else this.show(r)
+    })
   }
 
   private now(): number {

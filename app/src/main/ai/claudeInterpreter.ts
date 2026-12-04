@@ -9,7 +9,17 @@ const MAX_TOKENS = 1024
 const MAX_SOURCES = 3
 const UNKNOWN_REPLY = '모르겠음'
 
-const PROJECT_TOOLS = ['openProject', 'startServer', 'stopServer', 'restartServer', 'showLogs'] as const
+const PROJECT_TOOLS = [
+  'openProject',
+  'startServer',
+  'stopServer',
+  'restartServer',
+  'showLogs',
+  'runTests',
+  'runBuild',
+  'showTestLogs',
+  'stopTests'
+] as const
 type ProjectTool = (typeof PROJECT_TOOLS)[number]
 
 const PROJECT_TOOL_TEXT: Record<ProjectTool, string> = {
@@ -17,7 +27,11 @@ const PROJECT_TOOL_TEXT: Record<ProjectTool, string> = {
   startServer: '프로젝트의 개발 서버를 켠다.',
   stopServer: '하루가 켠 프로젝트의 개발 서버를 끈다.',
   restartServer: '프로젝트의 개발 서버를 다시 켠다.',
-  showLogs: '프로젝트 개발 서버의 최근 로그를 보여 준다.'
+  showLogs: '프로젝트 개발 서버의 최근 로그를 보여 준다.',
+  runTests: '프로젝트의 테스트를 돌린다.',
+  runBuild: '프로젝트를 빌드한다.',
+  showTestLogs: '프로젝트의 테스트·빌드 로그를 보여 준다.',
+  stopTests: '돌고 있는 프로젝트의 테스트·빌드를 멈춘다.'
 }
 
 const SPOKEN_NAME = {
@@ -72,6 +86,7 @@ export function buildTools(input: AiContext): Anthropic.Messages.ToolUnion[] {
         : {}
     tools.push(tool(name, PROJECT_TOOL_TEXT[name], props, []))
   }
+  tools.push(tool('showClaude', 'Claude 데스크톱 앱 창을 앞으로 가져온다.', {}, []))
   tools.push({ type: WEB_SEARCH_TOOL, name: 'web_search', max_uses: 2 })
   return tools
 }
@@ -109,6 +124,8 @@ function toIntent(block: Anthropic.Messages.ToolUseBlock, ctx: AiContext): AiRes
     case 'killPort':
       if (!isPort(input.port)) return unknown
       return { kind: 'intent', intent: { kind: block.name, port: input.port } }
+    case 'showClaude':
+      return { kind: 'intent', intent: { kind: 'showClaude' } }
     default: {
       if (!(PROJECT_TOOLS as readonly string[]).includes(block.name)) return unknown
       const kind = block.name as ProjectTool

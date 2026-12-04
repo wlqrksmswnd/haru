@@ -14,3 +14,8 @@ test('isActionId accepts showClaude', () => {
   expect(isActionId('showClaude')).toBe(true)
   expect(isActionId('showclaude')).toBe(false)
 })
+
+test('isActionId accepts forget', () => {
+  expect(isActionId('forget')).toBe(true)
+  expect(isActionId('forget:1')).toBe(false)
+})

@@ -16,6 +16,10 @@ export type Intent =
   | { kind: 'confirm'; yes: boolean }
   /** "2번", "두 번째": 0-based index into the pending card's choices */
   | { kind: 'choose'; index: number }
+  /** "잘못 알아들었어": forget the phrase just learned or used */
+  | { kind: 'misheard' }
+  /** "얼마나 배웠어": how many phrases are learned, how often no AI was needed */
+  | { kind: 'learningStats' }
 export type CardRow = { label: string; value: string }
 /**
  * Card buttons: yes/no, `pick:<i>` for the i-th (0-based) choice, and on an AI answer card
@@ -27,6 +31,8 @@ export type ActionId =
   | 'copy'
   /** A Claude Code notice bubble: bring the Claude app window to the front. */
   | 'showClaude'
+  /** On a confirm card that a learned phrase brought up: cancel and forget that phrase. */
+  | 'forget'
   | `pick:${number}`
   | `open:${number}`
 export const pickId = (i: number): ActionId => `pick:${i}`
@@ -36,6 +42,7 @@ export function isActionId(v: unknown): v is ActionId {
     v === 'no' ||
     v === 'copy' ||
     v === 'showClaude' ||
+    v === 'forget' ||
     (typeof v === 'string' && (/^pick:\d{1,2}$/.test(v) || /^open:\d$/.test(v)))
   )
 }
@@ -65,7 +72,8 @@ export const CONFIRM_TTL_MS = 30_000
 export type PendingAction = {
   prompt: Presentation
   run: () => Promise<Presentation>
-  choices?: (() => Promise<Presentation>)[]
+  /** A choice may lead to another card (a candidate that needs confirming): a ToolOutcome. */
+  choices?: (() => Promise<Presentation | ToolOutcome>)[]
 }
 /**
  * `ok`: the tool really did it (app started, project opened). `miss`: the named target was not

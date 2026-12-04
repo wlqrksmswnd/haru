@@ -1,7 +1,10 @@
 import type { Intent } from '../commands/types'
 
 /** The Intents the AI may choose: everything that does something (no card answers). */
-export type ExecIntent = Exclude<Intent, { kind: 'confirm' | 'choose' }>
+export type ExecIntent = Exclude<
+  Intent,
+  { kind: 'confirm' | 'choose' | 'misheard' | 'learningStats' }
+>
 
 /** Everything the AI is told besides the spoken sentence: names only, never paths. */
 export type AiContext = { apps: string[]; projects: string[] }

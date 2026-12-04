@@ -88,6 +88,15 @@ describe('buildTools', () => {
     expect(toolNamed(tools, 'showLogs')?.input_schema?.properties?.project.enum).toEqual(['Haru'])
   })
 
+  it('buildTools has test and claude tools', () => {
+    const tools = buildTools(ctx)
+    for (const name of ['runTests', 'runBuild', 'showTestLogs', 'stopTests', 'showClaude']) {
+      expect(toolNamed(tools, name), name).toBeDefined()
+    }
+    expect(toolNamed(tools, 'runTests')?.input_schema?.properties?.project?.enum).toEqual(ctx.projects)
+    expect(toolNamed(tools, 'showClaude')?.input_schema?.properties).toEqual({})
+  })
+
   it('buildTools drops enum tools when lists are empty', () => {
     const tools = buildTools({ apps: [], projects: [] })
     expect(toolNamed(tools, 'launchApp')).toBeUndefined()
@@ -113,6 +122,23 @@ describe('parseResponse', () => {
       kind: 'intent',
       intent: { kind: 'launchApp', app: 'Discord' },
       spokenName: '디코'
+    })
+  })
+
+  it('tool_use runTests with project → intent', () => {
+    expect(
+      parseResponse(msg([toolUse('runTests', { project: 'Haru', spokenName: '하루' })]), ctx, 'x')
+    ).toEqual({ kind: 'intent', intent: { kind: 'runTests', project: 'Haru' }, spokenName: '하루' })
+    expect(parseResponse(msg([toolUse('stopTests', {})]), ctx, 'x')).toEqual({
+      kind: 'intent',
+      intent: { kind: 'stopTests' }
+    })
+  })
+
+  it('tool_use showClaude → intent', () => {
+    expect(parseResponse(msg([toolUse('showClaude', {})]), ctx, 'x')).toEqual({
+      kind: 'intent',
+      intent: { kind: 'showClaude' }
     })
   })
 
