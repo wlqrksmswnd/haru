@@ -58,7 +58,9 @@ export function resolveProject(
   fg: ForegroundInfo,
   lastProject: string | null,
   projects: Project[],
-  aliases: Record<string, string> = {}
+  aliases: Record<string, string> = {},
+  /** The project viewed most in the last minutes (RecentProjects), after the front window. */
+  recent: string | null = null
 ): Resolution {
   if (spoken) {
     const learned = aliases[normalizeAlias(spoken)]
@@ -70,6 +72,10 @@ export function resolveProject(
     ? projects.find((p) => normalizeName(p.name) === normalizeName(title))
     : undefined
   if (fromFg) return { project: fromFg }
+  const fromRecent = recent
+    ? projects.find((p) => normalizeName(p.name) === normalizeName(recent))
+    : undefined
+  if (fromRecent) return { project: fromRecent }
   if (lastProject) {
     const last = projects.find((p) => normalizePath(p.path) === normalizePath(lastProject))
     if (last) return { project: last }

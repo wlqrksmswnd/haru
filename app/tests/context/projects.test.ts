@@ -65,6 +65,21 @@ test('exact match preferred over containment', () => {
   expect(resolveProject('web', null, null, ps)).toEqual({ project: ps[0] })
 })
 
+test('recent wins over lastProject', () =>
+  expect(resolveProject(undefined, chromeFg, 'C:/d/Path Mix', P, {}, 'bookdam')).toEqual({
+    project: P[1]
+  }))
+test('front VS Code wins over recent', () =>
+  expect(resolveProject(undefined, vscodeFg('Path Mix'), null, P, {}, 'bookdam')).toEqual({
+    project: P[0]
+  }))
+test('unknown recent name falls through to lastProject', () =>
+  expect(resolveProject(undefined, chromeFg, 'C:/d/Path Mix', P, {}, 'other')).toEqual({
+    project: P[0]
+  }))
+test('recent name matches despite case and spaces', () =>
+  expect(resolveProject(undefined, null, null, P, {}, 'pathmix')).toEqual({ project: P[0] }))
+
 let dir: string
 beforeEach(() => {
   dir = fs.mkdtempSync(path.join(os.tmpdir(), 'haru-proj-'))
