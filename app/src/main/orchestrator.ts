@@ -1,15 +1,37 @@
 import {
   CONFIRM_TTL_MS,
   type ActionId,
+  type CardRow,
   type Intent,
   type PendingAction,
   type Presentation,
   type ToolOutcome
 } from './commands/types'
-import type { Project, Resolution } from './context/projects'
+import { CORRECTION_TTL_MS, matchCorrection } from './ai/correction'
+import type { AiContext, AiResult, ExecIntent, Interpreter } from './ai/types'
+import { normalizeAlias, type Project, type Resolution } from './context/projects'
 import type { DevServerManager } from './tools/devServer'
+import type { TaskRunner } from './tools/taskRunner'
+import type { LearnedMatch } from './learn/phrases'
+import type { HandledBy, HistoryEntry, HistoryResult } from './learn/history'
+import type { Candidate } from './learn/candidates'
 
 export type HaruState = 'idle' | 'listening' | 'working'
+export type AliasKind = 'app' | 'project'
+export type SpeechSource = 'hotkey' | 'wake'
+
+/** Phrase learning (phase 3-3): learned templates, candidate cards and the local history. */
+export type Learning = {
+  match: (text: string) => LearnedMatch[]
+  /** The learned phrase's key, or null when the sentence was not learned. */
+  learn: (text: string, intent: ExecIntent, spokenName?: string) => string | null
+  used: (key: string) => void
+  forget: (key: string) => void
+  candidates: (text: string) => Promise<Candidate[]>
+  record: (e: Omit<HistoryEntry, 'at'>) => void
+  /** noAiRate: share of the last 7 days' commands handled without AI, 0..1 */
+  stats: () => { phrases: number; noAiRate: number | null }
+}
 
 export type Deps = {
   match: (t: string) => Intent | null
@@ -19,16 +41,119 @@ export type Deps = {
   resolveProject: (spoken?: string) => Promise<Resolution>
   openProject: (p: Project) => Promise<ToolOutcome>
   servers: Pick<DevServerManager, 'start' | 'stop' | 'restart' | 'logs'>
+  tasks: Pick<TaskRunner, 'run' | 'stop' | 'logs'>
   rememberProject: (p: Project) => void
+  /** Without it Haru works as before: rules only. */
+  ai?: { interpreter: Interpreter; context: () => Promise<AiContext> }
+  /** Without it nothing is learned or recorded. */
+  learning?: Learning
+  learnAlias: (kind: AliasKind, spoken: string, target: string) => void
+  copy: (text: string) => void
+  openUrl: (url: string) => void
+  /** Brings the Claude app window to the front (a Claude Code notice was clicked). */
+  showClaude: () => Promise<ToolOutcome>
   present: (p: Presentation) => void
   setState: (s: HaruState) => void
   now?: () => number
+  /** Timer for deferred notices; setTimeout by default. */
+  schedule?: (fn: () => void, ms: number) => void
 }
 
 const bubble = (text: string): Presentation => ({ kind: 'bubble', text })
+const NO_KEY = 'AI 키가 없어서 이 말은 못 알아들어요 (ANTHROPIC_API_KEY)'
+/** A deferred notice shows this long after the card it waited for was answered. */
+export const FLUSH_DELAY_MS = 5_000
+/** Answers longer than this, with sources, or with a command go on a card. */
+const ANSWER_BUBBLE_MAX = 40
+/** A short answer bubble stays this long (as long as an answer card), and a click closes it. */
+const ANSWER_HOLD_MS = 30_000
+
+/** Whether the last Hangul syllable has a final consonant; null for anything else. */
+function batchim(word: string): { has: boolean; rieul: boolean } | null {
+  const c = word.trim().slice(-1).charCodeAt(0)
+  if (!(c >= 0xac00 && c <= 0xd7a3)) return null
+  const jong = (c - 0xac00) % 28
+  return { has: jong !== 0, rieul: jong === 8 }
+}
+const eul = (w: string): string => {
+  const b = batchim(w)
+  return b ? (b.has ? '을' : '를') : '을(를)'
+}
+const euro = (w: string): string => {
+  const b = batchim(w)
+  return b ? (b.has && !b.rieul ? '으로' : '로') : '(으)로'
+}
+
+const isWebUrl = (url: string): boolean => {
+  try {
+    const p = new URL(url).protocol
+    return p === 'http:' || p === 'https:'
+  } catch {
+    return false
+  }
+}
+
+const withNote = (o: ToolOutcome, note: string): ToolOutcome =>
+  'present' in o && o.present.kind === 'bubble'
+    ? { ...o, present: bubble(`${o.present.text} · ${note}`) }
+    : o
+
+/** The AI's last app/project command, which "아니, ○○" may correct. */
+type LastAi = { kind: AliasKind; spokenName?: string; at: number; shown: Presentation }
+/** The learned phrase that just ran, which "잘못 알아들었어" may forget. */
+type LastLearned = { key: string; at: number; shown: Presentation }
+/**
+ * A card waiting for an answer. `learn`: what accepting it teaches (an AI command that needed
+ * confirming). `learnedKey`: the learned phrase that brought the card up (its forget button).
+ */
+type Pending = {
+  action: PendingAction
+  at: number
+  learn?: () => string | null
+  /** The sentence `learn` learns, for the note on the result. */
+  learnText?: string
+  learnedKey?: string
+}
+/** One spoken sentence, recorded once in the history by whoever handled it last. */
+type Utterance = { text: string; source: SpeechSource; recorded: boolean }
+
+const FORGOT = '그 말은 잊을게요'
+/** Only a bare "아니" forgets: "됐어", "그만" and the like are no correction. */
+const BARE_NO = /^(아니|아니요|아니야|아니에요|아냐|아뇨)$/
+const FORGET_BUTTON = { id: 'forget', label: '잘못 알아들었어' } as const
+/** The sentence as said, for "'…'를 기억했어요". */
+const said = (text: string): string => text.trim().replace(/[.?!~]+$/, '').trim()
+
+const isMiss = (o: ToolOutcome): boolean => 'present' in o && o.miss === true
+const resultOf = (o: ToolOutcome): HistoryResult =>
+  'confirm' in o ? 'asked' : o.miss ? 'miss' : 'ok'
+/** The value a command acted on, for the history (port, app name or spoken project). */
+function valueOf(intent: ExecIntent): string | number | undefined {
+  switch (intent.kind) {
+    case 'checkPort':
+    case 'killPort':
+      return intent.port
+    case 'launchApp':
+      return intent.app
+    default:
+      return undefined
+  }
+}
+/** The AI answer card on screen, whose copy/open buttons still work. */
+type LastAnswer = { copyText: string; urls: string[]; shown: Presentation }
 
 export class Orchestrator {
-  private pending: { action: PendingAction; at: number } | null = null
+  private pending: Pending | null = null
+  private lastAi: LastAi | null = null
+  private lastLearned: LastLearned | null = null
+  /** The key a candidate pick just learned, handed from the choice to `accepted`. */
+  private learnedByChoice: string | null = null
+  /** The project the last command ran on (for the history). */
+  private lastRunProject: string | null = null
+  private lastAnswer: LastAnswer | null = null
+  private noKeyNoticed = false
+  /** A notice waiting for the pending card to finish; only the latest is kept. */
+  private deferred: Presentation | null = null
 
   constructor(private readonly deps: Deps) {}
 
@@ -36,37 +161,480 @@ export class Orchestrator {
    * The single way anything reaches the overlay. Showing something other than the pending
    * prompt replaces the confirm card on screen, so the pending action is dropped with it:
    * a later stray "네" can then never run an action whose card the user no longer sees.
+   * The same goes for a correctable AI command and an answer card's buttons.
    */
   notify(p: Presentation): void {
     if (this.pending && p !== this.pending.action.prompt) this.pending = null
+    if (this.lastAi && p !== this.lastAi.shown) this.lastAi = null
+    if (this.lastLearned && p !== this.lastLearned.shown) this.lastLearned = null
+    if (this.lastAnswer && p !== this.lastAnswer.shown) this.lastAnswer = null
     this.deps.present(p)
+    // Whatever ended the pending card (answer, choice, new command) has just been shown:
+    // the waiting notice follows a little later so that result can be read first.
+    if (this.deferred && !this.pending) this.schedule(() => this.flushDeferred(), FLUSH_DELAY_MS)
   }
 
-  async handleTranscript(text: string): Promise<void> {
+  /**
+   * For notices nobody asked for (Claude Code, finished tests): a confirm or choice card
+   * waiting for an answer is never replaced, so its action is not silently cancelled. The
+   * notice shows after the card is answered or expires; of several, only the latest.
+   */
+  notifyWhenFree(p: Presentation): void {
+    if (this.isFree()) {
+      this.deferred = null
+      return this.notify(p)
+    }
+    this.deferred = p
+    this.scheduleAtExpiry()
+  }
+
+  private isFree(): boolean {
+    return !this.pending || this.now() - this.pending.at >= CONFIRM_TTL_MS
+  }
+
+  private scheduleAtExpiry(): void {
+    if (!this.pending) return
+    const left = Math.max(0, this.pending.at + CONFIRM_TTL_MS - this.now())
+    this.schedule(() => this.flushDeferred(), left)
+  }
+
+  /** Every scheduled callback ends here; stale ones find nothing to do. */
+  private flushDeferred(): void {
+    const p = this.deferred
+    if (!p) return
+    if (!this.isFree()) return this.scheduleAtExpiry() // a newer card came up meanwhile
+    this.deferred = null
+    this.notify(p)
+  }
+
+  private schedule(fn: () => void, ms: number): void {
+    if (this.deps.schedule) this.deps.schedule(fn, ms)
+    else setTimeout(fn, ms)
+  }
+
+  /**
+   * `ai: false` for speech that may be a false wake: rules and learned phrases only, never an
+   * AI call or a candidate card. `source` is only recorded in the history.
+   */
+  async handleTranscript(
+    text: string,
+    opts: { ai?: boolean; source?: SpeechSource } = {}
+  ): Promise<void> {
     if (text.trim() === '') {
       this.notify(bubble('잘 못 들었어요'))
       return
     }
+    const source = opts.source ?? 'hotkey'
     const intent = this.deps.match(text)
-    if (!intent) {
-      this.notify(bubble(`아직 모르는 명령이에요: ${text}`))
+    if (intent?.kind === 'confirm') {
+      // A bare "아니" with no card up: the learned phrase just used was wrong.
+      const bareNo = BARE_NO.test(text.trim().replace(/[.!?~]+$/, '').trim())
+      if (!intent.yes && bareNo && !this.pending && this.freshLearned()) {
+        return this.forgetLast(source)
+      }
+      await this.answer(intent.yes, source)
       return
     }
-    if (intent.kind === 'confirm') {
-      await this.answer(intent.yes)
-      return
-    }
-    if (intent.kind === 'choose') {
+    if (intent?.kind === 'choose') {
       await this.choose(intent.index)
       return
     }
+    if (intent?.kind === 'misheard') return this.forgetLast(source)
+    if (intent?.kind === 'learningStats') return this.showStats()
+    const correction = matchCorrection(text)
+    if (correction && this.pending) {
+      // A confirm card is waiting: "아니, …" is a no before it is anything else.
+      await this.answer(false, source)
+      return
+    }
+    const last = this.lastAi
+    if (correction && last && this.now() - last.at < CORRECTION_TTL_MS) {
+      await this.guarded(() => this.correct(last, correction.name, source))
+      return
+    }
     this.pending = null // a new command cancels any pending confirmation
-    await this.guarded(() => this.dispatch(intent))
+    const allowAsk = opts.ai !== false
+    const ai = allowAsk ? this.deps.ai : undefined
+    const u: Utterance = { text, source, recorded: false }
+    await this.guarded(async () => {
+      let miss: ToolOutcome | null = null
+      if (intent) {
+        const o = await this.run(intent)
+        if (!isMiss(o)) {
+          this.log(u, 'rule', resultOf(o), intent)
+          return this.show(o)
+        }
+        miss = o // a learned phrase or the AI may know the name the rules could not find
+      }
+      const learned = await this.viaLearned(u)
+      if (learned === true) return
+      miss ??= learned
+      if (ai) return this.viaAi(ai, u, miss, intent?.kind)
+      if (allowAsk && (await this.offerCandidates(u))) return
+      this.showUnknown(u, miss)
+    }, u)
+  }
+
+  /** Neither rules nor anyone else understood: the miss message, or "아직 모르는 명령이에요". */
+  private showUnknown(u: Utterance, miss: ToolOutcome | null): void {
+    this.log(u, 'none', miss ? 'miss' : 'unknown')
+    if (miss) this.show(miss)
+    else this.notify(bubble(`아직 모르는 명령이에요: ${u.text}`))
   }
 
   async handleAction(id: ActionId): Promise<void> {
+    if (id === 'copy') return this.copyAnswer()
+    if (id === 'showClaude')
+      return this.guarded(async () => this.show(await this.deps.showClaude()))
+    if (id.startsWith('open:')) return this.openSource(Number(id.slice(5)))
+    if (id === 'forget') return this.forgetLast('hotkey')
     if (id.startsWith('pick:')) await this.choose(Number(id.slice(5)))
     else await this.answer(id === 'yes')
+  }
+
+  private copyAnswer(): void {
+    const a = this.lastAnswer
+    if (!a) return this.notify(bubble('복사할 게 없어요'))
+    this.deps.copy(a.copyText)
+    this.notify(bubble('복사했어요'))
+  }
+
+  /** Opens in the browser and leaves the card up so another source can be opened too. */
+  private openSource(index: number): void {
+    const url = this.lastAnswer?.urls[index]
+    if (url && isWebUrl(url)) this.deps.openUrl(url)
+  }
+
+  /**
+   * Learned phrases that fit the sentence, tried in order. True when one ran; otherwise the
+   * first app/project miss they gave (or null), for the AI or the miss message.
+   */
+  private async viaLearned(u: Utterance): Promise<true | ToolOutcome | null> {
+    const l = this.deps.learning
+    if (!l) return null
+    let firstMiss: ToolOutcome | null = null
+    for (const m of this.safely(() => l.match(u.text)) ?? []) {
+      const o = await this.run(m.intent)
+      if (isMiss(o)) {
+        firstMiss ??= o
+        continue
+      }
+      this.safely(() => l.used(m.key))
+      this.log(u, 'learned', resultOf(o), m.intent)
+      this.showLearned(o, m)
+      return true
+    }
+    return firstMiss
+  }
+
+  private showLearned(o: ToolOutcome, m: LearnedMatch): void {
+    if ('confirm' in o) return this.showConfirmWithForget(o.confirm, m.key)
+    const i = m.intent
+    if (i.kind === 'launchApp' || i.kind === 'openProject') {
+      // Correctable like an AI command: "아니, ○○" relearns the name said in the slot. A fixed
+      // value was never said, so there is no spoken name to make an alias of.
+      this.showCorrectable(o, i.kind === 'launchApp' ? 'app' : 'project', m.spoken)
+    } else {
+      this.show(o)
+    }
+    this.lastLearned = { key: m.key, at: this.now(), shown: o.present }
+  }
+
+  /** The usual confirm card, plus a way to say the learned phrase was misunderstood. */
+  private showConfirmWithForget(confirm: PendingAction, key: string): void {
+    const prompt = confirm.prompt
+    const withForget: Presentation =
+      prompt.kind === 'card'
+        ? { ...prompt, actions: [...(prompt.actions ?? []), FORGET_BUTTON] }
+        : prompt
+    this.pending = { action: { ...confirm, prompt: withForget }, at: this.now(), learnedKey: key }
+    this.notify(withForget)
+  }
+
+  private async viaAi(
+    ai: NonNullable<Deps['ai']>,
+    u: Utterance,
+    miss: ToolOutcome | null,
+    ruleKind?: string
+  ): Promise<void> {
+    const text = u.text
+    const r = await ai.interpreter.interpret(text, await ai.context())
+    const unknown = async (fallback?: string): Promise<void> => {
+      if (await this.offerCandidates(u)) return
+      if (fallback) {
+        this.log(u, 'none', 'error')
+        return this.notify(bubble(fallback))
+      }
+      this.showUnknown(u, miss)
+    }
+    switch (r.kind) {
+      case 'intent':
+        return this.runAi(u, r.intent, r.spokenName, ruleKind)
+      case 'answer':
+        this.log(u, 'ai', 'question')
+        return this.showAnswer(r)
+      case 'unknown':
+        return unknown()
+      case 'error':
+        if (r.reason === 'failed') {
+          console.error('[haru] ai failed:', r.detail)
+          return unknown('AI가 응답하지 않아요')
+        }
+        if (this.noKeyNoticed) return unknown()
+        this.noKeyNoticed = true
+        this.log(u, 'none', 'unknown')
+        return this.notify(bubble(NO_KEY))
+    }
+  }
+
+  /** Learns the sentence; never throws (a failed save must not hide what already ran). */
+  private learnPhrase(text: string, intent: ExecIntent, spokenName?: string): string | null {
+    const l = this.deps.learning
+    if (!l) return null
+    return this.safely(() => l.learn(text, intent, spokenName)) ?? null
+  }
+
+  private safely<T>(fn: () => T): T | undefined {
+    try {
+      return fn()
+    } catch (e) {
+      console.error('[haru] learning failed:', e)
+      return undefined
+    }
+  }
+
+  private learnedNote(text: string): string {
+    const s = said(text)
+    return `'${s}'${eul(s)} 기억했어요`
+  }
+
+  private async runAi(
+    u: Utterance,
+    intent: ExecIntent,
+    spokenName?: string,
+    ruleKind?: string
+  ): Promise<void> {
+    const text = u.text
+    // The rules read the same command and only missed the name: the alias is enough.
+    const mayLearn = ruleKind !== intent.kind
+    const learn = (): string | null => (mayLearn ? this.learnPhrase(text, intent, spokenName) : null)
+    if (intent.kind !== 'launchApp' && intent.kind !== 'openProject') {
+      let o = await this.run(intent) // ports and servers: same cards as by rule
+      this.log(u, 'ai', resultOf(o), intent)
+      if ('confirm' in o) {
+        this.show(o)
+        if (this.pending && mayLearn) Object.assign(this.pending, { learn, learnText: text })
+        return
+      }
+      const key = this.didWork(intent, o) ? learn() : null
+      if (key) o = withNote(o, this.learnedNote(text))
+      this.show(o)
+      return this.justLearned(key, o)
+    }
+    const kind: AliasKind = intent.kind === 'launchApp' ? 'app' : 'project'
+    const target = intent.kind === 'launchApp' ? intent.app : intent.project
+    let o = await this.run(intent)
+    this.log(u, 'ai', resultOf(o), intent)
+    if ('present' in o && o.ok) {
+      const key = learn()
+      if (spokenName && target && normalizeAlias(spokenName) !== normalizeAlias(target)) {
+        this.deps.learnAlias(kind, spokenName, target)
+        o = withNote(o, `'${spokenName}'${eul(spokenName)} 기억했어요`)
+      } else if (key) {
+        o = withNote(o, this.learnedNote(text))
+      } else {
+        o = withNote(o, 'AI가 알아들었어요')
+      }
+      this.showCorrectable(o, kind, spokenName)
+      return this.justLearned(key, o)
+    }
+    this.showCorrectable(o, kind, spokenName)
+  }
+
+  /**
+   * Whether a command really ran: not a miss, and a project command found its project
+   * ("어느 프로젝트인지 모르겠어요" is no success to learn from).
+   */
+  private didWork(intent: ExecIntent, o: ToolOutcome): boolean {
+    if (isMiss(o)) return false
+    const needsProject = !['launchApp', 'checkPort', 'killPort', 'showClaude'].includes(intent.kind)
+    return !needsProject || this.lastRunProject !== null
+  }
+
+  /** A phrase just learned can be forgotten like a learned phrase just used. Call after showing. */
+  private justLearned(key: string | null, o: ToolOutcome): void {
+    if (key && 'present' in o) this.lastLearned = { key, at: this.now(), shown: o.present }
+  }
+
+  /**
+   * Nobody understood: a card of commands the user may have meant. Picking one runs it and
+   * learns the sentence. False when there is nothing to offer.
+   */
+  private async offerCandidates(u: Utterance): Promise<boolean> {
+    const l = this.deps.learning
+    if (!l) return false
+    let cands: Candidate[]
+    try {
+      cands = await l.candidates(u.text)
+    } catch (e) {
+      console.error('[haru] candidates failed:', e)
+      return false
+    }
+    if (cands.length === 0) return false
+    const text = u.text
+    const choices = cands.map((c) => async (): Promise<ToolOutcome> => {
+      const o = await this.run(c.intent)
+      if (!this.didWork(c.intent, o)) return o
+      const entry = { text, source: u.source, by: 'card' as const, kind: c.intent.kind }
+      this.safely(() => l.record({ ...entry, ...this.detail(c.intent), result: resultOf(o) }))
+      const key = this.learnPhrase(text, c.intent)
+      this.learnedByChoice = key
+      return key && 'present' in o ? withNote(o, this.learnedNote(text)) : o
+    })
+    const shown = said(text)
+    const card: Presentation = {
+      kind: 'card',
+      title: `'${shown}'${eul(shown)} 못 알아들었어요`,
+      rows: cands.map((c, i) => ({ label: `${i + 1}번`, value: c.label })),
+      actions: [
+        ...cands.map((_, i) => ({ id: `pick:${i}` as const, label: `${i + 1}번` })),
+        { id: 'no', label: '취소' }
+      ]
+    }
+    this.log(u, 'none', 'unknown')
+    // "응" says nothing about which one: only a number (or its button) picks.
+    const run = async (): Promise<Presentation> => bubble('몇 번인지 골라 주세요')
+    this.pending = { action: { prompt: card, run, choices }, at: this.now() }
+    this.notify(card)
+    return true
+  }
+
+  /** "잘못 알아들었어", the forget button, or a bare "아니" right after a learned phrase. */
+  private forgetLast(source: SpeechSource): void {
+    const l = this.deps.learning
+    const p = this.pending
+    if (p && !p.learnedKey) {
+      // A card no learned phrase brought up: "잘못 알아들었어" is a no to it.
+      void this.answer(false, source)
+      return
+    }
+    const key = p ? p.learnedKey : this.freshLearned()?.key
+    if (!l || !key || (p && this.now() - p.at >= CONFIRM_TTL_MS)) {
+      this.pending = null
+      return this.notify(bubble('잊을 게 없어요'))
+    }
+    this.pending = null
+    this.lastLearned = null
+    this.safely(() => l.forget(key))
+    this.safely(() => l.record({ text: null, source, by: 'none', result: 'forgot' }))
+    this.notify(bubble(FORGOT))
+  }
+
+  private freshLearned(): LastLearned | null {
+    const l = this.lastLearned
+    return l && this.now() - l.at < CORRECTION_TTL_MS ? l : null
+  }
+
+  private showStats(): void {
+    const s = this.deps.learning?.stats() ?? { phrases: 0, noAiRate: null }
+    const rate =
+      s.noAiRate === null ? '' : `, 최근 7일 AI 없이 처리한 비율 ${Math.round(s.noAiRate * 100)}%`
+    this.notify(bubble(`배운 표현 ${s.phrases}개${rate}`))
+  }
+
+  /** History fields for a command: its value and the project it ran on. */
+  private detail(intent: ExecIntent): Pick<HistoryEntry, 'value' | 'project'> {
+    const value = valueOf(intent)
+    const isProject = !['launchApp', 'checkPort', 'killPort', 'showClaude'].includes(intent.kind)
+    const project = isProject ? this.lastRunProject : null
+    return { ...(value !== undefined ? { value } : {}), ...(project ? { project } : {}) }
+  }
+
+  /** Records the sentence once, by whoever handled it. */
+  private log(u: Utterance, by: HandledBy, result: HistoryResult, intent?: ExecIntent): void {
+    const l = this.deps.learning
+    if (!l || u.recorded) return
+    u.recorded = true
+    this.safely(() =>
+      l.record({
+        text: u.text,
+        source: u.source,
+        by,
+        ...(intent ? { kind: intent.kind, ...this.detail(intent) } : {}),
+        result
+      })
+    )
+  }
+
+  /** "아니, ○○": run the same kind of command on the corrected name, and relearn the alias. */
+  private async correct(last: LastAi, name: string, source: SpeechSource): Promise<void> {
+    // A phrase learned with the name fixed in it ran the wrong target: forget it.
+    const fixedLearned = this.freshLearned()?.key.startsWith('none|') ? this.freshLearned() : null
+    let o: ToolOutcome
+    let target: string
+    if (last.kind === 'app') {
+      o = await this.deps.launchApp(name)
+      target = name
+    } else {
+      const r = await this.deps.resolveProject(name)
+      if ('error' in r) {
+        o = { present: bubble(r.error), miss: true }
+        target = name
+      } else {
+        this.deps.rememberProject(r.project)
+        o = await this.deps.openProject(r.project)
+        target = r.project.name
+      }
+    }
+    if ('present' in o && o.miss) return this.notify(bubble(`'${name}'${eul(name)} 못 찾았어요`))
+    const l = this.deps.learning
+    if (l) this.safely(() => l.record({ text: null, source, by: 'none', result: 'corrected' }))
+    if (l && fixedLearned) this.safely(() => l.forget(fixedLearned.key))
+    const spoken = last.spokenName
+    if ('present' in o && o.ok && spoken) {
+      this.deps.learnAlias(last.kind, spoken, target)
+      o = withNote(o, `'${spoken}'${eul(spoken)} ${name}${euro(name)} 고쳤어요`)
+    }
+    this.showCorrectable(o, last.kind, spoken)
+  }
+
+  private showCorrectable(o: ToolOutcome, kind: AliasKind, spokenName?: string): void {
+    this.show(o)
+    if ('present' in o) {
+      this.lastAi = {
+        kind,
+        ...(spokenName ? { spokenName } : {}),
+        at: this.now(),
+        shown: o.present
+      }
+    }
+  }
+
+  private showAnswer(a: Extract<AiResult, { kind: 'answer' }>): void {
+    if (a.sources.length === 0 && !a.command && a.text.length <= ANSWER_BUBBLE_MAX) {
+      // holdMs makes the bubble take clicks: it stays to be read and a click closes it.
+      return this.notify({ kind: 'bubble', text: a.text, holdMs: ANSWER_HOLD_MS })
+    }
+    const rows: CardRow[] = a.text
+      .split('\n')
+      .map((l) => l.trim())
+      .filter((l) => l !== '')
+      .map((value) => ({ label: '', value }))
+    if (a.sources.length > 0) {
+      rows.push({ label: '', value: `출처: ${a.sources.map((s) => s.host).join(', ')}` })
+    }
+    const card: Presentation = {
+      kind: 'card',
+      title: a.title,
+      rows,
+      actions: [
+        { id: 'copy', label: '복사' },
+        ...a.sources.map((s, i) => ({ id: `open:${i}` as const, label: s.host }))
+      ],
+      dismiss: true
+    }
+    this.notify(card)
+    this.lastAnswer = { copyText: a.copyText, urls: a.sources.map((s) => s.url), shown: card }
   }
 
   /** Run the index-th choice of the pending card. Anything else closes the card. */
@@ -87,14 +655,32 @@ export class Orchestrator {
       this.notify(bubble(`${choices.length}번까지만 있어요. 처음부터 다시 말해 주세요`))
       return
     }
-    await this.guarded(async () => this.notify(await choice()))
+    this.learnedByChoice = null
+    await this.guarded(async () => this.accepted(pending, await choice()))
+  }
+
+  /**
+   * Shows what accepting a card gave. An AI command that needed confirming is learned here:
+   * picking from a first card (a server script) already says the command was meant.
+   */
+  private accepted(pending: Pending, r: Presentation | ToolOutcome): void {
+    const key = pending.learn ? pending.learn() : null
+    const byChoice = this.learnedByChoice
+    this.learnedByChoice = null
+    // A choice may lead to another card (a candidate that needs confirming).
+    let o: ToolOutcome = 'kind' in r ? { present: r } : r
+    if (key && pending.learnText) o = withNote(o, this.learnedNote(pending.learnText))
+    // A picked candidate that needs confirming: its card can forget what the pick taught.
+    if (byChoice && 'confirm' in o) return this.showConfirmWithForget(o.confirm, byChoice)
+    this.show(o)
+    this.justLearned(key ?? byChoice, o)
   }
 
   private now(): number {
     return (this.deps.now ?? Date.now)()
   }
 
-  private async answer(yes: boolean): Promise<void> {
+  private async answer(yes: boolean, source: SpeechSource = 'hotkey'): Promise<void> {
     const pending = this.pending
     this.pending = null
     if (!pending) {
@@ -106,17 +692,22 @@ export class Orchestrator {
       return
     }
     if (!yes) {
+      const l = this.deps.learning
+      if (l) this.safely(() => l.record({ text: null, source, by: 'none', result: 'cancel' }))
       this.notify(bubble('취소했어요'))
       return
     }
-    await this.guarded(async () => this.notify(await pending.action.run()))
+    this.learnedByChoice = null
+    await this.guarded(async () => this.accepted(pending, await pending.action.run()))
   }
 
-  private async guarded(fn: () => Promise<void>): Promise<void> {
+  /** `u`: the sentence being handled; an error it ends in is recorded if nothing else was. */
+  private async guarded(fn: () => Promise<void>, u?: Utterance): Promise<void> {
     this.deps.setState('working')
     try {
       await fn()
     } catch (e) {
+      if (u) this.log(u, 'none', 'error')
       const message = e instanceof Error ? e.message : String(e)
       this.notify(bubble(`문제가 생겼어요: ${message}`))
     } finally {
@@ -124,46 +715,58 @@ export class Orchestrator {
     }
   }
 
-  private async dispatch(intent: Exclude<Intent, { kind: 'confirm' | 'choose' }>): Promise<void> {
+  /** Runs the intent and returns what to show; nothing is shown yet. */
+  private async run(intent: ExecIntent): Promise<ToolOutcome> {
     const d = this.deps
+    this.lastRunProject = null
     switch (intent.kind) {
       case 'launchApp':
-        return this.outcome(await d.launchApp(intent.app))
+        return d.launchApp(intent.app)
       case 'checkPort':
-        return this.outcome(await d.checkPort(intent.port))
+        return d.checkPort(intent.port)
       case 'killPort':
-        return this.outcome(await d.killPort(intent.port))
+        return d.killPort(intent.port)
+      case 'showClaude':
+        return d.showClaude()
       case 'openProject':
       case 'startServer':
       case 'stopServer':
       case 'restartServer':
-      case 'showLogs': {
+      case 'showLogs':
+      case 'runTests':
+      case 'runBuild':
+      case 'showTestLogs':
+      case 'stopTests': {
         const r = await d.resolveProject(intent.project)
-        if ('error' in r) {
-          this.notify(bubble(r.error))
-          return
-        }
+        if ('error' in r) return { present: bubble(r.error), ...(r.miss ? { miss: true } : {}) }
         d.rememberProject(r.project)
         const p = r.project
+        this.lastRunProject = p.name
         switch (intent.kind) {
           case 'openProject':
-            return this.outcome(await d.openProject(p))
+            return d.openProject(p)
           case 'startServer':
-            return this.outcome(
-              await (intent.reselect ? d.servers.start(p, { reselect: true }) : d.servers.start(p))
-            )
+            return intent.reselect ? d.servers.start(p, { reselect: true }) : d.servers.start(p)
           case 'stopServer':
-            return this.outcome(await d.servers.stop(p))
+            return d.servers.stop(p)
           case 'restartServer':
-            return this.outcome(await d.servers.restart(p))
+            return d.servers.restart(p)
           case 'showLogs':
-            return this.outcome(d.servers.logs(p))
+            return d.servers.logs(p)
+          case 'runTests':
+            return d.tasks.run(p, 'test')
+          case 'runBuild':
+            return d.tasks.run(p, 'build')
+          case 'showTestLogs':
+            return d.tasks.logs(p)
+          case 'stopTests':
+            return d.tasks.stop(p)
         }
       }
     }
   }
 
-  private outcome(o: ToolOutcome): void {
+  private show(o: ToolOutcome): void {
     if ('confirm' in o) {
       this.pending = { action: o.confirm, at: this.now() }
       this.notify(o.confirm.prompt)

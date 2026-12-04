@@ -7,21 +7,64 @@ export type Intent =
   | { kind: 'stopServer'; project?: string }
   | { kind: 'restartServer'; project?: string }
   | { kind: 'showLogs'; project?: string }
+  | { kind: 'runTests'; project?: string }
+  | { kind: 'runBuild'; project?: string }
+  | { kind: 'showTestLogs'; project?: string }
+  | { kind: 'stopTests'; project?: string }
+  /** "클로드 보여줘": bring the Claude app window to the front */
+  | { kind: 'showClaude' }
   | { kind: 'confirm'; yes: boolean }
   /** "2번", "두 번째": 0-based index into the pending card's choices */
   | { kind: 'choose'; index: number }
+  /** "잘못 알아들었어": forget the phrase just learned or used */
+  | { kind: 'misheard' }
+  /** "얼마나 배웠어": how many phrases are learned, how often no AI was needed */
+  | { kind: 'learningStats' }
 export type CardRow = { label: string; value: string }
-/** Card buttons: yes/no, or `pick:<i>` for the i-th (0-based) choice. */
-export type ActionId = 'yes' | 'no' | `pick:${number}`
+/**
+ * Card buttons: yes/no, `pick:<i>` for the i-th (0-based) choice, and on an AI answer card
+ * `copy` (answer's command to the clipboard) and `open:<i>` (open the i-th source, at most 3).
+ */
+export type ActionId =
+  | 'yes'
+  | 'no'
+  | 'copy'
+  /** A Claude Code notice bubble: bring the Claude app window to the front. */
+  | 'showClaude'
+  /** On a confirm card that a learned phrase brought up: cancel and forget that phrase. */
+  | 'forget'
+  | `pick:${number}`
+  | `open:${number}`
 export const pickId = (i: number): ActionId => `pick:${i}`
 export function isActionId(v: unknown): v is ActionId {
-  return v === 'yes' || v === 'no' || (typeof v === 'string' && /^pick:\d{1,2}$/.test(v))
+  return (
+    v === 'yes' ||
+    v === 'no' ||
+    v === 'copy' ||
+    v === 'showClaude' ||
+    v === 'forget' ||
+    (typeof v === 'string' && (/^pick:\d{1,2}$/.test(v) || /^open:\d$/.test(v)))
+  )
 }
 export type Presentation =
-  | { kind: 'bubble'; text: string }
-  | { kind: 'card'; title: string; rows: CardRow[]; actions?: { id: ActionId; label: string }[] }
+  /**
+   * `holdMs`: stay this long instead of the usual few seconds (a click closes it).
+   * `onClick`: a click sends this action, then closes the bubble.
+   */
+  | { kind: 'bubble'; text: string; holdMs?: number; onClick?: ActionId }
+  | {
+      kind: 'card'
+      title: string
+      rows: CardRow[]
+      actions?: { id: ActionId; label: string }[]
+      holdMs?: number
+      /** A click on the card itself (not a button) closes it, even with buttons (answer cards). */
+      dismiss?: boolean
+    }
   /** Dev-server output shown in the overlay's log panel. */
   | { kind: 'log'; title: string; lines: string[]; running: boolean }
+/** Notices and build/test results that arrive while the user may be away stay up to 10 minutes. */
+export const HOLD_MS = 600_000
 /** A confirmation must be answered within this time; the renderer hides the card after the same. */
 export const CONFIRM_TTL_MS = 30_000
 /**
@@ -30,7 +73,13 @@ export const CONFIRM_TTL_MS = 30_000
  */
 export type PendingAction = {
   prompt: Presentation
-  run: () => Promise<Presentation>
-  choices?: (() => Promise<Presentation>)[]
+  run: () => Promise<Presentation | ToolOutcome>
+  /** A choice may lead to another card (a candidate that needs confirming): a ToolOutcome. */
+  choices?: (() => Promise<Presentation | ToolOutcome>)[]
 }
-export type ToolOutcome = { present: Presentation } | { confirm: PendingAction }
+/**
+ * `ok`: the tool really did it (app started, project opened). `miss`: the named target was not
+ * found. Only launchApp and openProject set them; they decide alias learning and AI fallback.
+ */
+export type ToolOutcome =
+  { present: Presentation; ok?: true; miss?: true } | { confirm: PendingAction }

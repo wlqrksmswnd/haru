@@ -3,7 +3,7 @@ import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { fakeExec } from '../helpers'
-import { APP_ALIASES, findShortcut, launchAppTool } from '../../src/main/tools/apps'
+import { APP_ALIASES, findShortcut, launchAppTool, listShortcutNames } from '../../src/main/tools/apps'
 
 let tmp: string
 beforeEach(async () => {
@@ -80,7 +80,7 @@ test('findShortcut: prefix beats substring', async () => {
 test('launchAppTool unknown app', async () => {
   const exec = fakeExec()
   const out = await launchAppTool(exec, '뭔앱', [tmp])
-  expect(out).toEqual({ present: { kind: 'bubble', text: "'뭔앱' 바로가기를 못 찾았어요" } })
+  expect(out).toEqual({ present: { kind: 'bubble', text: "'뭔앱' 바로가기를 못 찾았어요" }, miss: true })
   expect(exec.calls).toHaveLength(0)
 })
 
@@ -88,7 +88,7 @@ test('launchAppTool starts shortcut via Start-Process', async () => {
   await writeFile(path.join(tmp, 'Discord.lnk'), '')
   const exec = fakeExec()
   const out = await launchAppTool(exec, '디스코드', [tmp])
-  expect(out).toEqual({ present: { kind: 'bubble', text: '디스코드 켰어요' } })
+  expect(out).toEqual({ present: { kind: 'bubble', text: '디스코드 켰어요' }, ok: true })
   expect(exec.calls[0].file).toBe('powershell.exe')
   expect(exec.calls[0].args[3]).toContain(
     `Start-Process -FilePath '${path.join(tmp, 'Discord.lnk')}'`
@@ -118,4 +118,50 @@ test.each(['‘', '’', '‚', '‛'])('launchAppTool doubles typographic quote
   expect(exec.calls[0].args[3]).toContain(
     `-FilePath '${path.join(tmp, `Don${q}${q}t Starve.lnk`)}'`
   )
+})
+
+test('launchApp uses learned alias', async () => {
+  await writeFile(path.join(tmp, 'Discord.lnk'), '')
+  const exec = fakeExec()
+  const out = await launchAppTool(exec, '디 코', [tmp], { 디코: 'Discord' })
+  expect(out).toEqual({ present: { kind: 'bubble', text: '디 코 켰어요' }, ok: true })
+  expect(exec.calls[0].args[3]).toContain(path.join(tmp, 'Discord.lnk'))
+})
+
+test('launchApp miss flag when not found', async () => {
+  const out = await launchAppTool(fakeExec(), '디코', [tmp], { 디코: 'Nothing' })
+  expect(out).toMatchObject({ miss: true })
+  expect(out).not.toHaveProperty('ok')
+})
+
+test('launchApp ok flag on success, neither flag on failure', async () => {
+  await writeFile(path.join(tmp, 'Discord.lnk'), '')
+  expect(await launchAppTool(fakeExec(), 'Discord', [tmp])).toMatchObject({ ok: true })
+  const failed = await launchAppTool(fakeExec({ code: 1 }), 'Discord', [tmp])
+  expect(failed).not.toHaveProperty('ok')
+  expect(failed).not.toHaveProperty('miss')
+})
+
+test('listShortcutNames skips installers, dedupes, caps 300', async () => {
+  await mkdir(path.join(tmp, 'A'))
+  await writeFile(path.join(tmp, 'Discord.lnk'), '')
+  await writeFile(path.join(tmp, 'A', 'Discord.lnk'), '')
+  await writeFile(path.join(tmp, 'A', 'Uninstall Discord.lnk'), '')
+  await writeFile(path.join(tmp, 'A', 'Blender.lnk'), '')
+  await writeFile(path.join(tmp, 'A', 'notes.txt'), '')
+  expect(await listShortcutNames([tmp, path.join(tmp, 'missing')])).toEqual(['Blender', 'Discord'])
+
+  await mkdir(path.join(tmp, 'many'))
+  for (let i = 0; i < 310; i++) {
+    await writeFile(path.join(tmp, 'many', `App${String(i).padStart(3, '0')}.lnk`), '')
+  }
+  const names = await listShortcutNames([tmp])
+  expect(names).toHaveLength(300)
+  expect(names[0]).toBe('App000')
+})
+
+test('learned alias that is itself a built-in alias name resolves through it', async () => {
+  await writeFile(path.join(tmp, 'Google Chrome.lnk'), '')
+  const out = await launchAppTool(fakeExec(), '디코', [tmp], { 디코: '크롬' })
+  expect(out).toMatchObject({ ok: true })
 })

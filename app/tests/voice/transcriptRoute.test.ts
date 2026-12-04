@@ -3,27 +3,33 @@ import { matchIntent } from '../../src/main/commands/matcher'
 import { routeTranscript } from '../../src/main/voice/transcriptRoute'
 
 test('hotkey empty → handle "" (orchestrator says 잘 못 들었어요)', () => {
-  expect(routeTranscript('', 'hotkey')).toEqual({ kind: 'handle', text: '' })
+  expect(routeTranscript('', 'hotkey')).toEqual({ kind: 'handle', text: '', ai: true })
 })
 
 test('hotkey text is passed through untouched', () => {
   expect(routeTranscript('하루야 서버 켜줘', 'hotkey')).toEqual({
     kind: 'handle',
-    text: '하루야 서버 켜줘'
+    text: '하루야 서버 켜줘',
+    ai: true
   })
 })
 
 // sherpa already heard "하루야" before waking, so a misspelled or missing wake word in the
 // Whisper transcript is still a command
 test('wake with misspelled wake word → handle the whole text', () => {
-  expect(routeTranscript('아로야 서버 켜줘', 'wake')).toEqual({
+  expect(routeTranscript('하르야 서버 켜줘', 'wake')).toEqual({
     kind: 'handle',
-    text: '아로야 서버 켜줘'
+    text: '하르야 서버 켜줘',
+    ai: false
   })
 })
 
 test('wake without wake word → handle trimmed text', () => {
-  expect(routeTranscript('  서버 켜줘 ', 'wake')).toEqual({ kind: 'handle', text: '서버 켜줘' })
+  expect(routeTranscript('  서버 켜줘 ', 'wake')).toEqual({
+    kind: 'handle',
+    text: '서버 켜줘',
+    ai: false
+  })
 })
 
 // A false wake on video/TV speech must not show "모르는 명령" bubbles or answer a pending card
@@ -40,7 +46,7 @@ test('wake without wake word never answers a confirm or choice card', () => {
 })
 
 test('wake with wake word may still answer a card', () => {
-  expect(routeTranscript('하루야 네', 'wake')).toEqual({ kind: 'handle', text: '네' })
+  expect(routeTranscript('하루야 네', 'wake')).toEqual({ kind: 'handle', text: '네', ai: true })
 })
 
 test('wake with empty transcript → ignore with its own reason', () => {
@@ -57,6 +63,28 @@ test('wake with only wake word → ignore', () => {
 
 test('wake "하루야 서버 켜줘" → handle "서버 켜줘", which is startServer', () => {
   const r = routeTranscript('하루야 서버 켜줘', 'wake')
-  expect(r).toEqual({ kind: 'handle', text: '서버 켜줘' })
+  expect(r).toEqual({ kind: 'handle', text: '서버 켜줘', ai: true })
   if (r.kind === 'handle') expect(matchIntent(r.text).kind).toBe('startServer')
+})
+
+test('wake without wake word: a learned phrase counts as a command', () => {
+  const learned = (t: string) => t === '3000 날려'
+  expect(routeTranscript('3000 날려', 'wake', learned)).toEqual({
+    kind: 'handle',
+    text: '3000 날려',
+    ai: false
+  })
+  expect(routeTranscript('오늘 날씨 좋다', 'wake', learned)).toMatchObject({ kind: 'ignore' })
+})
+
+test('wake without wake word: misheard and learning questions are not commands', () => {
+  expect(routeTranscript('잘못 알아들었어', 'wake')).toMatchObject({ kind: 'ignore' })
+  expect(routeTranscript('얼마나 배웠어', 'wake')).toMatchObject({ kind: 'ignore' })
+  // with the wake word they go through
+  expect(routeTranscript('하루야 잘못 알아들었어', 'wake')).toMatchObject({ kind: 'handle' })
+})
+
+test('wake with another spelling of 하루야: answers and learning questions go through', () => {
+  expect(routeTranscript('바로야 응', 'wake')).toEqual({ kind: 'handle', text: '응', ai: true })
+  expect(routeTranscript('다루야 얼마나 배웠어?', 'wake')).toMatchObject({ kind: 'handle', text: '얼마나 배웠어?' })
 })

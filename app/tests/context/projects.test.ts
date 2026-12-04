@@ -4,6 +4,7 @@ import os from 'node:os'
 import path from 'node:path'
 import {
   listProjects,
+  normalizeAlias,
   normalizeName,
   projectFromVSCodeTitle,
   resolveProject,
@@ -51,7 +52,10 @@ test('VS Code title with unknown project falls through to lastProject', () =>
     project: P[1]
   }))
 test('unknown spoken name gives error', () =>
-  expect(resolveProject('zzz', null, null, P)).toEqual({ error: "'zzz' 프로젝트를 못 찾았어요" }))
+  expect(resolveProject('zzz', null, null, P)).toEqual({
+    error: "'zzz' 프로젝트를 못 찾았어요",
+    miss: true
+  }))
 test('exact match preferred over containment', () => {
   const ps = [
     { name: 'app-web', path: 'C:/d/app-web' },
@@ -60,6 +64,21 @@ test('exact match preferred over containment', () => {
   expect(resolveProject('app', null, null, ps)).toEqual({ project: ps[1] })
   expect(resolveProject('web', null, null, ps)).toEqual({ project: ps[0] })
 })
+
+test('recent wins over lastProject', () =>
+  expect(resolveProject(undefined, chromeFg, 'C:/d/Path Mix', P, {}, 'bookdam')).toEqual({
+    project: P[1]
+  }))
+test('front VS Code wins over recent', () =>
+  expect(resolveProject(undefined, vscodeFg('Path Mix'), null, P, {}, 'bookdam')).toEqual({
+    project: P[0]
+  }))
+test('unknown recent name falls through to lastProject', () =>
+  expect(resolveProject(undefined, chromeFg, 'C:/d/Path Mix', P, {}, 'other')).toEqual({
+    project: P[0]
+  }))
+test('recent name matches despite case and spaces', () =>
+  expect(resolveProject(undefined, null, null, P, {}, 'pathmix')).toEqual({ project: P[0] }))
 
 let dir: string
 beforeEach(() => {
@@ -82,4 +101,24 @@ test('listProjects finds folders with package.json or .git only', () => {
   expect(listProjects([dir]).find((p) => p.name === 'withPkg')!.path).toBe(
     path.join(dir, 'withPkg')
   )
+})
+
+test('resolveProject uses project alias', () => {
+  expect(resolveProject('플리 만들기', null, null, P, { 플리만들기: 'bookdam' })).toEqual({
+    project: P[1]
+  })
+})
+
+test('resolveProject alias to a vanished project falls back to the spoken name', () => {
+  expect(resolveProject('path mix', null, null, P, { pathmix: 'gone' })).toEqual({ project: P[0] })
+})
+
+test('resolveProject spoken not found has miss', () => {
+  expect(resolveProject('zzz', null, null, P, { aaa: 'bookdam' })).toMatchObject({ miss: true })
+  expect(resolveProject(undefined, null, null, P)).not.toHaveProperty('miss')
+})
+
+test('normalizeAlias follows normalizeName', () => {
+  expect(normalizeAlias('디 코')).toBe('디코')
+  expect(normalizeAlias('My-App_2')).toBe('myapp2')
 })

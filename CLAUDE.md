@@ -20,7 +20,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 **작업 중 "나중에 하자"처럼 미룬 일이나 결정은 메모리가 아니라 로드맵의 해당 단계 아래에 `[추가] … (날짜)`로 적고 커밋한다.** 맞는 단계가 없으면 사용자와 상의해 단계를 정한다.
 
-현재 상태: 1단계(핵심 루프) 완료. 2단계(호출어) 구현 완료(`feat/wake-word`), 수동 E2E 일부는 미룸(로드맵 2단계 `[추가]`). 다음은 3단계(AI와 기억).
+현재 상태: 1단계(핵심 루프) 완료. 2단계(호출어) 구현 완료(`feat/wake-word`), 수동 E2E 일부는 미룸(로드맵 2단계 `[추가]`). 3단계는 3-1(AI와 검색)·3-2(개발 흐름: Claude Code 알림, 빌드·테스트, 포트 주인)를 `feat/ai-memory`에 구현했다. 3-1 실제 API 호출 확인과 3-2 PC 확인은 미룸(로드맵 3단계 `[추가]`). 3-2의 프로젝트 한 줄 설명·테스트 실패 AI 요약은 API 키가 생긴 뒤 별도 계획. 3-3(말투 학습: AI가 맞힌 표현을 틀로 기억, 후보 카드, 실행 기록, 최근 본 프로젝트)도 `feat/ai-memory`에 구현했다(설계 `specs/2026-12-04-haru-phrase-learning-design.md`, 계획 `plans/2026-12-04-haru-phrase-learning.md`). 실제 확인은 키를 넣은 뒤 3-1과 함께(로드맵 3단계 `[추가]`). 그다음 후보는 Google 연결(Gmail·캘린더, 로드맵 3단계 `[추가]`).
 
 ## 명령어
 
@@ -53,16 +53,24 @@ npx electron-vite build   # 번들만 (npm run build = typecheck + build)
 
 **명령 흐름** (`app/src/main/`):
 `transcript` → `commands/matcher.ts`(규칙 기반 한국어 → `Intent`, 한글 숫자는 `koreanNumber.ts`) → `orchestrator.ts` → 도구(`tools/*`) → `ToolOutcome` → 오버레이.
+- 해석 순서: 확인·선택 답, "아니, ○○" 고치기 → 규칙 → **배운 표현**(`learn/phrases.ts`, `memory.json`의 `learnedPhrases`) → AI(`ai/claudeInterpreter.ts`) → **후보 카드**(`learn/candidates.ts`) → "아직 모르는 명령이에요". 규칙이 맞히면 배운 표현은 보지 않는다. 앱·프로젝트 `miss`면 다음 단계로 넘어간다.
+- 말투 학습(`learn/`): AI가 맞힌 명령이나 후보 카드에서 고른 명령은 받아들여졌을 때(바로 실행 성공, 또는 확인 카드에 "응"·선택) 틀로 배운다. 값(포트·앱·프로젝트 이름)이 빈칸 `{}`이 된다("{} 날려" → killPort, 키 `port|{} 날려`). 빈칸은 하나, 고정된 말 2글자 이상, 규칙이 다른 명령으로 읽는 말은 안 배움. 배운 표현이라도 확인 카드는 똑같이 뜨고, 그 카드엔 "잘못 알아들었어"(`forget`) 버튼이 붙는다. 실행 30초 안의 "잘못 알아들었어"나 맨 "아니"는 그 틀을 지운다. `ai: false`(호출어 없는 말)는 규칙과 배운 표현까지만, 후보 카드는 안 띄운다.
+- 실행 기록(`learn/history.ts`): `%APPDATA%\Haru\history.jsonl`에 말 하나당 한 줄(누가 알아들었는지·명령·값·결과, 질문은 문장 없이). 최근 2,000줄. 후보 순서, AI에 보내는 이름 순서, "얼마나 배웠어?"(최근 7일 AI 없이 처리한 비율)에 쓴다. PC 밖으로 보내지 않는다.
 - `ToolOutcome`은 바로 보여줄 `present` 또는 확인이 필요한 `confirm`(`PendingAction`)이다. 확인 대기는 Orchestrator가 하나만 들고 있고, 30초(`CONFIRM_TTL_MS`)가 지나거나 다른 것이 화면에 뜨면 취소된다. **화면에 띄우는 것은 반드시 `orchestrator.notify()`를 거친다**(카드가 바뀌면 대기 중인 확인도 같이 버려지게).
 - 선택지 카드: `PendingAction.choices` + 버튼 id `pick:<i>` + 음성 "2번"(`Intent` `choose`).
-- 프로젝트 대상 결정(`context/projects.ts`): 말한 이름 > 앞에 있는 VS Code 창 제목 > 마지막 프로젝트.
-- 개발 서버(`tools/devServer.ts`): package.json에서 서버용 스크립트 후보를 골라 카드로 묻고, 고른 것을 `memory.json`의 `approvedCommands`에 최근 것이 앞에 오게 기억한다. 서버는 `powershell.exe`로 창 없이 띄우고 하루가 프로세스를 소유한다(끌 때 `taskkill /T /F`).
+- 프로젝트 대상 결정(`context/projects.ts`): 말한 이름 > 앞에 있는 VS Code 창 제목 > 최근 본 프로젝트(`context/recentProjects.ts`: 5초마다 앞 창을 보고 최근 10분 동안 VS Code로 가장 오래 본 것, 메모리에만) > 마지막 프로젝트.
+- 개발 서버(`tools/devServer.ts`): package.json에서 서버용 스크립트 후보를 골라 카드로 묻고, 고른 것을 `memory.json`의 `approvedCommands`에 최근 것이 앞에 오게 기억한다. 맨 위에 서버 스크립트가 없으면 바로 아래 하위 폴더의 것을 "app: dev"로 보여 주고 `app> npm run dev`로 기억한다. 서버는 `powershell.exe`로 창 없이 띄우고 하루가 프로세스를 소유한다(끌 때 `taskkill /T /F`).
+- 묻지 않은 알림(Claude Code 알림, 빌드·테스트 결과)은 `orchestrator.notifyWhenFree()`로 띄운다. 답을 기다리는 카드가 있으면 그 카드가 끝난 5초 뒤(또는 30초가 지날 때) 마지막 것 하나만 띄운다. 이런 말풍선·카드는 `holdMs`(`HOLD_MS` 10분) 동안 남고 누르면 닫힌다. 말풍선의 `onClick`은 누를 때 보낼 action이다(`showClaude`).
+- 빌드·테스트(`tools/taskRunner.ts`): `tools/projectParts.ts`가 프로젝트 맨 위와 하위 폴더 한 단계에서 npm(`package.json`의 `build`·`test`)과 pytest(`pyproject.toml`·`pytest.ini`·`tests/`, `.venv`가 있으면 그 python) 대상을 찾는다. 여러 곳이면 "1번 app / 2번 voice / 3번 모두" 카드, 고른 것은 `approvedCommands`에 `app> npm run test`로 기억한다. `CI=true`·`NO_COLOR` 등으로 창 없이 차례로 돌리고, 10분이 넘으면 끈다. 결과 읽기는 `tools/testOutput.ts`(vitest·jest·pytest).
+- 포트 주인(`tools/ports.ts`): 포트를 쓰는 프로세스와 부모들의 명령줄(`processChain`)을 하루가 켠 서버(`DevServerManager.ownedPids()`)·프로젝트 폴더와 맞춰 프로젝트 이름을 말한다. 명령줄은 보여 주지 않는다. 하루가 켠 서버의 포트를 끄면 "서버 끄기"로 처리한다.
+
+**Claude Code 알림** (`app/src/main/claude/`): 트레이 "Claude Code 알림"을 켜면 `~\.claude\settings.json`의 `Stop`·`Notification` 훅에 `curl.exe` 명령을 넣는다(`hookSettings.ts`, 표식 `haru-notify`, 그 표식이 있는 훅만 넣고 뺀다, 고치기 전 `settings.json.haru-bak` 백업, 깨진 파일은 손대지 않음). 훅은 하루의 `127.0.0.1` 수신 창구(`notifyServer.ts`, 기본 포트 47615, 바쁘면 다음 번호로 열고 훅도 고침)에 POST한다. 토큰(`memory.json`의 `claudeNotify`)이 틀리거나 `Origin` 헤더가 있으면 거절한다. `events.ts`가 작업 끝·권한 확인만 골라 "〈폴더〉: Claude Code 작업 끝났어요" 말풍선으로 바꾸고, Claude 앱이 앞에 있으면 띄우지 않는다. 말풍선을 누르거나 "클로드 보여줘"라고 하면 `window.ts`가 Claude 창을 앞으로 가져온다(안 되면 작업표시줄 깜빡임). 테스트는 가짜 파일·포트 0만 쓰고 실제 `settings.json`은 건드리지 않는다.
 
 **OS 호출은 모두 주입 가능한 `Exec`/`Spawner`를 거친다** (`shell.ts`). 단위 테스트는 가짜 exec로 돌고 실제 PowerShell을 부르지 않는다. 새 도구도 이 방식을 따른다.
 
 **오버레이** (`overlay.ts`, `overlayWindow.ts`, `renderer/`): 투명·항상 위·**포커스를 받지 않는**(`focusable: false`, `showInactive()`) 700×440 창이다. 평소에는 클릭이 통과하고, 캐릭터·카드·로그 패널 위에서만 렌더러가 `haru:interactive`로 마우스를 받는다. 캐릭터를 드래그하면 메인이 커서를 따라 창을 옮기고, 놓으면 `overlayLayout()`이 캐릭터를 작업 영역 안에 두고 패널이 열릴 방향(`Side`: 왼쪽/오른쪽, 위/아래)을 정한다. 위치는 `memory.json`의 `characterPos`에 저장한다. 표시 종류는 `Presentation`의 `bubble`(5초) / `card`(10초, 버튼이 있으면 30초) / `log`(마우스를 올려 두면 안 닫힘)이고, 새 표시가 이전 것을 바꾼다. 렌더러 ↔ 메인 IPC 채널은 `haru:*`이며 preload(`src/preload/index.ts`, 타입은 `index.d.ts`)에 모여 있다.
 
-**저장소**: `%APPDATA%\Haru\config.json`(사용자 설정: 단축키, 프로젝트 폴더, 캐릭터 이미지, 바로가기 폴더)과 `memory.json`(하루가 쌓는 것: 마지막 프로젝트, 승인한 스크립트, 캐릭터 위치). `store/jsonStore.ts`가 기본값 위에 파일 값을 덮어 읽어서 새 키는 자동으로 기본값을 갖는다. 깨진 파일은 `.bad-<시각>`으로 옮겨 두고 기본값으로 시작한다.
+**저장소**: `%APPDATA%\Haru\config.json`(사용자 설정: 단축키, 프로젝트 폴더, 캐릭터 이미지, 바로가기 폴더)과 `memory.json`(하루가 쌓는 것: 마지막 프로젝트, 승인한 스크립트, 캐릭터 위치, 별명, Claude Code 알림 토큰·포트). `store/jsonStore.ts`가 기본값 위에 파일 값을 덮어 읽어서 새 키는 자동으로 기본값을 갖는다. 깨진 파일은 `.bad-<시각>`으로 옮겨 두고 기본값으로 시작한다.
 
 ## 작업 시 주의
 

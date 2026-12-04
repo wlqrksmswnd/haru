@@ -2,29 +2,46 @@ import { matchIntent } from '../commands/matcher'
 import { splitWakeWord } from '../commands/wakeWord'
 import type { TranscriptSource } from './voiceClient'
 
-export type Route = { kind: 'handle'; text: string } | { kind: 'ignore'; reason: string }
+/**
+ * `ai`: whether the text may go to the AI. False when a wake had no wake word in its transcript:
+ * it may be video/TV speech, so it gets rules only, never an AI call (cost and odd answers).
+ */
+export type Route =
+  | { kind: 'handle'; text: string; ai: boolean }
+  | { kind: 'ignore'; reason: string }
 
 /**
  * Hotkey transcripts always go through. Wake transcripts drop a leading wake word if Whisper
  * wrote one; if it did not (misspelled or cut), the text still counts when it is a known
  * command, because the voice service only wakes after its own recognizer heard "하루야"
- * through to the final "야".
+ * through to the final "야". `learned` says whether a learned phrase fits the text: such text
+ * counts as a command too (it still gets the same confirm card as by rule).
  */
-export function routeTranscript(text: string, source: TranscriptSource): Route {
-  if (source === 'hotkey') return { kind: 'handle', text }
+export function routeTranscript(
+  text: string,
+  source: TranscriptSource,
+  learned: (text: string) => boolean = () => false
+): Route {
+  if (source === 'hotkey') return { kind: 'handle', text, ai: true }
   // Separate reason so an empty wake recording is not mistaken for a missed wake word in logs
   if (text.trim() === '') return { kind: 'ignore', reason: 'empty transcript' }
   const { heard, rest } = splitWakeWord(text)
   if (!heard) {
     // Without a wake word in the transcript this may be a false wake on video/TV speech, so
     // only a real command goes through: no "모르는 명령" bubble, and never a yes/no or
-    // "2번" answer to a card that happens to be open.
+    // "2번" answer to a card that happens to be open, nor "잘못 알아들었어" / "얼마나 배웠어".
     const intent = matchIntent(text)
-    if (!intent || intent.kind === 'confirm' || intent.kind === 'choose') {
+    const isAnswer =
+      !intent ||
+      intent.kind === 'confirm' ||
+      intent.kind === 'choose' ||
+      intent.kind === 'misheard' ||
+      intent.kind === 'learningStats'
+    if (isAnswer && !(intent === null && learned(text))) {
       return { kind: 'ignore', reason: 'no wake word, not a command' }
     }
-    return { kind: 'handle', text: text.trim() }
+    return { kind: 'handle', text: text.trim(), ai: false }
   }
   if (rest.trim() === '') return { kind: 'ignore', reason: 'nothing after wake word' }
-  return { kind: 'handle', text: rest }
+  return { kind: 'handle', text: rest, ai: true }
 }

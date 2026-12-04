@@ -17,6 +17,8 @@ const logBody = document.getElementById('log-body') as HTMLDivElement
 const logClose = document.getElementById('log-close') as HTMLButtonElement
 
 let hideTimer: number | undefined
+/** Whether the bubble on screen takes clicks (held notices and clickable ones). */
+let bubbleClickable = false
 let interactive = false
 let dragging = false
 
@@ -27,6 +29,7 @@ function syncInteractive(): void {
   if (dragging) return // keep receiving pointer events until the drag ends
   const on =
     character.matches(':hover') ||
+    (!bubble.hidden && bubbleClickable && bubble.matches(':hover')) ||
     (!card.hidden && card.matches(':hover')) ||
     (!logPanel.hidden && logPanel.matches(':hover'))
   if (on === interactive) return
@@ -34,7 +37,7 @@ function syncInteractive(): void {
   window.haru.setInteractive(on)
 }
 
-for (const el of [character, card, logPanel]) {
+for (const el of [character, bubble, card, logPanel]) {
   el.addEventListener('mouseenter', syncInteractive)
   el.addEventListener('mouseleave', syncInteractive)
 }
@@ -42,6 +45,9 @@ for (const el of [character, card, logPanel]) {
 function clear(): void {
   window.clearTimeout(hideTimer)
   bubble.hidden = true
+  bubble.onclick = null
+  bubbleClickable = false
+  bubble.classList.remove('clickable')
   card.hidden = true
   card.replaceChildren()
   card.onclick = null
@@ -76,16 +82,19 @@ function showCard(p: Extract<Presentation, { kind: 'card' }>): void {
       b.addEventListener('click', (ev) => {
         ev.stopPropagation()
         window.haru.action(a.id)
-        clear()
+        // A source link opens in the browser; the answer card stays for the other buttons.
+        if (!a.id.startsWith('open:')) clear()
       })
       actions.append(b)
     })
     card.append(actions)
+    // Answer cards: a click outside the buttons closes them (buttons stop propagation).
+    if (p.dismiss) card.onclick = clear
     // The main process stops accepting an answer after the same time, so the card goes too.
     hideTimer = window.setTimeout(clear, CONFIRM_TTL_MS)
   } else {
     card.onclick = clear
-    hideTimer = window.setTimeout(clear, CARD_MS)
+    hideTimer = window.setTimeout(clear, p.holdMs ?? CARD_MS)
   }
   card.hidden = false
   card.scrollTop = 0
@@ -136,7 +145,17 @@ window.haru.onPresent((p) => {
   } else if (p.kind === 'bubble') {
     bubble.textContent = p.text
     bubble.hidden = false
-    hideTimer = window.setTimeout(clear, BUBBLE_MS)
+    if (p.holdMs !== undefined || p.onClick) {
+      bubbleClickable = true
+      bubble.classList.add('clickable')
+      const action = p.onClick
+      bubble.onclick = () => {
+        if (action) window.haru.action(action)
+        clear()
+      }
+    }
+    hideTimer = window.setTimeout(clear, p.holdMs ?? BUBBLE_MS)
+    syncInteractive()
   } else {
     showCard(p)
   }

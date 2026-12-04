@@ -1,6 +1,7 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import { defaultShortcutDirs } from '../tools/apps'
+import type { LearnedPhrase } from '../learn/phrases'
 
 export type Config = {
   hotkey: string
@@ -32,9 +33,25 @@ export type Memory = {
   approvedCommands: Record<string, string[]>
   /** Where the user dragged the character (its top-left, screen DIPs); null = default corner */
   characterPos: { x: number; y: number } | null
+  /** Learned app names: normalizeAlias(spoken) -> shortcut name ("디코" -> "Discord") */
+  appAliases: Record<string, string>
+  /** Learned project names: normalizeAlias(spoken) -> project folder name */
+  projectAliases: Record<string, string>
+  /** Claude Code hook endpoint: the token its hooks send and the port Haru listens on. */
+  claudeNotify: { token: string; port: number } | null
+  /** Learned phrase templates: phraseKey -> template ("port|{} 날려" -> killPort). */
+  learnedPhrases: Record<string, LearnedPhrase>
 }
 
-export const DEFAULT_MEMORY: Memory = { lastProject: null, approvedCommands: {}, characterPos: null }
+export const DEFAULT_MEMORY: Memory = {
+  lastProject: null,
+  approvedCommands: {},
+  characterPos: null,
+  appAliases: {},
+  projectAliases: {},
+  claudeNotify: null,
+  learnedPhrases: {}
+}
 
 export class JsonStore<T extends object> {
   private data: T

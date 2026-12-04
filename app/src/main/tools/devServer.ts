@@ -1,10 +1,12 @@
-import { spawn } from 'node:child_process'
+import { spawn, type ChildProcess } from 'node:child_process'
+import path from 'node:path'
 import readline from 'node:readline'
 import type { Exec } from '../shell'
 import { pickId, type Presentation, type ToolOutcome } from '../commands/types'
 import type { JsonStore, Memory } from '../store/jsonStore'
 import type { Project } from '../context/projects'
 import { killProcessTree } from './ports'
+import { listSubfolders } from './projectParts'
 
 export type ChildLike = {
   /** undefined when the process could not be spawned at all */
@@ -12,13 +14,14 @@ export type ChildLike = {
   onLine(cb: (l: string) => void): void
   onExit(cb: (code: number | null) => void): void
 }
-export type Spawner = (cmd: string, cwd: string) => ChildLike
+/** `env` is added to Haru's own environment (build/test runs set CI and colour switches). */
+export type Spawner = (cmd: string, cwd: string, env?: Record<string, string>) => ChildLike
 
 const LOG_LIMIT = 500
 /** The log panel scrolls, so it can hold more than fits on screen at once. */
 const DEFAULT_LOG_LINES = 100
 // eslint-disable-next-line no-control-regex
-const ANSI = /\x1b\[[0-9;?]*[ -/]*[@-~]/g
+export const ANSI = /\x1b\[[0-9;?]*[ -/]*[@-~]/g
 
 /** A package.json script that might start a server, with what it actually runs. */
 export type ServerScript = { name: string; body: string }
@@ -55,11 +58,21 @@ export function devServerArgs(cmd: string): string[] {
   return ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', cmd]
 }
 
-export const realSpawner: Spawner = (cmd, cwd) => {
+export const realSpawner: Spawner = (cmd, cwd, env) => {
   const child = spawn('powershell.exe', devServerArgs(cmd), {
     cwd,
-    windowsHide: true
+    windowsHide: true,
+    ...(env ? { env: { ...process.env, ...env } } : {})
   })
+  return wrapChild(child)
+}
+
+/**
+ * Lines from stdout/stderr and one exit report. The exit is reported on 'close', after the
+ * output streams have ended: on 'exit' the last lines (a test run's summary) may still be
+ * on their way.
+ */
+export function wrapChild(child: ChildProcess): ChildLike {
   const lineCbs: ((l: string) => void)[] = []
   const exitCbs: ((code: number | null) => void)[] = []
   let exited = false
@@ -73,8 +86,9 @@ export const realSpawner: Spawner = (cmd, cwd) => {
     console.error(`[haru] dev server spawn error: ${err.message}`)
     reportExit(null)
   })
-  child.on('exit', (code) => reportExit(code))
+  child.on('close', (code) => reportExit(code))
   for (const stream of [child.stdout, child.stderr]) {
+    if (!stream) continue
     readline.createInterface({ input: stream }).on('line', (l) => lineCbs.forEach((cb) => cb(l)))
   }
   return {
@@ -84,7 +98,13 @@ export const realSpawner: Spawner = (cmd, cwd) => {
   }
 }
 
-type Running = { child: ChildLike; pid: number; stopping: boolean }
+type Running = { child: ChildLike; pid: number; stopping: boolean; project: Project }
+
+/**
+ * A server script Haru can offer. `key` is what approvedCommands remembers: `npm run dev` for
+ * the project folder (as before), `app> npm run dev` for a subfolder. `run` is what is spawned in `dir`.
+ */
+type Candidate = { label: string; key: string; run: string; dir: string; body: string }
 
 const bubble = (text: string): Presentation => ({ kind: 'bubble', text })
 const say = (text: string): ToolOutcome => ({ present: bubble(text) })
@@ -98,35 +118,32 @@ export class DevServerManager {
     private readonly exec: Exec,
     private readonly memory: JsonStore<Memory>,
     private readonly notify: (p: Presentation) => void,
-    private readonly readPkg: (dir: string) => unknown
+    private readonly readPkg: (dir: string) => unknown,
+    private readonly listSubdirs: (dir: string) => string[] = listSubfolders
   ) {}
 
   /** `reselect` ignores the remembered script and asks again. */
   async start(project: Project, opts: { reselect?: boolean } = {}): Promise<ToolOutcome> {
     if (this.running.has(project.path)) return say(`${project.name} 서버는 이미 켜져 있어요`)
-    let pkg: unknown = null
-    try {
-      pkg = this.readPkg(project.path)
-    } catch {
-      // missing or invalid package.json: same as having no script
-    }
-    const scripts = serverScripts(pkg)
-    if (scripts.length === 0) return say(`${project.name}의 package.json에 서버를 켤 스크립트가 없어요`)
+    const candidates = this.candidates(project)
+    if (candidates.length === 0) return say(`${project.name}에 서버를 켤 스크립트가 없어요`)
 
     // The most recently chosen command comes first in the approved list.
     const approved = this.memory.get().approvedCommands[project.path] ?? []
-    const remembered = approved.find((cmd) => scripts.some((s) => npmRun(s.name) === cmd))
+    const remembered = approved
+      .map((key) => candidates.find((c) => c.key === key))
+      .find((c) => c !== undefined)
     if (remembered && !opts.reselect) return say(this.launch(project, remembered))
 
-    const runners = scripts.map((s) => () => this.approveAndLaunch(project, npmRun(s.name)))
-    if (scripts.length === 1) {
-      const only = scripts[0]
+    const runners = candidates.map((c) => () => this.approveAndLaunch(project, c))
+    if (candidates.length === 1) {
+      const only = candidates[0]
       return {
         confirm: {
           prompt: {
             kind: 'card',
-            title: `${project.name}에서 ${npmRun(only.name)} 실행할까요?`,
-            rows: [{ label: only.name, value: only.body }],
+            title: `${project.name}에서 ${only.key} 실행할까요?`,
+            rows: [{ label: only.label, value: only.body }],
             actions: [
               { id: 'yes', label: '예' },
               { id: 'no', label: '아니오' }
@@ -142,11 +159,11 @@ export class DevServerManager {
           kind: 'card',
           title: `${project.name} 서버를 어떤 스크립트로 켤까요?`,
           rows: [
-            ...scripts.map((s, i) => ({ label: `${i + 1}. ${s.name}`, value: s.body })),
+            ...candidates.map((c, i) => ({ label: `${i + 1}. ${c.label}`, value: c.body })),
             { label: '', value: "'1번'처럼 말해도 돼요. 고른 건 기억해 둘게요" }
           ],
           actions: [
-            ...scripts.map((s, i) => ({ id: pickId(i), label: s.name })),
+            ...candidates.map((c, i) => ({ id: pickId(i), label: c.label })),
             { id: 'no', label: '취소' }
           ]
         },
@@ -156,13 +173,56 @@ export class DevServerManager {
     }
   }
 
-  private async approveAndLaunch(project: Project, cmd: string): Promise<Presentation> {
+  /**
+   * Server scripts of the project folder; only when it has none, those of its direct
+   * subfolders ("app: dev"), at most MAX_SCRIPTS in all.
+   */
+  private candidates(project: Project): Candidate[] {
+    const scriptsIn = (dir: string): ServerScript[] => {
+      try {
+        return serverScripts(this.readPkg(dir))
+      } catch {
+        return [] // missing or invalid package.json: same as having no script
+      }
+    }
+    const top = scriptsIn(project.path)
+    if (top.length > 0) {
+      return top.map((s) => ({
+        label: s.name,
+        key: npmRun(s.name),
+        run: npmRun(s.name),
+        dir: project.path,
+        body: s.body
+      }))
+    }
+    const out: Candidate[] = []
+    for (const sub of this.listSubdirs(project.path)) {
+      const dir = path.join(project.path, sub)
+      for (const s of scriptsIn(dir)) {
+        out.push({
+          label: `${sub}: ${s.name}`,
+          key: `${sub}> ${npmRun(s.name)}`,
+          run: npmRun(s.name),
+          dir,
+          body: s.body
+        })
+      }
+    }
+    return out.slice(0, MAX_SCRIPTS)
+  }
+
+  private async approveAndLaunch(project: Project, c: Candidate): Promise<Presentation> {
     if (this.running.has(project.path)) return bubble(`${project.name} 서버는 이미 켜져 있어요`)
     this.memory.update((m) => {
-      const rest = (m.approvedCommands[project.path] ?? []).filter((c) => c !== cmd)
-      m.approvedCommands[project.path] = [cmd, ...rest]
+      const rest = (m.approvedCommands[project.path] ?? []).filter((k) => k !== c.key)
+      m.approvedCommands[project.path] = [c.key, ...rest]
     })
-    return bubble(this.launch(project, cmd))
+    return bubble(this.launch(project, c))
+  }
+
+  /** Root PID of each running Haru server → its project (for "who owns this port"). */
+  ownedPids(): Map<number, Project> {
+    return new Map([...this.running.values()].map((r) => [r.pid, r.project]))
   }
 
   async stop(project: Project): Promise<ToolOutcome> {
@@ -192,9 +252,7 @@ export class DevServerManager {
     const entries = [...this.running.values()]
     this.running.clear()
     entries.forEach((e) => (e.stopping = true))
-    const results = await Promise.allSettled(
-      entries.map((e) => killProcessTree(this.exec, e.pid))
-    )
+    const results = await Promise.allSettled(entries.map((e) => killProcessTree(this.exec, e.pid)))
     for (const r of results) {
       if (r.status === 'rejected') console.error('[haru] failed to stop dev server:', r.reason)
     }
@@ -213,12 +271,12 @@ export class DevServerManager {
     }
   }
 
-  private launch(project: Project, cmd: string): string {
+  private launch(project: Project, c: Candidate): string {
     const logs: string[] = []
     this.logBuffers.set(project.path, logs)
-    const child = this.spawnFn(cmd, project.path)
+    const child = this.spawnFn(c.run, c.dir)
     if (child.pid === undefined) return '서버를 시작하지 못했어요'
-    const entry: Running = { child, pid: child.pid, stopping: false }
+    const entry: Running = { child, pid: child.pid, stopping: false, project }
     this.running.set(project.path, entry)
     let urlSeen = false
 

@@ -21,6 +21,8 @@ test.each([
   ['응', { kind: 'confirm', yes: true }],
   ['어 그래', { kind: 'confirm', yes: true }],
   ['아니', { kind: 'confirm', yes: false }],
+  ['아니요', { kind: 'confirm', yes: false }],
+  ['아니에요', { kind: 'confirm', yes: false }],
   ['취소해', { kind: 'confirm', yes: false }],
   ['2번', { kind: 'choose', index: 1 }],
   ['1번이요.', { kind: 'choose', index: 0 }],
@@ -44,3 +46,53 @@ test.each([
 
 test('unknown sentence → null', () => expect(matchIntent('오늘 날씨 어때')).toBeNull())
 test('empty → null', () => expect(matchIntent('  ')).toBeNull())
+
+test.each([
+  ['클로드 보여줘', { kind: 'showClaude' }],
+  ['Claude 열어줘', { kind: 'showClaude' }],
+  ['클로드 띄워줘', { kind: 'showClaude' }],
+  ['디스코드 켜줘', { kind: 'launchApp', app: '디스코드' }]
+])('%s → %j (Claude window)', (text, want) => expect(matchIntent(text)).toEqual(want))
+
+test.each([
+  ['테스트 돌려줘', { kind: 'runTests' }],
+  ['테스트해줘', { kind: 'runTests' }],
+  ['하루 테스트 돌려줘', { kind: 'runTests', project: '하루' }],
+  ['테스트 실행해줘', { kind: 'runTests' }],
+  ['빌드해줘', { kind: 'runBuild' }],
+  ['블로그 빌드 돌려줘', { kind: 'runBuild', project: '블로그' }],
+  ['빌드 실행해줘', { kind: 'runBuild' }],
+  ['테스트 로그 보여줘', { kind: 'showTestLogs' }],
+  ['하루 테스트 로그 보여줘', { kind: 'showTestLogs', project: '하루' }],
+  ['로그 보여줘', { kind: 'showLogs' }],
+  ['테스트 멈춰', { kind: 'stopTests' }],
+  ['테스트 그만', { kind: 'stopTests' }],
+  ['테스트 꺼줘', { kind: 'stopTests' }]
+])('%s → %j (build/test)', (text, want) => expect(matchIntent(text)).toEqual(want))
+
+test.each([
+  ['빌드 멈춰', { kind: 'stopTests' }],
+  ['빌드 그만해', { kind: 'stopTests' }],
+  ['빌드 로그 보여줘', { kind: 'showTestLogs' }],
+  ['블로그 빌드 로그 보여줘', { kind: 'showTestLogs', project: '블로그' }]
+])('%s → %j (build stop/logs)', (text, want) => expect(matchIntent(text)).toEqual(want))
+
+test.each([
+  ['잘못 알아들었어', { kind: 'misheard' }],
+  ['잘못 들었어.', { kind: 'misheard' }],
+  ['그거 아니야', { kind: 'misheard' }],
+  ['얼마나 배웠어?', { kind: 'learningStats' }],
+  ['뭐 배웠어', { kind: 'learningStats' }]
+])('learning phrases: %s', (text, intent) => {
+  expect(matchIntent(text)).toEqual(intent)
+})
+
+test('아니 still confirm no; 서버 켜줘 still startServer', () => {
+  expect(matchIntent('아니')).toEqual({ kind: 'confirm', yes: false })
+  expect(matchIntent('서버 켜줘')).toEqual({ kind: 'startServer' })
+})
+
+test('port with 번 after it: 포트 3000번', () => {
+  expect(matchIntent('포트 3000번 확인해줘')).toEqual({ kind: 'checkPort', port: 3000 })
+  expect(matchIntent('포트 8081번 꺼줘')).toEqual({ kind: 'killPort', port: 8081 })
+})

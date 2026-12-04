@@ -2,7 +2,9 @@ import { parseKoreanNumber } from './koreanNumber'
 import type { Intent } from './types'
 
 const YES = /^(응|어|네|예|넵|그래|좋아|맞아|웅)(\s*(그래|좋아|해|해줘))?$/
-const NO = /^(아니|아니야|아냐|아뇨|싫어|취소|취소해|취소해줘|하지\s*마|그만|됐어)$/
+const MISHEARD = /^(잘못\s*(알아\s*)?들었(어|어요|네|잖아)?|그거\s*아니(야|에요|라고))$/
+const LEARNING_STATS = /^(얼마나|뭐|뭘|뭐뭐)\s*배웠(어|어요|니|나)?$/
+const NO = /^(아니|아니요|아니에요|아니야|아냐|아뇨|싫어|취소|취소해|취소해줘|하지\s*마|그만|됐어)$/
 
 function normalize(text: string): string {
   return text
@@ -13,7 +15,18 @@ function normalize(text: string): string {
     .replace(/(\d),(?=\d)/g, '$1') // Whisper writes "3,000"
 }
 
-function withProject<K extends 'startServer' | 'stopServer' | 'restartServer' | 'showLogs' | 'openProject'>(
+type ProjectIntentKind =
+  | 'startServer'
+  | 'stopServer'
+  | 'restartServer'
+  | 'showLogs'
+  | 'openProject'
+  | 'runTests'
+  | 'runBuild'
+  | 'showTestLogs'
+  | 'stopTests'
+
+function withProject<K extends ProjectIntentKind>(
   kind: K,
   project: string | undefined
 ): Extract<Intent, { kind: K }> {
@@ -26,7 +39,7 @@ function matchPort(t: string): Intent | null {
   let port: number | null = null
   for (const c of candidates) {
     if (c === undefined) continue
-    port = parseKoreanNumber(c)
+    port = parseKoreanNumber(c) ?? parseKoreanNumber(c.replace(/번$/, '')) // "포트 3000번"
     if (port !== null) break
   }
   if (port === null) return null
@@ -34,7 +47,16 @@ function matchPort(t: string): Intent | null {
 }
 
 const ORDINALS: Record<string, number> = {
-  첫: 1, 한: 1, 두: 2, 둘: 2, 세: 3, 셋: 3, 네: 4, 넷: 4, 다섯: 5, 여섯: 6
+  첫: 1,
+  한: 1,
+  두: 2,
+  둘: 2,
+  세: 3,
+  셋: 3,
+  네: 4,
+  넷: 4,
+  다섯: 5,
+  여섯: 6
 }
 const CHOICE = /^(\S+?)\s*번(?:\s*째)?(?:\s*(?:거|꺼|걸로|껄로|으로|로|요|이요|할게|해줘))?$/
 
@@ -53,6 +75,8 @@ export function matchIntent(text: string): Intent | null {
 
   if (YES.test(t)) return { kind: 'confirm', yes: true }
   if (NO.test(t)) return { kind: 'confirm', yes: false }
+  if (MISHEARD.test(t)) return { kind: 'misheard' }
+  if (LEARNING_STATS.test(t)) return { kind: 'learningStats' }
 
   const choice = matchChoice(t)
   if (choice) return choice
@@ -74,11 +98,24 @@ export function matchIntent(text: string): Intent | null {
     }
   }
 
+  // Before the server-log rule: "테스트 로그"/"빌드 로그" is the task run's log, not the server's.
+  const testLogs = t.match(/^(?:(.*?)\s*)(?:테스트|빌드)\s*로그/)
+  if (testLogs) return withProject('showTestLogs', testLogs[1])
+  const stopTests = t.match(/^(?:(.*?)\s*)(?:테스트|빌드)\s*(멈|중지|그만|꺼)/)
+  if (stopTests) return withProject('stopTests', stopTests[1])
+  const runTests = t.match(/^(?:(.*?)\s*)테스트\s*(돌려|해|실행|시작)/)
+  if (runTests) return withProject('runTests', runTests[1])
+  // Before launchApp, which would read "빌드 실행해줘" as an app called 빌드.
+  const build = t.match(/^(?:(.*?)\s*)빌드\s*(해|돌려|실행)/)
+  if (build) return withProject('runBuild', build[1])
+
   const logs = t.match(/^(?:(.*?)\s+)?로그(?:\s*(?:보여|보기|확인|줘|열어)|$)/)
   if (logs) return withProject('showLogs', logs[1]?.replace(/\s*서버$/, ''))
 
   const project = t.match(/^(?:(.+?)\s+)?프로젝트\s*열/)
   if (project) return withProject('openProject', project[1])
+
+  if (/^(클로드|claude)\s*(보여|열어|띄워)/i.test(t)) return { kind: 'showClaude' }
 
   const app = t.match(/^(.+?)\s*(켜|실행)/)
   if (app) return { kind: 'launchApp', app: app[1] }

@@ -12,6 +12,6 @@ export async function openProjectTool(exec: Exec, project: Project): Promise<Too
     }
   }
   const r = await exec('cmd.exe', ['/c', 'code', project.path])
-  const text = r.code === 0 ? `${project.name} 열었어요` : 'VS Code를 열지 못했어요'
-  return { present: { kind: 'bubble', text } }
+  if (r.code !== 0) return { present: { kind: 'bubble', text: 'VS Code를 열지 못했어요' } }
+  return { present: { kind: 'bubble', text: `${project.name} 열었어요` }, ok: true }
 }

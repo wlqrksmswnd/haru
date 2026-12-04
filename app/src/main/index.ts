@@ -1,24 +1,44 @@
 import {
   app,
   BrowserWindow,
+  clipboard,
   dialog,
   globalShortcut,
   ipcMain,
   Menu,
   net,
   protocol,
+  shell,
   Tray
 } from 'electron'
 import fs from 'node:fs'
 import path from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { electronApp, optimizer } from '@electron-toolkit/utils'
+import Anthropic from '@anthropic-ai/sdk'
 import icon from '../../resources/icon.png?asset'
+import { createClaudeInterpreter } from './ai/claudeInterpreter'
+import type { AiContext } from './ai/types'
 import { matchIntent } from './commands/matcher'
-import { isActionId, type Presentation } from './commands/types'
+import { HOLD_MS, isActionId, type Presentation } from './commands/types'
+import { claudeEventText, type ClaudeEvent } from './claude/events'
+import {
+  defaultClaudeSettingsPath,
+  hasHaruHooks,
+  readClaudeSettings,
+  withHaruHooks,
+  withoutHaruHooks,
+  writeClaudeSettings
+} from './claude/hookSettings'
+import { newToken, startNotifyServer, type NotifyServer } from './claude/notifyServer'
+import { isClaudeInFront, showClaudeTool } from './claude/window'
 import { foreground } from './context/foreground'
 import { registerHotkey } from './hotkey'
-import { listProjects, resolveProject } from './context/projects'
+import { listProjects, normalizeAlias, resolveProject } from './context/projects'
+import { RecentProjects, SAMPLE_MS } from './context/recentProjects'
+import { buildCandidates } from './learn/candidates'
+import { HistoryLog } from './learn/history'
+import { PhraseBook } from './learn/phrases'
 import { Orchestrator, type HaruState } from './orchestrator'
 import { createOverlayWindow, initialLayout, OverlayMover } from './overlayWindow'
 import { realExec } from './shell'
@@ -30,9 +50,10 @@ import {
   type Config,
   type Memory
 } from './store/jsonStore'
-import { launchAppTool } from './tools/apps'
+import { APP_ALIASES, launchAppTool, listShortcutNames } from './tools/apps'
 import { DevServerManager, realSpawner } from './tools/devServer'
-import { checkPortTool, killPortTool } from './tools/ports'
+import { checkPortTool, killPortTool, type PortContext } from './tools/ports'
+import { TaskRunner } from './tools/taskRunner'
 import { openProjectTool } from './tools/vscode'
 import { routeTranscript } from './voice/transcriptRoute'
 import {
@@ -55,10 +76,24 @@ protocol.registerSchemesAsPrivileged([
 let overlay: BrowserWindow | null = null
 let tray: Tray | null = null
 let servers: DevServerManager | null = null
+let tasks: TaskRunner | null = null
 let voice: VoiceClient | null = null
 let orchestrator: Orchestrator | null = null
+let notifyServer: NotifyServer | null = null
+/** The front-window sampling for "recently viewed project"; stopped on quit. */
+let recentTimer: NodeJS.Timeout | null = null
+let quitting = false
 
 const bubble = (text: string): Presentation => ({ kind: 'bubble', text })
+/** Walking the Start Menu on every AI call is slow; shortcuts rarely change. */
+const SHORTCUT_NAMES_TTL_MS = 60_000
+/** Most used first; names used equally keep their order. */
+function byUse(names: string[], uses: Map<string, number>): string[] {
+  return names
+    .map((name, i) => ({ name, i, n: uses.get(name) ?? 0 }))
+    .sort((a, b) => b.n - a.n || a.i - b.i)
+    .map((x) => x.name)
+}
 const VOICE_GAVE_UP = "음성 인식을 켤 수 없어요. 트레이에서 '음성 다시 켜기'를 눌러 주세요"
 
 /** Send to the overlay, waiting for the page if it is still loading. */
@@ -73,6 +108,12 @@ const present = (p: Presentation): void => send('haru:present', p)
 /** Everything shown goes through the orchestrator so a replaced confirm card is also cancelled. */
 const notify = (p: Presentation): void => (orchestrator ? orchestrator.notify(p) : present(p))
 const setState = (s: HaruState): void => send('haru:state', s)
+/** Notices nobody asked for: they wait while a confirm/choice card waits for its answer. */
+const notifyWhenFree = (p: Presentation): void =>
+  orchestrator ? orchestrator.notifyWhenFree(p) : present(p)
+/** First choice for the Claude Code notice endpoint; a busy port moves to the next free one. */
+const NOTIFY_PORT = 47615
+const SETTINGS_UNREADABLE = 'Claude Code 설정 파일을 읽지 못했어요'
 
 function sendCharacter(config: JsonStore<Config>): void {
   const file = config.get().characterImage
@@ -137,11 +178,73 @@ function start(): void {
       })
       voice?.setWake({ ...wakeSettings(), enabled: on })
       refreshTray()
+    },
+    claudeNotifyEnabled: () => {
+      const r = readClaudeSettings(claudeSettings)
+      return r.ok && hasHaruHooks(r.settings)
+    },
+    onToggleClaudeNotify: (on) => {
+      setClaudeHooks(on)
+      refreshTray()
     }
   }
   const refreshTray = (): void => tray?.setContextMenu(buildTrayMenu(trayItems))
-  tray = createTray(trayItems)
   const memory = new JsonStore<Memory>(path.join(userData, 'memory.json'), DEFAULT_MEMORY)
+
+  // ── Claude Code notices: hooks in the user's ~/.claude/settings.json post to Haru. ──
+  const claudeSettings = defaultClaudeSettingsPath(app.getPath('home'))
+  if (!memory.get().claudeNotify) {
+    memory.update((m) => {
+      m.claudeNotify = { token: newToken(), port: NOTIFY_PORT }
+    })
+  }
+  /** Turns Haru's hooks on or off; only Haru's own hooks change. False when nothing changed. */
+  const setClaudeHooks = (on: boolean): boolean => {
+    const r = readClaudeSettings(claudeSettings)
+    if (!r.ok) {
+      notify(bubble(SETTINGS_UNREADABLE))
+      return false
+    }
+    const cn = memory.get().claudeNotify
+    if (on && !cn) return false
+    try {
+      writeClaudeSettings(
+        claudeSettings,
+        on && cn ? withHaruHooks(r.settings, cn.port, cn.token) : withoutHaruHooks(r.settings)
+      )
+      return true
+    } catch (e) {
+      console.error('[haru] writing Claude Code settings failed:', e)
+      notify(bubble('Claude Code 설정 파일을 고치지 못했어요'))
+      return false
+    }
+  }
+  const onClaudeEvent = (e: ClaudeEvent): void => {
+    void foreground().then((fg) => {
+      if (isClaudeInFront(fg)) return // already looking at it
+      notifyWhenFree({
+        kind: 'bubble',
+        text: claudeEventText(e),
+        holdMs: HOLD_MS,
+        onClick: 'showClaude'
+      })
+    })
+  }
+  const cn = memory.get().claudeNotify
+  if (cn) {
+    startNotifyServer({ token: cn.token, port: cn.port, onEvent: onClaudeEvent })
+      .then((srv) => {
+        notifyServer = srv
+        if (srv.port === cn.port) return
+        // The usual port was busy: remember the new one and point existing hooks at it.
+        memory.update((m) => {
+          m.claudeNotify = { token: cn.token, port: srv.port }
+        })
+        if (trayItems.claudeNotifyEnabled()) setClaudeHooks(true)
+      })
+      .catch((e) => console.error('[haru] Claude Code notice endpoint failed to start:', e))
+  }
+  tray = createTray(trayItems)
 
   protocol.handle(CHARACTER_SCHEME, () => {
     const file = config.get().characterImage
@@ -170,27 +273,110 @@ function start(): void {
   })
 
   const exec = realExec
-  servers = new DevServerManager(realSpawner, exec, memory, notify, (dir) =>
+  // SDK default credentials (ANTHROPIC_API_KEY, or an `ant auth login` profile). Never stored
+  // by Haru. A constructor that finds no key throws, which the interpreter reports as noKey.
+  const interpreter = createClaudeInterpreter(() => new Anthropic())
+  // Phrase learning: templates in memory.json, the history next to it (this PC only).
+  const phrases = new PhraseBook(memory)
+  const history = new HistoryLog(path.join(app.getPath('userData'), 'history.jsonl'))
+  let shortcutNames: { names: string[]; at: number } | null = null
+  const appNames = async (): Promise<string[]> => {
+    if (!shortcutNames || Date.now() - shortcutNames.at >= SHORTCUT_NAMES_TTL_MS) {
+      shortcutNames = { names: await listShortcutNames(config.get().shortcutDirs), at: Date.now() }
+    }
+    return shortcutNames.names
+  }
+  const projectNames = (): string[] => listProjects(config.get().projectRoots).map((p) => p.name)
+  // Names only, as before; the ones used most come first so the AI picks them more easily.
+  const aiContext = async (): Promise<AiContext> => {
+    const used = history.frequency()
+    return {
+      apps: byUse(await appNames(), used.apps),
+      projects: byUse(projectNames(), used.projects)
+    }
+  }
+  const candidates = async (text: string) => {
+    const used = history.frequency()
+    const m = memory.get()
+    return buildCandidates(text, {
+      projects: [...byUse(projectNames(), used.projects), ...Object.keys(m.projectAliases)],
+      apps: [...(await appNames()), ...Object.keys(APP_ALIASES), ...Object.keys(m.appAliases)],
+      kinds: used.kinds
+    })
+  }
+  // "서버 켜줘" with no name: the project the user has been looking at in VS Code lately.
+  const recent = new RecentProjects()
+  const sampleFront = (): void => {
+    recentTimer = null
+    void foreground()
+      .then((fg) => recent.sample(fg, Date.now()))
+      .catch(() => {})
+      .finally(() => {
+        // Chained, not setInterval: a slow PowerShell start must not stack calls.
+        if (!quitting) recentTimer = setTimeout(sampleFront, SAMPLE_MS)
+      })
+  }
+  recentTimer = setTimeout(sampleFront, SAMPLE_MS)
+  const devServers = new DevServerManager(realSpawner, exec, memory, notify, (dir) =>
     JSON.parse(fs.readFileSync(path.join(dir, 'package.json'), 'utf8'))
   )
+  servers = devServers
+  /** Who owns a port: Haru's own servers first, then the known project folders. */
+  const portContext = (): PortContext => ({
+    owned: devServers.ownedPids(),
+    projects: listProjects(config.get().projectRoots)
+  })
+  // Results come unasked, possibly while a confirm card waits: they wait for it (notifyWhenFree).
+  const taskRunner = new TaskRunner(realSpawner, exec, memory, notifyWhenFree)
+  tasks = taskRunner
   const orch = new Orchestrator({
     match: matchIntent,
-    launchApp: (name) => launchAppTool(exec, name, config.get().shortcutDirs),
-    checkPort: (port) => checkPortTool(exec, port),
-    killPort: (port) => killPortTool(exec, port),
+    launchApp: (name) =>
+      launchAppTool(exec, name, config.get().shortcutDirs, memory.get().appAliases),
+    checkPort: (port) => checkPortTool(exec, port, portContext),
+    killPort: (port) => killPortTool(exec, port, portContext, (p) => devServers.stop(p)),
     resolveProject: async (spoken) =>
       resolveProject(
         spoken,
         await foreground(),
         memory.get().lastProject,
-        listProjects(config.get().projectRoots)
+        listProjects(config.get().projectRoots),
+        memory.get().projectAliases,
+        recent.mostViewed(Date.now())
       ),
     openProject: (p) => openProjectTool(exec, p),
-    servers,
+    servers: devServers,
+    tasks: taskRunner,
+    ai: { interpreter, context: aiContext },
+    learning: {
+      match: (text) => phrases.match(text),
+      learn: (text, intent, spokenName) => phrases.learn(text, intent, spokenName),
+      used: (key) => phrases.used(key),
+      forget: (key) => phrases.forget(key),
+      candidates,
+      record: (e) => history.record(e),
+      stats: () => ({ phrases: phrases.count(), noAiRate: history.noAiRate(7) })
+    },
     rememberProject: (p) =>
       memory.update((m) => {
         m.lastProject = p.path
       }),
+    learnAlias: (kind, spoken, target) =>
+      memory.update((m) => {
+        const aliases = kind === 'app' ? m.appAliases : m.projectAliases
+        aliases[normalizeAlias(spoken)] = target
+      }),
+    copy: (text) => clipboard.writeText(text),
+    openUrl: (url) => {
+      // The orchestrator only passes http(s) source links; checked again before leaving Haru.
+      try {
+        const { protocol } = new URL(url)
+        if (protocol === 'http:' || protocol === 'https:') void shell.openExternal(url)
+      } catch {
+        // not a URL: ignore
+      }
+    },
+    showClaude: () => showClaudeTool(exec),
     present,
     setState
   })
@@ -210,16 +396,19 @@ function start(): void {
         return setState('listening')
       case 'transcript': {
         setState('idle')
-        const route = routeTranscript(e.text, e.source)
+        const route = routeTranscript(e.text, e.source, (t) => phrases.match(t).length > 0)
         if (route.kind === 'ignore') {
           console.log(`[haru] wake ignored: ${route.reason} ${e.text}`)
           return
         }
-        orch.handleTranscript(route.text).catch((err) => console.error('[haru]', err))
+        orch
+          .handleTranscript(route.text, { ai: route.ai, source: e.source })
+          .catch((err) => console.error('[haru]', err))
         return
       }
       case 'wakeStatus':
-        if (e.state === 'unavailable') console.log(`[haru] wake word unavailable: ${e.reason ?? ''}`)
+        if (e.state === 'unavailable')
+          console.log(`[haru] wake word unavailable: ${e.reason ?? ''}`)
         return refreshTray()
       case 'error':
         notify(bubble(`음성 인식에 문제가 생겼어요: ${e.message}`))
@@ -283,6 +472,9 @@ type TrayItems = {
   wakeEnabled: () => boolean
   wakeState: () => WakeState
   onToggleWake: (on: boolean) => void
+  /** Whether Haru's hooks are in ~/.claude/settings.json (read from the file each time). */
+  claudeNotifyEnabled: () => boolean
+  onToggleClaudeNotify: (on: boolean) => void
 }
 
 /** Rebuilt on wakeStatus so the wake checkbox follows the voice service. */
@@ -299,6 +491,12 @@ function buildTrayMenu(items?: TrayItems): Menu {
             enabled: !unavailable,
             checked: items.wakeEnabled(),
             click: (item: Electron.MenuItem) => items.onToggleWake(item.checked)
+          },
+          {
+            type: 'checkbox' as const,
+            label: 'Claude Code 알림',
+            checked: items.claudeNotifyEnabled(),
+            click: (item: Electron.MenuItem) => items.onToggleClaudeNotify(item.checked)
           },
           { type: 'separator' as const }
         ]
@@ -335,6 +533,8 @@ app.on('before-quit', (e) => {
   e.preventDefault()
   if (cleanup === 'running') return
   cleanup = 'running'
+  quitting = true
+  if (recentTimer) clearTimeout(recentTimer)
   // A hung taskkill must not keep Haru from quitting.
   let timer: NodeJS.Timeout | undefined
   const timeout = new Promise<void>((resolve) => {
@@ -343,10 +543,11 @@ app.on('before-quit', (e) => {
       resolve()
     }, QUIT_TIMEOUT_MS)
   })
-  const stopped = Promise.race([servers ? servers.stopAll() : Promise.resolve(), timeout])
+  const stopped = Promise.race([Promise.all([servers?.stopAll(), tasks?.stopAll()]), timeout])
   void stopped.finally(() => {
     clearTimeout(timer)
     voice?.dispose()
+    void notifyServer?.close()
     cleanup = 'done'
     app.quit()
   })
