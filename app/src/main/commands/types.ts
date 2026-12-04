@@ -15,21 +15,41 @@ export type CardRow = { label: string; value: string }
  * Card buttons: yes/no, `pick:<i>` for the i-th (0-based) choice, and on an AI answer card
  * `copy` (answer's command to the clipboard) and `open:<i>` (open the i-th source, at most 3).
  */
-export type ActionId = 'yes' | 'no' | 'copy' | `pick:${number}` | `open:${number}`
+export type ActionId =
+  | 'yes'
+  | 'no'
+  | 'copy'
+  /** A Claude Code notice bubble: bring the Claude app window to the front. */
+  | 'showClaude'
+  | `pick:${number}`
+  | `open:${number}`
 export const pickId = (i: number): ActionId => `pick:${i}`
 export function isActionId(v: unknown): v is ActionId {
   return (
     v === 'yes' ||
     v === 'no' ||
     v === 'copy' ||
+    v === 'showClaude' ||
     (typeof v === 'string' && (/^pick:\d{1,2}$/.test(v) || /^open:\d$/.test(v)))
   )
 }
 export type Presentation =
-  | { kind: 'bubble'; text: string }
-  | { kind: 'card'; title: string; rows: CardRow[]; actions?: { id: ActionId; label: string }[] }
+  /**
+   * `holdMs`: stay this long instead of the usual few seconds (a click closes it).
+   * `onClick`: a click sends this action, then closes the bubble.
+   */
+  | { kind: 'bubble'; text: string; holdMs?: number; onClick?: ActionId }
+  | {
+      kind: 'card'
+      title: string
+      rows: CardRow[]
+      actions?: { id: ActionId; label: string }[]
+      holdMs?: number
+    }
   /** Dev-server output shown in the overlay's log panel. */
   | { kind: 'log'; title: string; lines: string[]; running: boolean }
+/** Notices and build/test results that arrive while the user may be away stay up to 10 minutes. */
+export const HOLD_MS = 600_000
 /** A confirmation must be answered within this time; the renderer hides the card after the same. */
 export const CONFIRM_TTL_MS = 30_000
 /**

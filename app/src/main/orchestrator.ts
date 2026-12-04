@@ -29,13 +29,19 @@ export type Deps = {
   learnAlias: (kind: AliasKind, spoken: string, target: string) => void
   copy: (text: string) => void
   openUrl: (url: string) => void
+  /** Brings the Claude app window to the front (a Claude Code notice was clicked). */
+  showClaude: () => Promise<ToolOutcome>
   present: (p: Presentation) => void
   setState: (s: HaruState) => void
   now?: () => number
+  /** Timer for deferred notices; setTimeout by default. */
+  schedule?: (fn: () => void, ms: number) => void
 }
 
 const bubble = (text: string): Presentation => ({ kind: 'bubble', text })
 const NO_KEY = 'AI 키가 없어서 이 말은 못 알아들어요 (ANTHROPIC_API_KEY)'
+/** A deferred notice shows this long after the card it waited for was answered. */
+export const FLUSH_DELAY_MS = 5_000
 /** Answers longer than this, with sources, or with a command go on a card. */
 const ANSWER_BUBBLE_MAX = 40
 
@@ -79,6 +85,8 @@ export class Orchestrator {
   private lastAi: LastAi | null = null
   private lastAnswer: LastAnswer | null = null
   private noKeyNoticed = false
+  /** A notice waiting for the pending card to finish; only the latest is kept. */
+  private deferred: Presentation | null = null
 
   constructor(private readonly deps: Deps) {}
 
@@ -93,6 +101,47 @@ export class Orchestrator {
     if (this.lastAi && p !== this.lastAi.shown) this.lastAi = null
     if (this.lastAnswer && p !== this.lastAnswer.shown) this.lastAnswer = null
     this.deps.present(p)
+    // Whatever ended the pending card (answer, choice, new command) has just been shown:
+    // the waiting notice follows a little later so that result can be read first.
+    if (this.deferred && !this.pending) this.schedule(() => this.flushDeferred(), FLUSH_DELAY_MS)
+  }
+
+  /**
+   * For notices nobody asked for (Claude Code, finished tests): a confirm or choice card
+   * waiting for an answer is never replaced, so its action is not silently cancelled. The
+   * notice shows after the card is answered or expires; of several, only the latest.
+   */
+  notifyWhenFree(p: Presentation): void {
+    if (this.isFree()) {
+      this.deferred = null
+      return this.notify(p)
+    }
+    this.deferred = p
+    this.scheduleAtExpiry()
+  }
+
+  private isFree(): boolean {
+    return !this.pending || this.now() - this.pending.at >= CONFIRM_TTL_MS
+  }
+
+  private scheduleAtExpiry(): void {
+    if (!this.pending) return
+    const left = Math.max(0, this.pending.at + CONFIRM_TTL_MS - this.now())
+    this.schedule(() => this.flushDeferred(), left)
+  }
+
+  /** Every scheduled callback ends here; stale ones find nothing to do. */
+  private flushDeferred(): void {
+    const p = this.deferred
+    if (!p) return
+    if (!this.isFree()) return this.scheduleAtExpiry() // a newer card came up meanwhile
+    this.deferred = null
+    this.notify(p)
+  }
+
+  private schedule(fn: () => void, ms: number): void {
+    if (this.deps.schedule) this.deps.schedule(fn, ms)
+    else setTimeout(fn, ms)
   }
 
   /** `ai: false` for speech that may be a false wake: rules only, never an AI call. */
@@ -137,6 +186,7 @@ export class Orchestrator {
 
   async handleAction(id: ActionId): Promise<void> {
     if (id === 'copy') return this.copyAnswer()
+    if (id === 'showClaude') return this.guarded(async () => this.show(await this.deps.showClaude()))
     if (id.startsWith('open:')) return this.openSource(Number(id.slice(5)))
     if (id.startsWith('pick:')) await this.choose(Number(id.slice(5)))
     else await this.answer(id === 'yes')

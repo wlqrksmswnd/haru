@@ -9,3 +9,8 @@ test('isActionId accepts copy and open:0, rejects open:x', () => {
     expect(isActionId(bad)).toBe(false)
   }
 })
+
+test('isActionId accepts showClaude', () => {
+  expect(isActionId('showClaude')).toBe(true)
+  expect(isActionId('showclaude')).toBe(false)
+})

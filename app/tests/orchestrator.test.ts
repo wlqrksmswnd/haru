@@ -27,6 +27,7 @@ function setup(over: Partial<Deps> = {}, intent: Intent | null = null) {
     learnAlias: vi.fn(),
     copy: vi.fn(),
     openUrl: vi.fn(),
+    showClaude: ok('shown'),
     present: (p) => presented.push(p),
     setState: (s) => states.push(s),
     ...over
@@ -657,4 +658,93 @@ test('lastAi dropped when another presentation appears', async () => {
   orch.notify(bubble('서버가 꺼졌어요'))
   await orch.handleTranscript('아니, 크롬')
   expect(interpret).toHaveBeenCalledTimes(2)
+})
+
+// ── notifyWhenFree: notices wait for a pending confirm/choice card ──
+
+function deferSetup() {
+  let t = 0
+  const timers: { fn: () => void; ms: number }[] = []
+  const s = killSetup()
+  const orch = new Orchestrator({
+    ...s.deps,
+    now: () => t,
+    schedule: (fn, ms) => void timers.push({ fn, ms })
+  })
+  const runTimers = (): void => {
+    const due = timers.splice(0)
+    due.forEach((d) => d.fn())
+  }
+  return { ...s, orch, timers, runTimers, advance: (ms: number) => (t += ms) }
+}
+const notice: Presentation = { kind: 'bubble', text: 'blog: Claude Code 작업 끝났어요', holdMs: 600_000 }
+
+test('notifyWhenFree shows at once when nothing is pending', () => {
+  const { orch, presented } = deferSetup()
+  orch.notifyWhenFree(notice)
+  expect(presented).toEqual([notice])
+})
+
+test('deferred notice waits for pending confirm', async () => {
+  const { orch, presented, run, prompt, deps, timers, runTimers } = deferSetup()
+  vi.mocked(deps.match).mockReturnValueOnce({ kind: 'killPort', port: 3000 })
+  await orch.handleTranscript('3000 포트 꺼줘')
+  orch.notifyWhenFree(notice)
+  expect(presented).toEqual([prompt]) // the card stays
+  vi.mocked(deps.match).mockReturnValueOnce({ kind: 'confirm', yes: true })
+  await orch.handleTranscript('응')
+  expect(run).toHaveBeenCalledTimes(1) // the confirm was still alive
+  expect(presented).toEqual([prompt, bubble('종료했어요')])
+  expect(timers.some((x) => x.ms === 5_000)).toBe(true)
+  runTimers()
+  expect(presented).toEqual([prompt, bubble('종료했어요'), notice])
+  runTimers() // further callbacks do nothing
+  expect(presented).toHaveLength(3)
+})
+
+test('only the latest deferred notice is shown', async () => {
+  const { orch, presented, deps, runTimers } = deferSetup()
+  vi.mocked(deps.match).mockReturnValueOnce({ kind: 'killPort', port: 3000 })
+  await orch.handleTranscript('3000 포트 꺼줘')
+  const second: Presentation = { kind: 'bubble', text: 'second' }
+  orch.notifyWhenFree(notice)
+  orch.notifyWhenFree(second)
+  await orch.handleAction('no')
+  runTimers()
+  expect(presented.slice(1)).toEqual([bubble('취소했어요'), second])
+})
+
+test('deferred notice shows when the confirm times out', async () => {
+  const { orch, presented, prompt, deps, timers, runTimers, advance } = deferSetup()
+  vi.mocked(deps.match).mockReturnValueOnce({ kind: 'killPort', port: 3000 })
+  await orch.handleTranscript('3000 포트 꺼줘')
+  advance(10_000)
+  orch.notifyWhenFree(notice)
+  expect(timers.map((x) => x.ms)).toContain(20_000) // until the confirm expires
+  advance(20_000)
+  runTimers()
+  expect(presented).toEqual([prompt, notice])
+})
+
+test('a deferred notice is deferred again when a new card is pending at flush time', async () => {
+  const { orch, presented, prompt, deps, runTimers } = deferSetup()
+  vi.mocked(deps.match).mockReturnValueOnce({ kind: 'killPort', port: 3000 })
+  await orch.handleTranscript('3000 포트 꺼줘')
+  orch.notifyWhenFree(notice)
+  await orch.handleAction('no') // flush scheduled
+  vi.mocked(deps.match).mockReturnValueOnce({ kind: 'killPort', port: 3000 })
+  await orch.handleTranscript('3000 포트 꺼줘') // a new card before the flush
+  runTimers()
+  expect(presented.at(-1)).toEqual(prompt)
+  await orch.handleAction('no')
+  runTimers()
+  expect(presented.at(-1)).toEqual(notice)
+})
+
+test('showClaude action presents the tool outcome', async () => {
+  const showClaude = vi.fn(async (): Promise<ToolOutcome> => ({ present: bubble('Claude 열었어요') }))
+  const { orch, presented } = setup({ showClaude })
+  await orch.handleAction('showClaude')
+  expect(showClaude).toHaveBeenCalledTimes(1)
+  expect(presented).toEqual([bubble('Claude 열었어요')])
 })

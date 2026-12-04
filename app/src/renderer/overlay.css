@@ -55,6 +55,10 @@ body {
   overflow-wrap: anywhere;
 }
 
+.bubble.clickable {
+  cursor: pointer;
+}
+
 .bubble::after {
   content: '';
   position: absolute;

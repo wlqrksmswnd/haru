@@ -229,6 +229,7 @@ function start(): void {
         // not a URL: ignore
       }
     },
+    showClaude: async () => ({ present: bubble('아직 준비 중이에요') }),
     present,
     setState
   })
