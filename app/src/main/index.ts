@@ -48,7 +48,7 @@ import {
 } from './store/jsonStore'
 import { launchAppTool, listShortcutNames } from './tools/apps'
 import { DevServerManager, realSpawner } from './tools/devServer'
-import { checkPortTool, killPortTool } from './tools/ports'
+import { checkPortTool, killPortTool, type PortContext } from './tools/ports'
 import { TaskRunner } from './tools/taskRunner'
 import { openProjectTool } from './tools/vscode'
 import { routeTranscript } from './voice/transcriptRoute'
@@ -272,9 +272,15 @@ function start(): void {
       projects: listProjects(config.get().projectRoots).map((p) => p.name)
     }
   }
-  servers = new DevServerManager(realSpawner, exec, memory, notify, (dir) =>
+  const devServers = new DevServerManager(realSpawner, exec, memory, notify, (dir) =>
     JSON.parse(fs.readFileSync(path.join(dir, 'package.json'), 'utf8'))
   )
+  servers = devServers
+  /** Who owns a port: Haru's own servers first, then the known project folders. */
+  const portContext = (): PortContext => ({
+    owned: devServers.ownedPids(),
+    projects: listProjects(config.get().projectRoots)
+  })
   // Results come unasked, possibly while a confirm card waits: they wait for it (notifyWhenFree).
   const taskRunner = new TaskRunner(realSpawner, exec, memory, notifyWhenFree)
   tasks = taskRunner
@@ -282,8 +288,8 @@ function start(): void {
     match: matchIntent,
     launchApp: (name) =>
       launchAppTool(exec, name, config.get().shortcutDirs, memory.get().appAliases),
-    checkPort: (port) => checkPortTool(exec, port),
-    killPort: (port) => killPortTool(exec, port),
+    checkPort: (port) => checkPortTool(exec, port, portContext),
+    killPort: (port) => killPortTool(exec, port, portContext, (p) => devServers.stop(p)),
     resolveProject: async (spoken) =>
       resolveProject(
         spoken,
@@ -293,7 +299,7 @@ function start(): void {
         memory.get().projectAliases
       ),
     openProject: (p) => openProjectTool(exec, p),
-    servers,
+    servers: devServers,
     tasks: taskRunner,
     ai: { interpreter, context: aiContext },
     rememberProject: (p) =>
