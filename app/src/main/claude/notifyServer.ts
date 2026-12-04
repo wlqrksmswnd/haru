@@ -2,7 +2,8 @@ import crypto from 'node:crypto'
 import http from 'node:http'
 import { parseClaudeEvent, type ClaudeEvent } from './events'
 
-const MAX_BODY = 64 * 1024
+/** Stop input may carry the last answer; generous, but bounded. */
+const MAX_BODY = 1024 * 1024
 const stripBom = (s: string): string => (s.charCodeAt(0) === 0xfeff ? s.slice(1) : s)
 
 export const newToken = (): string => crypto.randomBytes(24).toString('hex')

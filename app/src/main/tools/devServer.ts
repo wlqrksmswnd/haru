@@ -1,4 +1,4 @@
-import { spawn } from 'node:child_process'
+import { spawn, type ChildProcess } from 'node:child_process'
 import path from 'node:path'
 import readline from 'node:readline'
 import type { Exec } from '../shell'
@@ -64,6 +64,15 @@ export const realSpawner: Spawner = (cmd, cwd, env) => {
     windowsHide: true,
     ...(env ? { env: { ...process.env, ...env } } : {})
   })
+  return wrapChild(child)
+}
+
+/**
+ * Lines from stdout/stderr and one exit report. The exit is reported on 'close', after the
+ * output streams have ended: on 'exit' the last lines (a test run's summary) may still be
+ * on their way.
+ */
+export function wrapChild(child: ChildProcess): ChildLike {
   const lineCbs: ((l: string) => void)[] = []
   const exitCbs: ((code: number | null) => void)[] = []
   let exited = false
@@ -77,8 +86,9 @@ export const realSpawner: Spawner = (cmd, cwd, env) => {
     console.error(`[haru] dev server spawn error: ${err.message}`)
     reportExit(null)
   })
-  child.on('exit', (code) => reportExit(code))
+  child.on('close', (code) => reportExit(code))
   for (const stream of [child.stdout, child.stderr]) {
+    if (!stream) continue
     readline.createInterface({ input: stream }).on('line', (l) => lineCbs.forEach((cb) => cb(l)))
   }
   return {

@@ -66,6 +66,14 @@ test('pytest without venv uses python', () => {
   expect(findParts(project())).toEqual([{ label: 'Haru', dir: root, pytest: { python: 'python' } }])
 })
 
+test('a tests/ folder alone does not make an npm project a pytest part', () => {
+  write('package.json', pkg({ build: 'x' }))
+  write('tests/a.test.js')
+  expect(findParts(project())).toEqual([
+    { label: 'Haru', dir: root, npm: { scripts: { build: 'x' } } }
+  ])
+})
+
 test('a folder can be both npm and pytest', () => {
   write('package.json', pkg({ build: 'x' }))
   write('pytest.ini')

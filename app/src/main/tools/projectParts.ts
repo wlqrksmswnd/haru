@@ -50,16 +50,17 @@ function npmScripts(dir: string): Record<string, string> | null {
   }
 }
 
-function pytestPython(dir: string): string | null {
+/** A bare `tests/` folder counts only outside npm projects, where it is usually JavaScript. */
+function pytestPython(dir: string, isNpm: boolean): string | null {
   const has = (name: string): boolean => fs.existsSync(path.join(dir, name))
-  if (!has('pyproject.toml') && !has('pytest.ini') && !has('tests')) return null
+  if (!has('pyproject.toml') && !has('pytest.ini') && (isNpm || !has('tests'))) return null
   const venv = path.join(dir, '.venv', 'Scripts', 'python.exe')
   return fs.existsSync(venv) ? venv : 'python'
 }
 
 function partOf(label: string, dir: string): Part | null {
   const scripts = npmScripts(dir)
-  const python = pytestPython(dir)
+  const python = pytestPython(dir, scripts !== null)
   if (!scripts && !python) return null
   return {
     label,

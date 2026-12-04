@@ -83,14 +83,21 @@ test('GET → 405', async () => {
   expect(await request(s.port, { method: 'GET', headers: { 'X-Haru-Token': 'tok' } })).toBe(405)
 })
 
-test('body over 64KB → 413, no event', async () => {
+test('body over 1MB → 413, no event', async () => {
   const s = await start()
-  const big = JSON.stringify({ cwd: 'C:\\p\\blog', pad: 'x'.repeat(70_000) })
+  const big = JSON.stringify({ cwd: 'C:\\p\\blog', pad: 'x'.repeat(1_100_000) })
   const code = await request(s.port, { headers: { 'X-Haru-Token': 'tok' }, body: big }).catch(
     () => 413 // the server may cut the connection while the body is still being sent
   )
   expect(code).toBe(413)
   expect(s.events).toEqual([])
+})
+
+test('a long Stop body (a long last answer) still raises the notice', async () => {
+  const s = await start()
+  const body = JSON.stringify({ cwd: 'C:/p/blog', last_assistant_message: 'x'.repeat(200_000) })
+  expect(await request(s.port, { headers: { 'X-Haru-Token': 'tok' }, body })).toBe(204)
+  expect(s.events).toEqual([{ kind: 'done', project: 'blog' }])
 })
 
 test('busy port moves to the next one', async () => {
