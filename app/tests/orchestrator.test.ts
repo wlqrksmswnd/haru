@@ -1447,3 +1447,23 @@ test('guess that also misses falls through to ai', async () => {
   expect(launchApp.mock.calls.map((c) => c[0])).toEqual(['디코', '디스코', 'Discord'])
   expect(interpret).toHaveBeenCalledTimes(1)
 })
+
+test('a wrong guess can be corrected with "아니, ○○" and the misheard name is learned', async () => {
+  const launchApp = vi.fn(async (app: string): Promise<ToolOutcome> =>
+    ['크롬', '그림판'].includes(app)
+      ? { present: bubble(`${app} 켰어요`), ok: true }
+      : { present: bubble(`'${app}' 바로가기를 못 찾았어요`), miss: true }
+  )
+  const match = vi.fn((): Intent | null => null)
+  match.mockReturnValueOnce({ kind: 'launchApp', app: '그림' })
+  const { orch, presented, deps } = aiSetup([], {
+    launchApp,
+    guessName: vi.fn(async () => '크롬'),
+    match
+  })
+  await orch.handleTranscript('그림 열어줘')
+  expect(presented[0]).toEqual(bubble("크롬 켰어요 · '크롬'으로 알아들었어요"))
+  await orch.handleTranscript('아니, 그림판')
+  expect(launchApp.mock.calls.map((c) => c[0])).toEqual(['그림', '크롬', '그림판'])
+  expect(deps.learnAlias).toHaveBeenCalledWith('app', '그림', '그림판')
+})

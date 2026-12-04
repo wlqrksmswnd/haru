@@ -271,7 +271,8 @@ export class Orchestrator {
         const guessed = allowAsk ? await this.withGuessedName(intent) : null
         if (guessed) {
           this.log(u, 'rule', resultOf(guessed.outcome), guessed.intent)
-          return this.show(guessed.outcome)
+          // "아니, ○○" fixes a wrong guess and teaches the misheard name (as for an AI answer)
+          return this.showCorrectable(guessed.outcome, guessed.kind, guessed.spoken)
         }
         miss = o // a learned phrase or the AI may know the name the rules could not find
       }
@@ -290,22 +291,31 @@ export class Orchestrator {
    */
   private async withGuessedName(
     intent: ExecIntent
-  ): Promise<{ intent: ExecIntent; outcome: ToolOutcome } | null> {
+  ): Promise<{
+    intent: ExecIntent
+    outcome: ToolOutcome
+    kind: AliasKind
+    spoken: string
+  } | null> {
     const guess = this.deps.guessName
     if (!guess) return null
     let retry: ExecIntent | null = null
+    let kind: AliasKind = 'app'
+    let spoken = ''
+    let name = ''
     if (intent.kind === 'launchApp') {
       const g = await guess('app', intent.app)
-      if (g) retry = { ...intent, app: g }
+      if (g) [retry, spoken, name] = [{ ...intent, app: g }, intent.app, g]
     } else if ('project' in intent && typeof intent.project === 'string') {
       const g = await guess('project', intent.project)
-      if (g) retry = { ...intent, project: g } as ExecIntent
+      kind = 'project'
+      if (g) [retry, spoken, name] = [{ ...intent, project: g } as ExecIntent, intent.project, g]
     }
     if (!retry) return null
     const o = await this.run(retry)
     if (isMiss(o)) return null
-    const name = retry.kind === 'launchApp' ? retry.app : (retry as { project: string }).project
-    return { intent: retry, outcome: withNote(o, `'${name}'${euro(name)} 알아들었어요`) }
+    const outcome = withNote(o, `'${name}'${euro(name)} 알아들었어요`)
+    return { intent: retry, outcome, kind, spoken }
   }
 
   /** Neither rules nor anyone else understood: the miss message, or "아직 모르는 명령이에요". */
