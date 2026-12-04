@@ -1059,17 +1059,19 @@ test('candidate leads to confirm card', async () => {
   await orch.handleTranscript('8081 날려')
   await orch.handleAction('pick:1')
   expect(killPort).toHaveBeenCalledWith(8081)
-  expect(presented[1]).toEqual(prompt)
+  expect(presented[1]).toMatchObject({ kind: "card", title: prompt.kind === "card" ? prompt.title : "" })
   expect(learning.learn).toHaveBeenCalledWith('8081 날려', { kind: 'killPort', port: 8081 }, undefined)
   await orch.handleAction('yes')
   expect(run).toHaveBeenCalled()
 })
 
-test('"응" on a candidate card runs the first candidate', async () => {
-  const { orch, deps } = learnSetup([{ kind: 'unknown' }], {}, { candidates: portCandidates })
+test('"응" on a candidate card runs and learns nothing', async () => {
+  const { orch, presented, deps, learning } = learnSetup([{ kind: 'unknown' }], {}, { candidates: portCandidates })
   await orch.handleTranscript('8081 날려')
   await orch.handleAction('yes')
-  expect(deps.checkPort).toHaveBeenCalledWith(8081)
+  expect(deps.checkPort).not.toHaveBeenCalled()
+  expect(learning.learn).not.toHaveBeenCalled()
+  expect(presented[1]).toEqual(bubble('몇 번인지 골라 주세요'))
 })
 
 test('no candidates → miss message or 아직 모르는 명령이에요', async () => {
@@ -1197,7 +1199,9 @@ test('잊을 게 없어요', async () => {
 
 test('learned launchApp can be corrected with 아니, ○○', async () => {
   const { orch, presented, deps } = learnSetup([], { launchApp: launcher() }, {
-    matches: { '크롬 띄워': [{ key: 'app|{} 띄워', intent: { kind: 'launchApp', app: '크롬' } }] }
+    matches: {
+      '크롬 띄워': [{ key: 'app|{} 띄워', intent: { kind: 'launchApp', app: '크롬' }, spoken: '크롬' }]
+    }
   })
   await orch.handleTranscript('크롬 띄워')
   expect(presented[0]).toEqual(bubble('크롬 켰어요'))
@@ -1337,4 +1341,48 @@ test('candidate project command not learned when no project could be found', asy
   await orch.handleTranscript('그거 켜')
   await orch.handleAction('pick:0')
   expect(learning.learn).not.toHaveBeenCalled()
+})
+
+// Fresh-review fixes (2026-12-04)
+
+test('됐어 or 그만 do not forget a learned phrase', async () => {
+  const { orch, presented, deps, learning } = learnSetup([], {}, { matches: learnedCheck })
+  await orch.handleTranscript('3000 뭐야')
+  vi.mocked(deps.match).mockReturnValueOnce({ kind: 'confirm', yes: false })
+  await orch.handleTranscript('됐어')
+  expect(learning.forget).not.toHaveBeenCalled()
+  expect(presented[1]).toEqual(bubble('확인할 게 없어요'))
+})
+
+test('아니야 still forgets a learned phrase', async () => {
+  const { orch, deps, learning } = learnSetup([], {}, { matches: learnedCheck })
+  await orch.handleTranscript('3000 뭐야')
+  vi.mocked(deps.match).mockReturnValueOnce({ kind: 'confirm', yes: false })
+  await orch.handleTranscript('아니야.')
+  expect(learning.forget).toHaveBeenCalledWith('port|{} 뭐야')
+})
+
+test('correcting a fixed-value learned app phrase adds no alias to the real name and forgets it', async () => {
+  const { orch, deps, learning } = learnSetup([], { launchApp: launcher() }, {
+    matches: { '디 코 띄워': [{ key: 'none|디 코 띄워', intent: { kind: 'launchApp', app: 'Discord' } }] }
+  })
+  await orch.handleTranscript('디 코 띄워')
+  await orch.handleTranscript('아니, 크롬')
+  expect(deps.launchApp).toHaveBeenLastCalledWith('크롬')
+  expect(deps.learnAlias).not.toHaveBeenCalled()
+  expect(learning.forget).toHaveBeenCalledWith('none|디 코 띄워')
+})
+
+test('a candidate that leads to a confirm card gets the forget button', async () => {
+  const { killPort, run } = confirmKill()
+  const { orch, presented, deps, learning } = learnSetup([{ kind: 'unknown' }], { killPort }, { candidates: portCandidates })
+  await orch.handleTranscript('8081 날려')
+  await orch.handleAction('pick:1')
+  const card = presented[1]
+  expect(card.kind === 'card' && card.actions?.map((a) => a.id)).toEqual(['yes', 'no', 'forget'])
+  vi.mocked(deps.match).mockReturnValueOnce({ kind: 'misheard' })
+  await orch.handleTranscript('잘못 알아들었어')
+  expect(run).not.toHaveBeenCalled()
+  expect(learning.forget).toHaveBeenCalledWith('learned-key')
+  expect(presented[2]).toEqual(bubble('그 말은 잊을게요'))
 })

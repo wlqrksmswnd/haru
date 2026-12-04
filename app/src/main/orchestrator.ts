@@ -116,6 +116,8 @@ type Pending = {
 type Utterance = { text: string; source: SpeechSource; recorded: boolean }
 
 const FORGOT = '그 말은 잊을게요'
+/** Only a bare "아니" forgets: "됐어", "그만" and the like are no correction. */
+const BARE_NO = /^(아니|아니요|아니야|아니에요|아냐|아뇨)$/
 const FORGET_BUTTON = { id: 'forget', label: '잘못 알아들었어' } as const
 /** The sentence as said, for "'…'를 기억했어요". */
 const said = (text: string): string => text.trim().replace(/[.?!~]+$/, '').trim()
@@ -224,7 +226,10 @@ export class Orchestrator {
     const intent = this.deps.match(text)
     if (intent?.kind === 'confirm') {
       // A bare "아니" with no card up: the learned phrase just used was wrong.
-      if (!intent.yes && !this.pending && this.freshLearned()) return this.forgetLast(source)
+      const bareNo = BARE_NO.test(text.trim().replace(/[.!?~]+$/, '').trim())
+      if (!intent.yes && bareNo && !this.pending && this.freshLearned()) {
+        return this.forgetLast(source)
+      }
       await this.answer(intent.yes, source)
       return
     }
@@ -321,25 +326,27 @@ export class Orchestrator {
   }
 
   private showLearned(o: ToolOutcome, m: LearnedMatch): void {
-    if ('confirm' in o) {
-      // Same card as always, plus a way to say the phrase was misunderstood.
-      const prompt = o.confirm.prompt
-      const withForget: Presentation =
-        prompt.kind === 'card'
-          ? { ...prompt, actions: [...(prompt.actions ?? []), FORGET_BUTTON] }
-          : prompt
-      this.pending = { action: { ...o.confirm, prompt: withForget }, at: this.now(), learnedKey: m.key }
-      return this.notify(withForget)
-    }
+    if ('confirm' in o) return this.showConfirmWithForget(o.confirm, m.key)
     const i = m.intent
     if (i.kind === 'launchApp' || i.kind === 'openProject') {
-      // Correctable like an AI command: "아니, ○○" relearns the name said in the slot.
-      const spoken = i.kind === 'launchApp' ? i.app : i.project
-      this.showCorrectable(o, i.kind === 'launchApp' ? 'app' : 'project', spoken)
+      // Correctable like an AI command: "아니, ○○" relearns the name said in the slot. A fixed
+      // value was never said, so there is no spoken name to make an alias of.
+      this.showCorrectable(o, i.kind === 'launchApp' ? 'app' : 'project', m.spoken)
     } else {
       this.show(o)
     }
     this.lastLearned = { key: m.key, at: this.now(), shown: o.present }
+  }
+
+  /** The usual confirm card, plus a way to say the learned phrase was misunderstood. */
+  private showConfirmWithForget(confirm: PendingAction, key: string): void {
+    const prompt = confirm.prompt
+    const withForget: Presentation =
+      prompt.kind === 'card'
+        ? { ...prompt, actions: [...(prompt.actions ?? []), FORGET_BUTTON] }
+        : prompt
+    this.pending = { action: { ...confirm, prompt: withForget }, at: this.now(), learnedKey: key }
+    this.notify(withForget)
   }
 
   private async viaAi(
@@ -493,7 +500,9 @@ export class Orchestrator {
       ]
     }
     this.log(u, 'none', 'unknown')
-    this.pending = { action: { prompt: card, run: choices[0], choices }, at: this.now() }
+    // "응" says nothing about which one: only a number (or its button) picks.
+    const run = async (): Promise<Presentation> => bubble('몇 번인지 골라 주세요')
+    this.pending = { action: { prompt: card, run, choices }, at: this.now() }
     this.notify(card)
     return true
   }
@@ -557,6 +566,8 @@ export class Orchestrator {
 
   /** "아니, ○○": run the same kind of command on the corrected name, and relearn the alias. */
   private async correct(last: LastAi, name: string, source: SpeechSource): Promise<void> {
+    // A phrase learned with the name fixed in it ran the wrong target: forget it.
+    const fixedLearned = this.freshLearned()?.key.startsWith('none|') ? this.freshLearned() : null
     let o: ToolOutcome
     let target: string
     if (last.kind === 'app') {
@@ -576,6 +587,7 @@ export class Orchestrator {
     if ('present' in o && o.miss) return this.notify(bubble(`'${name}'${eul(name)} 못 찾았어요`))
     const l = this.deps.learning
     if (l) this.safely(() => l.record({ text: null, source, by: 'none', result: 'corrected' }))
+    if (l && fixedLearned) this.safely(() => l.forget(fixedLearned.key))
     const spoken = last.spokenName
     if ('present' in o && o.ok && spoken) {
       this.deps.learnAlias(last.kind, spoken, target)
@@ -654,6 +666,8 @@ export class Orchestrator {
     // A choice may lead to another card (a candidate that needs confirming).
     let o: ToolOutcome = 'kind' in r ? { present: r } : r
     if (key && pending.learnText) o = withNote(o, this.learnedNote(pending.learnText))
+    // A picked candidate that needs confirming: its card can forget what the pick taught.
+    if (byChoice && 'confirm' in o) return this.showConfirmWithForget(o.confirm, byChoice)
     this.show(o)
     this.justLearned(key ?? byChoice, o)
   }

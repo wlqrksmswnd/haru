@@ -19,7 +19,8 @@ export type LearnedPhrase = {
   lastUsedAt: number
   uses: number
 }
-export type LearnedMatch = { key: string; intent: ExecIntent }
+/** `spoken`: the app/project name as said in the slot; absent for a fixed value. */
+export type LearnedMatch = { key: string; intent: ExecIntent; spoken?: string }
 type Template = Omit<LearnedPhrase, 'learnedAt' | 'lastUsedAt' | 'uses'>
 
 export const MAX_PHRASES = 500
@@ -184,19 +185,21 @@ function intentFor(kind: ExecIntent['kind'], value: string | number | undefined)
 export function matchPhrases(text: string, phrases: Record<string, LearnedPhrase>): LearnedMatch[] {
   const t = normalizePhrase(text)
   if (t === '') return []
-  const hits: { key: string; intent: ExecIntent; p: LearnedPhrase }[] = []
+  const hits: { key: string; intent: ExecIntent; p: LearnedPhrase; spoken?: string }[] = []
   for (const [key, p] of Object.entries(phrases)) {
     const m = t.match(templateRegex(p))
     if (!m) continue
     const value = p.slot ? m[1] : p.fixed
     const intent = intentFor(p.kind, value)
-    if (intent) hits.push({ key, intent, p })
+    if (!intent) continue
+    const spoken = p.slot && p.slot !== 'port' ? m[1]?.trim() : undefined
+    hits.push({ key, intent, p, ...(spoken ? { spoken } : {}) })
   }
   hits.sort(
     (a, b) =>
       fixedLength(b.p.template) - fixedLength(a.p.template) || b.p.lastUsedAt - a.p.lastUsedAt
   )
-  return hits.map(({ key, intent }) => ({ key, intent }))
+  return hits.map(({ key, intent, spoken }) => ({ key, intent, ...(spoken ? { spoken } : {}) }))
 }
 
 /** Learned phrases kept in memory.json (`learnedPhrases`). */

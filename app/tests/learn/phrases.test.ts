@@ -103,7 +103,13 @@ test('project slot may be empty', () => {
 test('app and port slots may not be empty', () => {
   const book = one('디코 띄워봐', { kind: 'launchApp', app: 'Discord' }, '디코')
   expect(matchPhrases('띄워', book)).toEqual([])
-  expect(matchPhrases('크롬 띄워', book)[0].intent).toEqual({ kind: 'launchApp', app: '크롬' })
+  expect(matchPhrases('크롬 띄워', book)[0]).toMatchObject({
+    intent: { kind: 'launchApp', app: '크롬' },
+    spoken: '크롬'
+  })
+  // a fixed value was not said: no spoken name
+  const fixed = one('그 메신저 켜봐', { kind: 'launchApp', app: 'Discord' })
+  expect(matchPhrases('그 메신저 켜봐', fixed)[0].spoken).toBeUndefined()
 })
 
 test('same template for app and project keeps both', () => {
