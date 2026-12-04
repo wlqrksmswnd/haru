@@ -126,6 +126,14 @@ class MicBuffer:
             self._queue = None
 
 
+def _longest_run(rms_history: list[float]) -> int:
+    best = run = 0
+    for r in rms_history:
+        run = run + 1 if r >= THRESHOLD else 0
+        best = max(best, run)
+    return best
+
+
 def collect(
     pre: list[np.ndarray],
     next_frame: Callable[[], Optional[np.ndarray]],
@@ -158,6 +166,13 @@ def collect(
         if started and is_speech_finished(rms_history, THRESHOLD, SILENCE_FRAMES):
             break
         if len(live) >= start_timeout_frames and not started:
+            # 진단: 마이크 소리가 기준보다 작았는지(입력 레벨 문제) 로그로 남긴다
+            print(
+                f"[haru_voice] no speech start in {START_TIMEOUT_SECONDS}s "
+                f"(peak rms {max(rms_history):.4f}, threshold {THRESHOLD}, longest run {_longest_run(rms_history)} frames)",
+                file=sys.stderr,
+                flush=True,
+            )
             return np.zeros(0, dtype="float32")
     return np.concatenate(pre + live).astype("float32", copy=False)
 

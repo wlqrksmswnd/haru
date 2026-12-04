@@ -29,7 +29,16 @@ class Transcriber:
         if audio.size == 0:
             return ""
         segments, _ = self._model.transcribe(audio, language="ko", vad_filter=True, beam_size=1)
-        return "".join(s.text for s in segments).strip()
+        text = "".join(s.text for s in segments).strip()
+        if not text:
+            # 진단: 녹음은 됐는데 Whisper(VAD 포함)가 아무것도 못 받아씀
+            peak = float(np.sqrt(np.mean(audio**2))) if audio.size else 0.0
+            print(
+                f"[haru_voice] whisper empty ({audio.size / 16000:.1f}s audio, rms {peak:.4f})",
+                file=sys.stderr,
+                flush=True,
+            )
+        return text
 
 
 def load_transcriber(model: str = "large-v3-turbo") -> Transcriber:
