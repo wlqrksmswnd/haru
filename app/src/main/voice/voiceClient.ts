@@ -70,6 +70,8 @@ export class VoiceClient {
   /** A recording is under way (listen sent, or wake heard) and its transcript/error has not come back yet. */
   private busy = false
   private wake: WakeState = 'off'
+  /** Last hint words given; sent on every ready so a restarted process gets them too. */
+  private hints: string[] | null = null
 
   constructor(
     private readonly start: () => ProcLike,
@@ -95,6 +97,17 @@ export class VoiceClient {
   /** Pushes new wake settings now if ready; otherwise the next ready sends opts.wakeSettings. */
   setWake(s: WakeSettings): void {
     if (this.ready) this.sendWake(s)
+  }
+
+  /**
+   * Whisper hint words. Sent now if ready, else on the next ready (and again after a restart).
+   * Returns false, sending nothing, when the list is the same as last time.
+   */
+  setHints(words: string[]): boolean {
+    if (this.hints && JSON.stringify(this.hints) === JSON.stringify(words)) return false
+    this.hints = [...words]
+    if (this.ready) this.sendHints()
+    return true
   }
 
   /** Starts one recording. False (and nothing sent) when not ready or already recording. */
@@ -132,6 +145,10 @@ export class VoiceClient {
     p.kill()
   }
 
+  private sendHints(): void {
+    if (this.hints) this.proc?.write(`${JSON.stringify({ cmd: 'hints', words: this.hints })}\n`)
+  }
+
   private sendWake(s: WakeSettings): void {
     this.proc?.write(`${JSON.stringify({ cmd: 'wake', enabled: s.enabled, threshold: s.threshold })}\n`)
   }
@@ -150,6 +167,7 @@ export class VoiceClient {
         this.ready = true
         const w = this.opts.wakeSettings?.()
         if (w) this.sendWake(w)
+        this.sendHints()
       }
       if (ev.type === 'wake' || ev.type === 'listening') this.busy = true
       if (ev.type === 'transcript' || ev.type === 'error') this.busy = false

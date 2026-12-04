@@ -55,6 +55,7 @@ import { DevServerManager, realSpawner } from './tools/devServer'
 import { checkPortTool, killPortTool, type PortContext } from './tools/ports'
 import { TaskRunner } from './tools/taskRunner'
 import { openProjectTool } from './tools/vscode'
+import { buildHints } from './voice/hints'
 import { routeTranscript } from './voice/transcriptRoute'
 import {
   realVoiceProcess,
@@ -295,6 +296,19 @@ function start(): void {
       projects: byUse(projectNames(), used.projects)
     }
   }
+  // Whisper hint words: the apps and projects used most, by the names the user says.
+  const hintWords = (): string[] => {
+    const used = history.frequency()
+    const apps = [...used.apps.entries()].sort((a, b) => b[1] - a[1]).map(([name]) => name)
+    return buildHints({
+      apps: [...apps, ...Object.keys(APP_ALIASES), ...Object.keys(memory.get().appAliases)],
+      projects: byUse(projectNames(), used.projects)
+    })
+  }
+  const updateHints = (): void => {
+    const words = hintWords()
+    if (voice?.setHints(words)) console.log(`[haru] hints ${words.join(' ')}`)
+  }
   const candidates = async (text: string) => {
     const used = history.frequency()
     const m = memory.get()
@@ -404,6 +418,7 @@ function start(): void {
         orch
           .handleTranscript(route.text, { ai: route.ai, source: e.source })
           .catch((err) => console.error('[haru]', err))
+          .finally(updateHints) // the most used names may have changed
         return
       }
       case 'wakeStatus':
@@ -425,6 +440,7 @@ function start(): void {
   }
   const voiceDir = process.env.HARU_VOICE_DIR ?? path.resolve(app.getAppPath(), '..', 'voice')
   voice = new VoiceClient(() => realVoiceProcess(voiceDir), onVoice, { wakeSettings })
+  updateHints()
 
   ipcMain.on('haru:action', (e, id: unknown) => {
     if (e.sender !== overlay?.webContents) return

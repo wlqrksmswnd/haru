@@ -304,3 +304,32 @@ test('wakeStatus updates wakeState; malformed state ignored; resets on restart',
   procs[0].exit(1)
   expect(client.wakeState).toBe('off')
 })
+
+const hintLines = (p: FakeProc): string[] => p.written.filter((l) => l.includes('"hints"'))
+
+test('setHints before ready is sent on ready', () => {
+  const { procs, client } = setup()
+  client.setHints(['하루야', '크롬'])
+  expect(hintLines(procs[0])).toEqual([])
+  procs[0].emit('{"type":"ready","device":"cuda"}')
+  expect(hintLines(procs[0])).toEqual(['{"cmd":"hints","words":["하루야","크롬"]}\n'])
+})
+
+test('same hints are not resent', () => {
+  const { procs, client } = setup()
+  procs[0].emit('{"type":"ready","device":"cuda"}')
+  expect(client.setHints(['크롬'])).toBe(true)
+  expect(client.setHints(['크롬'])).toBe(false)
+  client.setHints(['크롬', '디코'])
+  expect(hintLines(procs[0])).toHaveLength(2)
+})
+
+test('hints are resent after a restart', () => {
+  const { procs, client } = setup()
+  procs[0].emit('{"type":"ready","device":"cuda"}')
+  client.setHints(['크롬'])
+  procs[0].exit(1)
+  expect(procs).toHaveLength(2)
+  procs[1].emit('{"type":"ready","device":"cuda"}')
+  expect(hintLines(procs[1])).toEqual(['{"cmd":"hints","words":["크롬"]}\n'])
+})
