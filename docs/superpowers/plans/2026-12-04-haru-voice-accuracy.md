@@ -103,14 +103,12 @@
   - `DEFAULT_HINTS = ["하루야", "서버", "포트", "로그"]`, `MAX_HINTS = 12`, `MAX_HINT_CHARS = 20`
   - `clean_hints(words: object) -> list[str]`: 리스트가 아니면 `[]`. 문자열만 남기고 strip하고, 빈 것과 `MAX_HINT_CHARS`보다 긴 것은 빼고, 중복을 빼고(처음 것 유지), 앞에서 `MAX_HINTS`개.
   - `Transcriber.set_hints(words: list[str]) -> None`. `transcribe`는 `**TRANSCRIBE_OPTIONS`에 `hotwords=" ".join(hints) or None`을 더해 부른다. 처음 힌트는 `DEFAULT_HINTS`다.
-  - `whisper_model_name(env: Mapping[str, str]) -> str`: `env.get("HARU_WHISPER_MODEL", "").strip()`가 있으면 그것, 없으면 `"large-v3-turbo"`. `load_transcriber()`가 `whisper_model_name(os.environ)`으로 GPU 모델을 고른다. CPU 대체는 `small` 그대로다. 비교 결과 large-v3가 확실히 나으면 이 값 하나로 바꾼다(2026-12-04 시험: large-v3는 한숨 명령 CER 3.7%로 turbo의 4.9%보다 조금 낫지만, 407ms 대 269ms, VRAM 약 3.1GB 대 1.2GB, 로딩 8.6초 대 5.1초).
 - Produces (protocol): 입력 `{"cmd":"hints","words":[...]}`. 녹음 중에도 큐로 들어가 다음 녹음부터 쓰인다. 응답 줄은 없다.
 
 - [ ] **Step 1: 실패하는 테스트 쓰기**
   - `test_transcribe_uses_options_and_default_hints`: 가짜 모델이 받은 kwargs에 `beam_size=5, without_timestamps=True, vad_filter=True, language="ko", hotwords="하루야 서버 포트 로그"`.
   - `test_set_hints_replaces_hotwords` / `test_empty_hints_send_none`: `set_hints(["크롬"])` → `hotwords == "크롬"`, `set_hints([])` → `hotwords is None`.
   - `test_clean_hints`: `clean_hints("x") == []`, `clean_hints([" 크롬 ", 3, "", "크롬", "가"*21]) == ["크롬"]`, 15개 → 12개.
-  - `test_whisper_model_name`: `{}` → `"large-v3-turbo"`, `{"HARU_WHISPER_MODEL": " large-v3 "}` → `"large-v3"`, `{"HARU_WHISPER_MODEL": ""}` → `"large-v3-turbo"`.
   - `test_hints_cmd_sanitizes_and_server_continues`(test_server.py): `{"cmd":"hints","words":[" 디코 ", 7]}` 다음 `listen` → `FakeTranscriber.hints == ["디코"]`이고 transcript가 나온다. `{"cmd":"hints","words":"nope"}`도 오류 줄 없이 `[]`로 처리한다.
 - [ ] **Step 2: 실패 확인** — `pytest tests/test_transcriber.py tests/test_server.py -q`. FAIL.
 - [ ] **Step 3: 구현** — `_read_stdin`이 `hints`를 `("hints", msg.get("words"))` 일로 넣고, 메인 루프가 `transcriber.set_hints(clean_hints(arg))`를 부른다. CPU 대체 모델에도 같은 옵션을 쓴다. 시작할 때 부르는 웜업 호출은 `beam_size=1` 그대로 둔다.
@@ -125,7 +123,7 @@
 
 **Interfaces:**
 - Consumes: `TRANSCRIBE_OPTIONS`, `DEFAULT_HINTS`, `_add_nvidia_dll_dirs` (Task 4, transcriber.py), `COMMAND_PHRASES`, `NON_COMMAND_PHRASES` (train/phrases.py).
-- Produces: `python -m haru_voice.train.bench_asr [--model NAME …] [--clips DIR] [--hints "단어 …"]`. `--model`은 여러 번 줄 수 있고(기본 `large-v3-turbo`), 모델마다 아래 두 설정 묶음을 돌린다. 모델별 로딩 시간과 로딩 뒤 VRAM(`nvidia-smi --query-gpu=memory.used`, 실패하면 생략)도 출력한다. `data/bench/`가 있으면(Task 6) 그것도 시험한다. 순수 함수 `normalize(s) -> str`, `cer(hyp: str, ref: str) -> float`(정답의 "3000번"은 "삼천번"·"3,000번"도 정답으로 본다), `wake_heard(text) -> bool`(첫 낱말이 `^\S{0,2}[루로]야`).
+- Produces: `python -m haru_voice.train.bench_asr [--clips DIR] [--hints "단어 …"]`. 모델은 `large-v3-turbo` 하나만 쓴다. `data/bench/`가 있으면(Task 6) 그것도 시험한다. 순수 함수 `normalize(s) -> str`, `cer(hyp: str, ref: str) -> float`(정답의 "3000번"은 "삼천번"·"3,000번"도 정답으로 본다), `wake_heard(text) -> bool`(첫 낱말이 `^\S{0,2}[루로]야`).
 
   설정 묶음 두 개를 비교한다.
   - "이전": `beam_size=1`, VAD 켬, 힌트 없음
@@ -174,17 +172,16 @@
 - [ ] **Step 2: 실패 확인** — `pytest tests -q`. 새 테스트 FAIL.
 - [ ] **Step 3: 구현** — `run_bench(data_dir, record=None, ask=input, only=None)`. 안내 문구에 "평소처럼, 마이크와 평소 거리에서"를 넣는다.
 - [ ] **Step 4: 통과 확인** — `pytest tests -q` PASS.
-- [ ] **Step 5: 커밋** — `feat(voice): bench recording set for comparing speech settings and models`
+- [ ] **Step 5: 커밋** — `feat(voice): bench recording set for comparing speech settings`
 - [ ] **Step 6: 사용자 녹음 요청** — 사용자에게 `voice\`에서 `.venv\Scripts\python -m haru_voice.train.record bench`(약 10분)를 부탁한다. 녹음이 끝나면 다음을 돌린다.
 
   ```powershell
-  .venv\Scripts\python -m haru_voice.train.bench_asr --model large-v3-turbo --model large-v3
+  .venv\Scripts\python -m haru_voice.train.bench_asr
   ```
 
-  결과로 다음 셋을 정하고 로드맵 `[추가]`에 숫자와 함께 적는다.
-  1. **모델**: large-v3가 command·breath CER 모두에서 turbo보다 2%p 넘게 낮고 short 정답 수도 같거나 많을 때만 기본값을 `large-v3`로 바꾼다. 아니면 turbo 유지.
-  2. **A1 기준**: short·breath에서 빈 받아쓰기가 3개 이상이면 원인(녹음 vs Whisper)을 로그로 보고 Task 1의 기준을 다시 본다.
-  3. **고침 표**: 두 번 이상 똑같이 틀린 이름이나 단어는 Task 8의 `fixMishearing`이나 별명 후보에 더한다.
+  결과로 다음 둘을 정하고 로드맵 `[추가]`에 숫자와 함께 적는다.
+  1. **A1 기준**: short·breath에서 빈 받아쓰기가 3개 이상이면 원인(녹음 vs Whisper)을 로그로 보고 Task 1의 기준을 다시 본다.
+  2. **고침 표**: 두 번 이상 똑같이 틀린 이름이나 단어는 Task 8의 `fixMishearing`이나 별명 후보에 더한다.
 
 ### Task 7: 앱이 힌트를 만들어 보내기 (B2 Electron)
 
