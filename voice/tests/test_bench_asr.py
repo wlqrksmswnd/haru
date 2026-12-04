@@ -31,3 +31,13 @@ def test_wake_heard():
 
 def test_cer_accepts_vs_code_spellings():
     assert cer("VS Code 로 열어줘", "VS 코드로 열어줘") == 0
+
+
+def test_bench_kind():
+    from haru_voice.train.bench_asr import bench_kind
+
+    assert bench_kind("하루야 응") == "breath"
+    assert bench_kind("1번") == "short"
+    assert bench_kind("두 번째") == "short"
+    assert bench_kind("크롬 열어줘") == "command"
+    assert bench_kind("하루 서버 켜줘") == "command"

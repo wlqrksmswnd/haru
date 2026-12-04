@@ -1,6 +1,6 @@
 """호출어 학습용 녹음 도우미.
 
-python -m haru_voice.train.record positive|negative|ambient [--count N] [--minutes M]
+python -m haru_voice.train.record positive|negative|ambient|bench [--count N] [--minutes M]
 python -m haru_voice.train.record negative --only 39   # 39번 문장만 다시 녹음
 python -m haru_voice.train.record positive --only 36 57   # positive/036.wav, 057.wav만 다시 녹음
 """
@@ -15,13 +15,14 @@ from pathlib import Path
 
 import numpy as np
 
-from haru_voice.train.phrases import COMMAND_PHRASES, NEGATIVE_PHRASES, POSITIVE_PROMPTS
+from haru_voice.train.phrases import BENCH_PHRASES, COMMAND_PHRASES, NEGATIVE_PHRASES, POSITIVE_PROMPTS
 
 SAMPLE_RATE = 16000
 DATA_DIR = Path(__file__).resolve().parent.parent.parent / "data"
 
 POSITIVE_SECONDS = 2.0
 NEGATIVE_SECONDS = 3.0
+BENCH_SECONDS = 4.0  # "하루야 + 명령"도 들어가게
 AMBIENT_FILE_SECONDS = 60  # ambient는 1분마다 파일 하나로 바로 저장한다(Ctrl+C로 멈춰도 남게)
 
 # 양성은 "하루야"만 말하고 안내 문구(거리·크기·빠르기·말투)만 바꾼다.
@@ -133,6 +134,27 @@ def run_negative(data_dir: Path = DATA_DIR, record=None, ask=input, only: list[i
         print(f"저장: {path}")
 
 
+def run_bench(data_dir: Path = DATA_DIR, record=None, ask=input, only: list[int] | None = None) -> None:
+    """받아쓰기 비교용 문장(BENCH_PHRASES)을 녹음해 data/bench/NNN.wav(n은 목록 순서, 1부터)로 저장한다.
+    only를 주면 그 번호만 다시 녹음해 덮어쓴다. 화면의 문장이 bench_asr의 정답이 된다."""
+    record = record or _record
+    total = len(BENCH_PHRASES)
+    numbers = only or list(range(1, total + 1))
+    bad = [n for n in numbers if not 1 <= n <= total]
+    if bad:
+        raise ValueError(f"번호는 1~{total} 사이여야 합니다: {bad}")
+    dir = Path(data_dir) / "bench"
+    dir.mkdir(parents=True, exist_ok=True)
+    if not only:
+        print(f"받아쓰기 비교용 문장 {total}개를 녹음합니다. 평소처럼, 마이크와 평소 거리에서 말하세요 ({BENCH_SECONDS:.0f}초).")
+        print("'하루야 …' 문장은 쉬지 않고 한숨에 말하세요.")
+    for n in numbers:
+        ask(f"\n[{n}/{total}]  >>> {BENCH_PHRASES[n - 1]}  (Enter 후 말하기)")
+        path = dir / f"{n:03d}.wav"
+        write_wav(str(path), record(BENCH_SECONDS))
+        print(f"저장: {path}")
+
+
 def run_ambient(minutes: float, dir: str | None = None, record=None, ask=input) -> int:
     """주변 소리를 1분씩 녹음해 파일마다 바로 저장한다. Ctrl+C로 멈춰도 저장한 분은 남는다.
     저장한 파일 수(분)를 돌려준다. 녹음 중이던 1분은 버린다."""
@@ -160,20 +182,26 @@ def run_ambient(minutes: float, dir: str | None = None, record=None, ask=input) 
 
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description="호출어 학습용 녹음")
-    ap.add_argument("kind", choices=["positive", "negative", "ambient"])
+    ap.add_argument("kind", choices=["positive", "negative", "ambient", "bench"])
     ap.add_argument("--count", type=int, default=60)
     ap.add_argument("--minutes", type=float, default=20.0)
     ap.add_argument("--only", type=int, nargs="+", metavar="N",
-                    help="positive: NNN.wav 번호, negative: 화면의 문장 번호만 다시 녹음해 덮어쓴다 (예: --only 39 41)")
+                    help="positive: NNN.wav 번호, negative·bench: 화면의 문장 번호만 다시 녹음해 덮어쓴다 (예: --only 39 41)")
     args = ap.parse_args(argv)
     if args.only and args.kind == "ambient":
-        ap.error("--only는 positive, negative에서만 쓸 수 있습니다")
+        ap.error("--only는 positive, negative, bench에서만 쓸 수 있습니다")
     try:
         if args.kind == "positive":
             run_positive(args.count, only=args.only)
         elif args.kind == "negative":
             try:
                 run_negative(only=args.only)
+            except ValueError as e:
+                print(e)
+                return 1
+        elif args.kind == "bench":
+            try:
+                run_bench(only=args.only)
             except ValueError as e:
                 print(e)
                 return 1

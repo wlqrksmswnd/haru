@@ -2,6 +2,8 @@
 
 python -m haru_voice.train.bench_asr [--clips DIR] [--hints "단어 …"]
 
+data/bench(record bench로 녹음한 세트)가 있으면 짧은 대답 정답 수, 명령 CER, 한숨 결과도 출력한다.
+
 voice/data의 정답 있는 녹음으로 "이전"(beam 1, VAD, 힌트 없음)과 "지금"(TRANSCRIBE_OPTIONS + 힌트)을
 비교해 명령·문장 CER, "하루야" 인식 수, 한숨("하루야 + 명령") 명령 CER, 잡음 환각 수, 평균 ms를 출력한다.
 모델은 large-v3-turbo(GPU, int8_float16) 하나만 쓴다.
@@ -61,6 +63,13 @@ def wake_heard(text: str) -> bool:
     return _WAKE.match(text) is not None
 
 
+def bench_kind(phrase: str) -> str:
+    """BENCH_PHRASES의 종류: "하루야"로 시작하면 breath, 공백 뺀 길이 3 이하면 short, 아니면 command."""
+    if phrase.startswith("하루야"):
+        return "breath"
+    return "short" if len(phrase.replace(" ", "")) <= 3 else "command"
+
+
 def strip_wake(text: str) -> str:
     m = _WAKE.match(text)
     return text[m.end():] if m else text
@@ -113,6 +122,16 @@ def build_sets(clips_dir: str | None) -> dict[str, list]:
                 s = int(rng.integers(0, len(x) - 3 * SR))
                 noise.append((x[s : s + 3 * SR], ""))
     sets["잡음"] = noise
+    from .phrases import BENCH_PHRASES
+
+    bench: dict[str, list] = {"short": [], "command": [], "breath": []}
+    for n, phrase in enumerate(BENCH_PHRASES, 1):
+        path = os.path.join(DATA, "bench", f"{n:03d}.wav")
+        if os.path.exists(path):
+            bench[bench_kind(phrase)].append((load_wav(path), phrase))
+    sets["세트 짧은 대답"] = bench["short"]
+    sets["세트 명령"] = bench["command"]
+    sets["세트 한숨"] = bench["breath"]
     if clips_dir:
         rows = []
         index = os.path.join(clips_dir, "index.jsonl")
@@ -145,10 +164,14 @@ def score(sets: dict[str, list], transcribe: Callable[[np.ndarray], str]) -> str
         hyps = [(run(x), ref) for x, ref in items]
         if kind == "잡음":
             parts.append(f"잡음 환각 {sum(1 for h, _ in hyps if normalize(h))}/{len(hyps)}")
-        elif kind == "한숨":
+        elif kind == "세트 짧은 대답":
+            exact = sum(1 for h, r in hyps if normalize(h) in _refs(r))
+            empty = sum(1 for h, _ in hyps if not normalize(h))
+            parts.append(f"{kind} 정답 {exact}/{len(hyps)} (빈 {empty})")
+        elif kind in ("한숨", "세트 한숨"):
             heard = sum(wake_heard(h) for h, _ in hyps)
             c = np.mean([cer(strip_wake(h), strip_wake(r)) for h, r in hyps])
-            parts.append(f"하루야 {heard}/{len(hyps)} 한숨 명령 CER {c:.1%}")
+            parts.append(f"{kind}: 하루야 {heard}/{len(hyps)} 명령 CER {c:.1%}")
         else:
             labeled = [(h, r) for h, r in hyps if r]
             empty = sum(1 for h, _ in hyps if not normalize(h))
