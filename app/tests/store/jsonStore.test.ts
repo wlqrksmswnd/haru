@@ -25,7 +25,8 @@ test('returns defaults for missing file', () => {
     approvedCommands: {},
     characterPos: null,
     appAliases: {},
-    projectAliases: {}
+    projectAliases: {},
+    claudeNotify: null
   })
 })
 
@@ -89,7 +90,8 @@ test('update persists immediately, creating parent dir, and reloads', () => {
     approvedCommands: { 'C:/d/x': ['npm run dev'] },
     characterPos: null,
     appAliases: {},
-    projectAliases: {}
+    projectAliases: {},
+    claudeNotify: null
   })
   expect(fs.existsSync(f + '.tmp')).toBe(false)
 })

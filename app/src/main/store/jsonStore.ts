@@ -36,6 +36,8 @@ export type Memory = {
   appAliases: Record<string, string>
   /** Learned project names: normalizeAlias(spoken) -> project folder name */
   projectAliases: Record<string, string>
+  /** Claude Code hook endpoint: the token its hooks send and the port Haru listens on. */
+  claudeNotify: { token: string; port: number } | null
 }
 
 export const DEFAULT_MEMORY: Memory = {
@@ -43,7 +45,8 @@ export const DEFAULT_MEMORY: Memory = {
   approvedCommands: {},
   characterPos: null,
   appAliases: {},
-  projectAliases: {}
+  projectAliases: {},
+  claudeNotify: null
 }
 
 export class JsonStore<T extends object> {
