@@ -1,4 +1,5 @@
 import { expect, test, vi } from 'vitest'
+import path from 'node:path'
 import { fakeExec } from '../helpers'
 import {
   DevServerManager,
@@ -35,17 +36,24 @@ class FakeChild implements ChildLike {
 type Setup = {
   mgr: DevServerManager
   children: FakeChild[]
-  spawned: { cmd: string; cwd: string }[]
+  spawned: { cmd: string; cwd: string; env?: Record<string, string> }[]
   exec: ReturnType<typeof fakeExec>
   mem: Memory
   notes: Presentation[]
 }
 
-function setup(opts: { approved?: boolean; pkg?: unknown | (() => unknown) } = {}): Setup {
+function setup(
+  opts: {
+    approved?: boolean
+    pkg?: unknown | (() => unknown)
+    /** subfolder name → its package.json */
+    subs?: Record<string, unknown>
+  } = {}
+): Setup {
   const children: FakeChild[] = []
-  const spawned: { cmd: string; cwd: string }[] = []
-  const spawn: Spawner = (cmd, cwd) => {
-    spawned.push({ cmd, cwd })
+  const spawned: { cmd: string; cwd: string; env?: Record<string, string> }[] = []
+  const spawn: Spawner = (cmd, cwd, env) => {
+    spawned.push(env ? { cmd, cwd, env } : { cmd, cwd })
     const c = new FakeChild(1000 + children.length)
     children.push(c)
     return c
@@ -59,11 +67,21 @@ function setup(opts: { approved?: boolean; pkg?: unknown | (() => unknown) } = {
   const update = vi.fn((fn: (m: Memory) => void) => fn(mem))
   const memory = { get: () => mem, update } as never
   const notes: Presentation[] = []
-  const readPkg = (): unknown => {
+  const subs = opts.subs ?? {}
+  const readPkg = (dir: string): unknown => {
+    const sub = Object.keys(subs).find((name) => dir === path.join(project.path, name))
+    if (sub) return subs[sub]
     const p = opts.pkg === undefined ? { scripts: { dev: 'vite' } } : opts.pkg
     return typeof p === 'function' ? (p as () => unknown)() : p
   }
-  const mgr = new DevServerManager(spawn, exec, memory, (p) => notes.push(p), readPkg)
+  const mgr = new DevServerManager(
+    spawn,
+    exec,
+    memory,
+    (p) => notes.push(p),
+    readPkg,
+    () => Object.keys(subs)
+  )
   return { mgr, children, spawned, exec, mem, notes }
 }
 
@@ -179,7 +197,7 @@ test('start when already running', async () => {
 })
 
 test('no dev/start script, missing or throwing package.json', async () => {
-  const msg = 'Path Mix의 package.json에 서버를 켤 스크립트가 없어요'
+  const msg = 'Path Mix에 서버를 켤 스크립트가 없어요'
   expect(text(await setup({ pkg: {} }).mgr.start(project))).toBe(msg)
   expect(text(await setup({ pkg: null }).mgr.start(project))).toBe(msg)
   const thrower = setup({
@@ -202,7 +220,11 @@ test('stop kills process tree without exit notification', async () => {
 
 test('stop failure keeps server tracked', async () => {
   const failing = (async () => ({ stdout: '', stderr: 'denied', code: 1 })) as Exec
-  const mem: Memory = { lastProject: null, characterPos: null, approvedCommands: { [project.path]: ['npm run dev'] } }
+  const mem: Memory = {
+    lastProject: null,
+    characterPos: null,
+    approvedCommands: { [project.path]: ['npm run dev'] }
+  }
   const mgr = new DevServerManager(
     () => new FakeChild(5),
     failing,
@@ -295,7 +317,11 @@ test('stopAll with nothing running does nothing', async () => {
 })
 
 function managerWith(spawn: Spawner, notes: Presentation[] = []): DevServerManager {
-  const mem: Memory = { lastProject: null, characterPos: null, approvedCommands: { [project.path]: ['npm run dev'] } }
+  const mem: Memory = {
+    lastProject: null,
+    characterPos: null,
+    approvedCommands: { [project.path]: ['npm run dev'] }
+  }
   return new DevServerManager(
     spawn,
     fakeExec(),
@@ -393,7 +419,10 @@ test('several scripts → choice card with real commands; picking one launches a
     ]
   })
   expect(out.confirm.choices).toHaveLength(3)
-  expect(await out.confirm.choices![1]()).toEqual({ kind: 'bubble', text: 'Path Mix 서버 켜는 중이에요' })
+  expect(await out.confirm.choices![1]()).toEqual({
+    kind: 'bubble',
+    text: 'Path Mix 서버 켜는 중이에요'
+  })
   expect(spawned).toEqual([{ cmd: 'npm run start', cwd: project.path }])
   expect(mem.approvedCommands[project.path]).toEqual(['npm run start', 'npm run old'])
 })
@@ -413,4 +442,66 @@ test('reselect asks again even with a remembered script, and the new pick moves 
   expect(spawned).toHaveLength(0)
   await out.confirm.choices![1]()
   expect(mem.approvedCommands[project.path]).toEqual(['npm run start', 'npm run dev'])
+})
+
+test('starts a subfolder server when root has none', async () => {
+  const { mgr, spawned, mem } = setup({
+    pkg: null,
+    subs: { app: { scripts: { dev: 'electron-vite dev', test: 'vitest' } }, voice: null }
+  })
+  const out = await mgr.start(project)
+  if (!('confirm' in out)) throw new Error('expected confirm')
+  expect(out.confirm.prompt).toEqual({
+    kind: 'card',
+    title: 'Path Mix에서 app> npm run dev 실행할까요?',
+    rows: [{ label: 'app: dev', value: 'electron-vite dev' }],
+    actions: [
+      { id: 'yes', label: '예' },
+      { id: 'no', label: '아니오' }
+    ]
+  })
+  expect(await out.confirm.run()).toEqual({ kind: 'bubble', text: 'Path Mix 서버 켜는 중이에요' })
+  expect(spawned).toEqual([{ cmd: 'npm run dev', cwd: path.join(project.path, 'app') }])
+  expect(mem.approvedCommands[project.path]).toEqual(['app> npm run dev'])
+  // remembered next time: starts at once in the same folder
+  await mgr.stop(project)
+  expect(text(await mgr.start(project))).toBe('Path Mix 서버 켜는 중이에요')
+  expect(spawned[1]).toEqual({ cmd: 'npm run dev', cwd: path.join(project.path, 'app') })
+})
+
+test('several subfolder servers → choice card labelled by folder', async () => {
+  const { mgr } = setup({
+    pkg: null,
+    subs: { site: { scripts: { dev: 'vite' } }, api: { scripts: { start: 'node .' } } }
+  })
+  const out = await mgr.start(project)
+  if (!('confirm' in out)) throw new Error('expected confirm')
+  const card = out.confirm.prompt
+  if (card.kind !== 'card') throw new Error('expected card')
+  expect(card.rows.slice(0, 2)).toEqual([
+    { label: '1. site: dev', value: 'vite' },
+    { label: '2. api: start', value: 'node .' }
+  ])
+  expect(card.actions?.map((a) => a.label)).toEqual(['site: dev', 'api: start', '취소'])
+})
+
+test('root server keeps old remembered command (subfolders ignored)', async () => {
+  const { mgr, spawned } = setup({ approved: true, subs: { app: { scripts: { dev: 'x' } } } })
+  expect(text(await mgr.start(project))).toBe('Path Mix 서버 켜는 중이에요')
+  expect(spawned).toEqual([{ cmd: 'npm run dev', cwd: project.path }])
+})
+
+test('ownedPids maps each running server root pid to its project', async () => {
+  const { mgr } = setup({ approved: true })
+  expect(mgr.ownedPids()).toEqual(new Map())
+  await mgr.start(project)
+  expect(mgr.ownedPids()).toEqual(new Map([[1000, project]]))
+  await mgr.stop(project)
+  expect(mgr.ownedPids()).toEqual(new Map())
+})
+
+test('dev servers are spawned without extra env', async () => {
+  const { mgr, spawned } = setup({ approved: true })
+  await mgr.start(project)
+  expect(spawned[0].env).toBeUndefined()
 })
