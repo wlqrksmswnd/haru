@@ -6,11 +6,6 @@ export const MODEL = 'claude-haiku-5-5'
 export const WEB_SEARCH_TOOL = 'web_search_20250305' as const
 export const AI_TIMEOUT_MS = 15_000
 const MAX_TOKENS = 1024
-/**
- * Thinking off (Haiku 5.5 allows it at effort high or below). Even at effort low it spent up to
- * ~350 thinking tokens on a one-tool pick, most of the wait. Revert this one line to turn it back on.
- */
-const THINKING: Anthropic.Messages.ThinkingConfigParam = { type: 'disabled' }
 const MAX_SOURCES = 3
 const UNKNOWN_REPLY = '모르겠음'
 
@@ -104,8 +99,8 @@ export function systemPrompt(): string {
     '3) spokenName에는 사용자가 실제로 말한 이름을 그대로 넣는다(예: "디코 켜줘" → spokenName "디코").',
     '4) 질문이면 필요할 때 웹 검색을 하고, 한국어로 핵심만 2~4줄로 답한다. 인사말이나 군더더기는 쓰지 않는다.',
     '5) 답에 실행할 명령어가 있으면 백틱(`…`)으로 감싼다.',
-    // With thinking off a model can write a tool call as plain text; this keeps it in tool_use.
-    '6) 도구를 쓸 때는 글로 쓰지 말고 반드시 도구를 호출한다. 답에 XML 태그나 도구 호출 형식을 쓰지 않는다.'
+    // PC check: a spoken command once went to web search and came back as an answer card.
+    '6) 하루가 할 수 있는 일을 시키는 말이면 웹 검색하지 말고 도구를 호출한다.'
   ].join('\n')
 }
 
@@ -226,7 +221,6 @@ export function createClaudeInterpreter(make: () => Pick<Anthropic, 'messages'>)
               model: MODEL,
               max_tokens: MAX_TOKENS,
               output_config: { effort: 'low' },
-              thinking: THINKING,
               system,
               tools,
               messages

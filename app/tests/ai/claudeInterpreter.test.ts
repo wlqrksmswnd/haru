@@ -296,14 +296,15 @@ describe('createClaudeInterpreter', () => {
     await createClaudeInterpreter(() => client).interpret('8081에 있는 거 꺼줘', ctx)
     const { body, opts } = calls[0]
     expect(Object.keys(body).sort()).toEqual(
-      ['max_tokens', 'messages', 'model', 'output_config', 'system', 'thinking', 'tools'].sort()
+      ['max_tokens', 'messages', 'model', 'output_config', 'system', 'tools'].sort()
     )
     expect(body.model).toBe('claude-haiku-5-5')
     expect(body.max_tokens).toBe(1024)
     expect(body.output_config).toEqual({ effort: 'low' })
     expect(body.messages).toEqual([{ role: 'user', content: '8081에 있는 거 꺼줘' }])
-    // Thinking off: an intent pick needs no reasoning, and thinking tokens were most of the wait.
-    expect(body.thinking).toEqual({ type: 'disabled' })
+    // Thinking stays on (Haiku 5.5 default, adaptive): with it off, PC check showed a spoken
+    // command answered by web search instead of a tool call.
+    expect(body.thinking).toBeUndefined()
     // The system block carries the cache breakpoint, so tools + system (~7k tokens) are cached for an hour.
     expect(body.system).toEqual([
       { type: 'text', text: systemPrompt(), cache_control: { type: 'ephemeral', ttl: '1h' } }
