@@ -273,4 +273,4 @@ app/src/renderer/main.ts    # holdMs, 말풍선 클릭
 
 ## 기록
 
-(Task 9에서 채움)
+- 2026-12-04: Task 1~8 구현·커밋(`feat/ai-memory`). Task 9 Step 2(문서)도 끝. Step 1(PC 확인)은 사용자와 함께 하기로 미룸(로드맵 3-2 `[추가]`에 확인 목록 8가지). PC 확인 결과와 고친 것은 여기에 이어 적는다.
