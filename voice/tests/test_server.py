@@ -531,3 +531,27 @@ def test_server_skips_clip_for_empty_audio():
     stdout = io.StringIO()
     run_server(stdin, stdout, FakeRecorder(audio=np.zeros(0, "float32")), FakeTranscriber(""), clips=clips)
     assert clips.saved == []
+
+
+# --- 단어 힌트 ---
+
+
+class HintTranscriber(FakeTranscriber):
+    def __init__(self, text=""):
+        super().__init__(text)
+        self.hints = None
+
+    def set_hints(self, words):
+        self.hints = words
+
+
+def test_hints_cmd_sanitizes_and_server_continues():
+    t = HintTranscriber("디코 열어줘")
+    lines = run(['{"cmd":"hints","words":[" 디코 ", 7]}\n', '{"cmd":"listen"}\n', '{"cmd":"shutdown"}\n'], t)
+    assert t.hints == ["디코"]
+    assert {"type": "transcript", "text": "디코 열어줘", "source": "hotkey"} in lines
+
+    t2 = HintTranscriber()
+    lines = run(['{"cmd":"hints","words":"nope"}\n', '{"cmd":"shutdown"}\n'], t2)
+    assert t2.hints == []
+    assert not any(l["type"] == "error" for l in lines)

@@ -20,15 +20,42 @@ def _add_nvidia_dll_dirs() -> None:
                 os.environ["PATH"] = bin_dir + os.pathsep + os.environ.get("PATH", "")
 
 
+# 2026-12-04 사용자 녹음 비교: beam 5 + 힌트 + 타임스탬프 끔이 "하루야 + 명령" CER을 10.9% → 4.9%로.
+# VAD는 끄지 않는다(끄면 잡음에서 글자가 나오고, 힌트 단어를 지어낸다). prefix도 쓰지 않는다(뒤 명령을 버림).
+TRANSCRIBE_OPTIONS = dict(language="ko", vad_filter=True, beam_size=5, without_timestamps=True)
+DEFAULT_HINTS = ["하루야", "서버", "포트", "로그"]  # Electron이 hints를 보내기 전까지
+MAX_HINTS = 12  # 많을수록 다른 말이 힌트 쪽으로 끌려간다
+MAX_HINT_CHARS = 20
+
+
+def clean_hints(words: object) -> list[str]:
+    """hints 명령의 words를 거른다: 문자열만, 앞뒤 공백 제거, 빈 것·긴 것·중복 제외, 앞에서 MAX_HINTS개."""
+    if not isinstance(words, list):
+        return []
+    out: list[str] = []
+    for w in words:
+        if not isinstance(w, str):
+            continue
+        w = w.strip()
+        if w and len(w) <= MAX_HINT_CHARS and w not in out:
+            out.append(w)
+    return out[:MAX_HINTS]
+
+
 class Transcriber:
     def __init__(self, model, device: str):
         self._model = model
         self.device = device
+        self._hints = list(DEFAULT_HINTS)
+
+    def set_hints(self, words: list[str]) -> None:
+        self._hints = list(words)
 
     def transcribe(self, audio: np.ndarray) -> str:
         if audio.size == 0:
             return ""
-        segments, _ = self._model.transcribe(audio, language="ko", vad_filter=True, beam_size=1)
+        hotwords = " ".join(self._hints) or None
+        segments, _ = self._model.transcribe(audio, **TRANSCRIBE_OPTIONS, hotwords=hotwords)
         text = "".join(s.text for s in segments).strip()
         if not text:
             # 진단: 녹음은 됐는데 Whisper(VAD 포함)가 아무것도 못 받아씀

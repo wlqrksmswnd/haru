@@ -19,6 +19,7 @@ from typing import Callable, Optional, Protocol, TextIO
 import numpy as np
 
 from .recorder import HOTKEY_PREROLL_FRAMES, WAKE_PREROLL_FRAMES
+from .transcriber import clean_hints
 from .wake import SAMPLE_RATE, Rechunker, WakeDetector, WakeGate, save_clip
 
 WAKE_QUEUE_FRAMES = 100  # 감지 스레드가 밀리면 오래된 프레임부터 버린다
@@ -34,6 +35,8 @@ class Transcriber(Protocol):
     device: str
 
     def transcribe(self, audio: np.ndarray) -> str: ...
+
+    def set_hints(self, words: list[str]) -> None: ...
 
 
 class ClipSink(Protocol):
@@ -260,6 +263,8 @@ def _read_stdin(stdin: TextIO, jobs: "queue.Queue[tuple]", out: _Output) -> None
                     jobs.put(("listen", None))
             elif cmd == "wake":
                 jobs.put(("wake_cmd", msg))
+            elif cmd == "hints":
+                jobs.put(("hints", msg.get("words")))  # 녹음 중이면 다음 녹음부터
             else:
                 jobs.put(("emit", {"type": "error", "message": f"unknown cmd: {cmd}"}))
     except Exception as e:
@@ -341,6 +346,8 @@ def run_server(
                 record("wake", WAKE_PREROLL_FRAMES)
             elif kind == "wake_cmd":
                 apply_wake_cmd(arg)
+            elif kind == "hints":
+                transcriber.set_hints(clean_hints(arg))
             elif kind == "emit":
                 out.emit(arg)
     finally:
