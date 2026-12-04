@@ -86,6 +86,8 @@ test('noAiRate counts only last N days', () => {
   log.record({ text: 'c', source: 'hotkey', by: 'learned', result: 'ok' })
   log.record({ text: 'd', source: 'hotkey', by: 'ai', result: 'ok' })
   log.record({ text: null, source: 'hotkey', by: 'none', result: 'cancel' }) // not counted
+  log.record({ text: 'q', source: 'hotkey', by: 'ai', result: 'question' }) // questions are not commands
+  log.record({ text: 'u', source: 'hotkey', by: 'ai', result: 'unknown' }) // nor is speech nobody understood
   expect(log.noAiRate(7)).toBeCloseTo(0.75)
 })
 

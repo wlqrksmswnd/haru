@@ -87,7 +87,8 @@ export class HistoryLog {
     let local = 0
     let all = 0
     for (const e of this.recent()) {
-      if (e.at < since) continue
+      // Only commands count: questions and speech nobody understood can never be learned.
+      if (e.at < since || e.result === 'question' || e.result === 'unknown') continue
       if (e.by === 'rule' || e.by === 'learned') local++
       else if (e.by !== 'ai' && e.by !== 'card') continue
       all++

@@ -71,7 +71,7 @@ export const CONFIRM_TTL_MS = 30_000
  */
 export type PendingAction = {
   prompt: Presentation
-  run: () => Promise<Presentation>
+  run: () => Promise<Presentation | ToolOutcome>
   /** A choice may lead to another card (a candidate that needs confirming): a ToolOutcome. */
   choices?: (() => Promise<Presentation | ToolOutcome>)[]
 }

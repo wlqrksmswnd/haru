@@ -846,3 +846,438 @@ test('choice card from tasks works with 2번', async () => {
   expect(pick1).toHaveBeenCalledTimes(1)
   expect(presented).toEqual([prompt, bubble('voice 테스트 돌리는 중이에요')])
 })
+
+// ---------------------------------------------------------------------------
+// Phrase learning (phase 3-3)
+
+type LearnedMatch = import('../src/main/learn/phrases').LearnedMatch
+type Candidate = import('../src/main/learn/candidates').Candidate
+
+function learnSetup(
+  results: AiResult[] = [],
+  over: Partial<Deps> = {},
+  opts: { matches?: Record<string, LearnedMatch[]>; candidates?: Candidate[]; now?: { t: number } } = {}
+) {
+  const learning = {
+    match: vi.fn((t: string): LearnedMatch[] => opts.matches?.[t] ?? []),
+    learn: vi.fn((): string | null => 'learned-key'),
+    used: vi.fn(),
+    forget: vi.fn(),
+    candidates: vi.fn(async (): Promise<Candidate[]> => opts.candidates ?? []),
+    record: vi.fn(),
+    stats: vi.fn(() => ({ phrases: 23, noAiRate: 0.81 as number | null }))
+  }
+  const s = aiSetup(results, { learning, ...over }, opts.now)
+  return { ...s, learning }
+}
+
+const confirmKill = () => {
+  const prompt: Presentation = {
+    kind: 'card',
+    title: '8081 끌까요?',
+    rows: [],
+    actions: [
+      { id: 'yes', label: '네' },
+      { id: 'no', label: '아니요' }
+    ]
+  }
+  const run = vi.fn(async () => bubble('껐어요'))
+  const killPort = vi.fn(async (): Promise<ToolOutcome> => ({ confirm: { prompt, run } }))
+  return { prompt, run, killPort }
+}
+
+const learnedKill: Record<string, LearnedMatch[]> = {
+  '3000 날려': [{ key: 'port|{} 날려', intent: { kind: 'killPort', port: 3000 } }]
+}
+const learnedCheck: Record<string, LearnedMatch[]> = {
+  '3000 뭐야': [{ key: 'port|{} 뭐야', intent: { kind: 'checkPort', port: 3000 } }]
+}
+
+test('learned phrase runs without AI', async () => {
+  const { orch, presented, interpret, learning, deps } = learnSetup([], {}, { matches: learnedCheck })
+  await orch.handleTranscript('3000 뭐야')
+  expect(deps.checkPort).toHaveBeenCalledWith(3000)
+  expect(interpret).not.toHaveBeenCalled()
+  expect(learning.used).toHaveBeenCalledWith('port|{} 뭐야')
+  expect(learning.learn).not.toHaveBeenCalled()
+  expect(presented).toEqual([bubble('checked')])
+})
+
+test('rule wins over learned phrase', async () => {
+  const { orch, deps, learning } = learnSetup([], {
+    match: vi.fn(() => ({ kind: 'startServer' as const }))
+  }, { matches: { '서버 켜줘': [{ key: 'k', intent: { kind: 'killPort', port: 1 } }] } })
+  await orch.handleTranscript('서버 켜줘')
+  expect(deps.servers.start).toHaveBeenCalled()
+  expect(deps.killPort).not.toHaveBeenCalled()
+  expect(learning.match).not.toHaveBeenCalled()
+})
+
+test('learned app miss tries the next match, then AI', async () => {
+  const launchApp = launcher()
+  const resolveProject = vi.fn(async (spoken?: string) => ({
+    error: `'${spoken}' 프로젝트를 못 찾았어요`,
+    miss: true as const
+  }))
+  const { orch, presented, interpret, learning } = learnSetup([{ kind: 'unknown' }], { launchApp, resolveProject }, {
+    matches: {
+      '어쩌구 열어': [
+        { key: 'app|{} 열어', intent: { kind: 'launchApp', app: '어쩌구' } },
+        { key: 'project|{} 열어', intent: { kind: 'openProject', project: '어쩌구' } }
+      ]
+    }
+  })
+  await orch.handleTranscript('어쩌구 열어')
+  expect(launchApp).toHaveBeenCalledWith('어쩌구')
+  expect(resolveProject).toHaveBeenCalledWith('어쩌구')
+  expect(interpret).toHaveBeenCalledTimes(1)
+  expect(learning.used).not.toHaveBeenCalled()
+  expect(presented).toEqual([bubble("'어쩌구' 바로가기를 못 찾았어요")]) // the first miss
+})
+
+test('AI intent is learned when run, with a note', async () => {
+  const { orch, presented, learning } = learnSetup([
+    { kind: 'intent', intent: { kind: 'checkPort', port: 8081 } }
+  ])
+  await orch.handleTranscript('8081 뭐야?')
+  expect(learning.learn).toHaveBeenCalledWith('8081 뭐야?', { kind: 'checkPort', port: 8081 }, undefined)
+  expect(presented).toEqual([bubble("checked · '8081 뭐야'를 기억했어요")])
+})
+
+test('AI killPort is learned only after yes', async () => {
+  const { killPort, prompt, run } = confirmKill()
+  const { orch, presented, learning } = learnSetup(
+    [{ kind: 'intent', intent: { kind: 'killPort', port: 8081 } }],
+    { killPort }
+  )
+  await orch.handleTranscript('8081 날려')
+  expect(presented).toEqual([prompt]) // the same card as by rule
+  expect(learning.learn).not.toHaveBeenCalled()
+  await orch.handleAction('yes')
+  expect(run).toHaveBeenCalled()
+  expect(learning.learn).toHaveBeenCalledWith('8081 날려', { kind: 'killPort', port: 8081 }, undefined)
+  expect(presented[1]).toEqual(bubble("껐어요 · '8081 날려'를 기억했어요"))
+})
+
+test('not learned after cancel', async () => {
+  const { killPort } = confirmKill()
+  const { orch, presented, learning } = learnSetup(
+    [{ kind: 'intent', intent: { kind: 'killPort', port: 8081 } }],
+    { killPort }
+  )
+  await orch.handleTranscript('8081 날려')
+  await orch.handleAction('no')
+  expect(learning.learn).not.toHaveBeenCalled()
+  expect(presented[1]).toEqual(bubble('취소했어요'))
+})
+
+test('AI server choice card: learned when a script is picked', async () => {
+  const picks = [vi.fn(async () => bubble('dev 켬'))]
+  const prompt: Presentation = { kind: 'card', title: '어떤 스크립트?', rows: [] }
+  const start = vi.fn(async (): Promise<ToolOutcome> => ({ confirm: { prompt, run: picks[0], choices: picks } }))
+  const s = learnSetup([{ kind: 'intent', intent: { kind: 'startServer' } }])
+  s.deps.servers.start = start
+  await s.orch.handleTranscript('서버 좀 띄워')
+  expect(s.learning.learn).not.toHaveBeenCalled()
+  await s.orch.handleAction('pick:0')
+  expect(s.learning.learn).toHaveBeenCalledWith('서버 좀 띄워', { kind: 'startServer' }, undefined)
+})
+
+test('rule miss with same kind learns alias but not template', async () => {
+  const { orch, presented, deps, learning } = learnSetup([aiLaunch('Discord', '디코')], {
+    launchApp: launcher(),
+    match: vi.fn(() => ({ kind: 'launchApp' as const, app: '디코' }))
+  })
+  await orch.handleTranscript('디코 켜줘')
+  expect(deps.learnAlias).toHaveBeenCalledWith('app', '디코', 'Discord')
+  expect(learning.learn).not.toHaveBeenCalled()
+  expect(presented).toEqual([bubble("Discord 켰어요 · '디코'를 기억했어요")])
+})
+
+test('AI app command with no rule learns both alias and template; alias note wins', async () => {
+  const { orch, presented, deps, learning } = learnSetup([aiLaunch('Discord', '디코')], {
+    launchApp: launcher()
+  })
+  await orch.handleTranscript('디코 띄워봐')
+  expect(deps.learnAlias).toHaveBeenCalledWith('app', '디코', 'Discord')
+  expect(learning.learn).toHaveBeenCalledWith('디코 띄워봐', { kind: 'launchApp', app: 'Discord' }, '디코')
+  expect(presented).toEqual([bubble("Discord 켰어요 · '디코'를 기억했어요")])
+})
+
+test('AI app command not learned when the tool failed', async () => {
+  const { orch, learning } = learnSetup([aiLaunch('Discord', 'discord')], {
+    launchApp: vi.fn(async (): Promise<ToolOutcome> => ({ present: bubble('Discord 켜기에 실패했어요') }))
+  })
+  await orch.handleTranscript('discord 띄워봐')
+  expect(learning.learn).not.toHaveBeenCalled()
+})
+
+test('a failing save never hides the result', async () => {
+  const { orch, presented, learning } = learnSetup([
+    { kind: 'intent', intent: { kind: 'checkPort', port: 8081 } }
+  ])
+  learning.learn.mockImplementation(() => {
+    throw new Error('disk full')
+  })
+  await orch.handleTranscript('8081 뭐야')
+  expect(presented).toEqual([bubble('checked')])
+})
+
+const portCandidates: Candidate[] = [
+  { label: '8081번 포트 확인', intent: { kind: 'checkPort', port: 8081 } },
+  { label: '8081번 포트 끄기', intent: { kind: 'killPort', port: 8081 } }
+]
+const candidateCard: Presentation = {
+  kind: 'card',
+  title: "'8081 날려'를 못 알아들었어요",
+  rows: [
+    { label: '1번', value: '8081번 포트 확인' },
+    { label: '2번', value: '8081번 포트 끄기' }
+  ],
+  actions: [
+    { id: 'pick:0', label: '1번' },
+    { id: 'pick:1', label: '2번' },
+    { id: 'no', label: '취소' }
+  ]
+}
+
+test('candidate card when AI does not know; picking runs and learns', async () => {
+  const { orch, presented, deps, learning } = learnSetup([{ kind: 'unknown' }], {}, { candidates: portCandidates })
+  await orch.handleTranscript('8081 날려')
+  expect(learning.candidates).toHaveBeenCalledWith('8081 날려')
+  expect(presented).toEqual([candidateCard])
+  vi.mocked(deps.match).mockReturnValueOnce({ kind: 'choose', index: 0 })
+  await orch.handleTranscript('1번')
+  expect(deps.checkPort).toHaveBeenCalledWith(8081)
+  expect(learning.learn).toHaveBeenCalledWith('8081 날려', { kind: 'checkPort', port: 8081 }, undefined)
+  expect(presented[1]).toEqual(bubble("checked · '8081 날려'를 기억했어요"))
+})
+
+test('candidate leads to confirm card', async () => {
+  const { killPort, prompt, run } = confirmKill()
+  const { orch, presented, learning } = learnSetup([{ kind: 'unknown' }], { killPort }, { candidates: portCandidates })
+  await orch.handleTranscript('8081 날려')
+  await orch.handleAction('pick:1')
+  expect(killPort).toHaveBeenCalledWith(8081)
+  expect(presented[1]).toEqual(prompt)
+  expect(learning.learn).toHaveBeenCalledWith('8081 날려', { kind: 'killPort', port: 8081 }, undefined)
+  await orch.handleAction('yes')
+  expect(run).toHaveBeenCalled()
+})
+
+test('"응" on a candidate card runs the first candidate', async () => {
+  const { orch, deps } = learnSetup([{ kind: 'unknown' }], {}, { candidates: portCandidates })
+  await orch.handleTranscript('8081 날려')
+  await orch.handleAction('yes')
+  expect(deps.checkPort).toHaveBeenCalledWith(8081)
+})
+
+test('no candidates → miss message or 아직 모르는 명령이에요', async () => {
+  const a = learnSetup([{ kind: 'unknown' }])
+  await a.orch.handleTranscript('뭐라뭐라')
+  expect(a.presented).toEqual([bubble('아직 모르는 명령이에요: 뭐라뭐라')])
+  const b = learnSetup([{ kind: 'error', reason: 'failed' }])
+  await b.orch.handleTranscript('뭐라뭐라')
+  expect(b.presented).toEqual([bubble('AI가 응답하지 않아요')])
+})
+
+test('AI failed with candidates → candidate card', async () => {
+  const { orch, presented } = learnSetup([{ kind: 'error', reason: 'failed' }], {}, { candidates: portCandidates })
+  await orch.handleTranscript('8081 날려')
+  expect(presented).toEqual([candidateCard])
+})
+
+test('no key → notice once, then candidate card', async () => {
+  const noKey: AiResult = { kind: 'error', reason: 'noKey' }
+  const { orch, presented } = learnSetup([noKey, noKey], {}, { candidates: portCandidates })
+  await orch.handleTranscript('8081 날려')
+  expect(presented[0]).toEqual(bubble('AI 키가 없어서 이 말은 못 알아들어요 (ANTHROPIC_API_KEY)'))
+  await orch.handleTranscript('8081 날려')
+  expect(presented[1]).toEqual(candidateCard)
+})
+
+test('ai:false uses learned phrases but no candidate card', async () => {
+  const { killPort, prompt, run } = confirmKill()
+  const { orch, presented, interpret, learning } = learnSetup([], { killPort }, {
+    matches: learnedKill,
+    candidates: portCandidates
+  })
+  await orch.handleTranscript('3000 날려', { ai: false, source: 'wake' })
+  expect(killPort).toHaveBeenCalledWith(3000)
+  expect(run).not.toHaveBeenCalled()
+  expect(presented[0]).toMatchObject({ kind: 'card', title: prompt.kind === 'card' ? prompt.title : '' })
+  await orch.handleTranscript('8081 날려', { ai: false, source: 'wake' })
+  expect(learning.candidates).not.toHaveBeenCalled()
+  expect(interpret).not.toHaveBeenCalled()
+  expect(presented[1]).toEqual(bubble('아직 모르는 명령이에요: 8081 날려'))
+})
+
+test('misheard forgets the last learned phrase within 30s', async () => {
+  const now = { t: 0 }
+  const { orch, presented, deps, learning } = learnSetup([], {}, { matches: learnedCheck, now })
+  await orch.handleTranscript('3000 뭐야')
+  now.t = 29_000
+  vi.mocked(deps.match).mockReturnValueOnce({ kind: 'misheard' })
+  await orch.handleTranscript('잘못 알아들었어')
+  expect(learning.forget).toHaveBeenCalledWith('port|{} 뭐야')
+  expect(presented[1]).toEqual(bubble('그 말은 잊을게요'))
+  // only once
+  vi.mocked(deps.match).mockReturnValueOnce({ kind: 'misheard' })
+  await orch.handleTranscript('잘못 알아들었어')
+  expect(presented[2]).toEqual(bubble('잊을 게 없어요'))
+})
+
+test('misheard after 30s → 잊을 게 없어요', async () => {
+  const now = { t: 0 }
+  const { orch, presented, deps, learning } = learnSetup([], {}, { matches: learnedCheck, now })
+  await orch.handleTranscript('3000 뭐야')
+  now.t = 30_000
+  vi.mocked(deps.match).mockReturnValueOnce({ kind: 'misheard' })
+  await orch.handleTranscript('잘못 알아들었어')
+  expect(learning.forget).not.toHaveBeenCalled()
+  expect(presented[1]).toEqual(bubble('잊을 게 없어요'))
+})
+
+test('bare 아니 forgets when nothing pending', async () => {
+  const { orch, presented, deps, learning } = learnSetup([], {}, { matches: learnedCheck })
+  await orch.handleTranscript('3000 뭐야')
+  vi.mocked(deps.match).mockReturnValueOnce({ kind: 'confirm', yes: false })
+  await orch.handleTranscript('아니')
+  expect(learning.forget).toHaveBeenCalledWith('port|{} 뭐야')
+  expect(presented[1]).toEqual(bubble('그 말은 잊을게요'))
+})
+
+test('forget button on learned confirm card cancels and forgets', async () => {
+  const { killPort, prompt, run } = confirmKill()
+  const { orch, presented, learning, deps } = learnSetup([], { killPort }, { matches: learnedKill })
+  await orch.handleTranscript('3000 날려')
+  expect(presented[0]).toEqual({
+    ...prompt,
+    actions: [...(prompt.kind === 'card' ? prompt.actions ?? [] : []), { id: 'forget', label: '잘못 알아들었어' }]
+  })
+  await orch.handleAction('forget')
+  expect(run).not.toHaveBeenCalled()
+  expect(learning.forget).toHaveBeenCalledWith('port|{} 날려')
+  expect(presented[1]).toEqual(bubble('그 말은 잊을게요'))
+  vi.mocked(deps.match).mockReturnValueOnce({ kind: 'confirm', yes: true })
+  await orch.handleTranscript('응')
+  expect(presented[2]).toEqual(bubble('확인할 게 없어요'))
+})
+
+test('plain 아니 on a learned confirm card only cancels', async () => {
+  const { killPort } = confirmKill()
+  const { orch, presented, learning, deps } = learnSetup([], { killPort }, { matches: learnedKill })
+  await orch.handleTranscript('3000 날려')
+  vi.mocked(deps.match).mockReturnValueOnce({ kind: 'confirm', yes: false })
+  await orch.handleTranscript('아니')
+  expect(learning.forget).not.toHaveBeenCalled()
+  expect(presented[1]).toEqual(bubble('취소했어요'))
+})
+
+test('misheard with a card that no learned phrase brought up cancels it', async () => {
+  const { killPort, run } = confirmKill()
+  const { orch, presented, deps, learning } = learnSetup([], {
+    killPort,
+    match: vi.fn(() => ({ kind: 'killPort' as const, port: 3000 }))
+  })
+  await orch.handleTranscript('3000번 포트 꺼')
+  vi.mocked(deps.match).mockReturnValueOnce({ kind: 'misheard' })
+  await orch.handleTranscript('잘못 알아들었어')
+  expect(run).not.toHaveBeenCalled()
+  expect(learning.forget).not.toHaveBeenCalled()
+  expect(presented[1]).toEqual(bubble('취소했어요'))
+})
+
+test('잊을 게 없어요', async () => {
+  const { orch, presented } = learnSetup([], {}, {})
+  orch['deps'].match = vi.fn(() => ({ kind: 'misheard' as const }))
+  await orch.handleTranscript('잘못 알아들었어')
+  expect(presented).toEqual([bubble('잊을 게 없어요')])
+})
+
+test('learned launchApp can be corrected with 아니, ○○', async () => {
+  const { orch, presented, deps } = learnSetup([], { launchApp: launcher() }, {
+    matches: { '크롬 띄워': [{ key: 'app|{} 띄워', intent: { kind: 'launchApp', app: '크롬' } }] }
+  })
+  await orch.handleTranscript('크롬 띄워')
+  expect(presented[0]).toEqual(bubble('크롬 켰어요'))
+  await orch.handleTranscript('아니, Discord')
+  expect(deps.learnAlias).toHaveBeenCalledWith('app', '크롬', 'Discord')
+})
+
+test('learningStats bubble', async () => {
+  const { orch, presented, learning } = learnSetup([], {
+    match: vi.fn(() => ({ kind: 'learningStats' as const }))
+  })
+  await orch.handleTranscript('얼마나 배웠어')
+  expect(presented[0]).toEqual(bubble('배운 표현 23개, 최근 7일 AI 없이 처리한 비율 81%'))
+  learning.stats.mockReturnValueOnce({ phrases: 0, noAiRate: null })
+  await orch.handleTranscript('얼마나 배웠어')
+  expect(presented[1]).toEqual(bubble('배운 표현 0개'))
+})
+
+test('records one entry per utterance with by and result', async () => {
+  const { orch, learning, deps } = learnSetup([aiLaunch('Discord', '디코')], {
+    launchApp: launcher()
+  })
+  vi.mocked(deps.match).mockReturnValueOnce({ kind: 'checkPort', port: 3000 })
+  await orch.handleTranscript('3000번 포트 확인')
+  expect(learning.record).toHaveBeenLastCalledWith({
+    text: '3000번 포트 확인',
+    source: 'hotkey',
+    by: 'rule',
+    kind: 'checkPort',
+    value: 3000,
+    result: 'ok'
+  })
+  // a rule miss that the AI then handled is recorded once, as the AI's
+  learning.record.mockClear()
+  vi.mocked(deps.match).mockReturnValueOnce({ kind: 'launchApp', app: '디코' })
+  await orch.handleTranscript('디코 켜줘', { source: 'wake' })
+  expect(learning.record).toHaveBeenCalledTimes(1)
+  expect(learning.record).toHaveBeenCalledWith({
+    text: '디코 켜줘',
+    source: 'wake',
+    by: 'ai',
+    kind: 'launchApp',
+    value: 'Discord',
+    result: 'ok'
+  })
+})
+
+test('project, confirm, cancel and unknown are recorded', async () => {
+  const { killPort } = confirmKill()
+  const { orch, learning, deps } = learnSetup([{ kind: 'unknown' }], { killPort })
+  vi.mocked(deps.match).mockReturnValueOnce({ kind: 'startServer' })
+  await orch.handleTranscript('서버 켜줘')
+  expect(learning.record).toHaveBeenLastCalledWith(
+    expect.objectContaining({ by: 'rule', kind: 'startServer', project: 'blog', result: 'ok' })
+  )
+  vi.mocked(deps.match).mockReturnValueOnce({ kind: 'killPort', port: 8081 })
+  await orch.handleTranscript('8081번 포트 꺼')
+  expect(learning.record).toHaveBeenLastCalledWith(
+    expect.objectContaining({ by: 'rule', kind: 'killPort', value: 8081, result: 'asked' })
+  )
+  await orch.handleAction('no')
+  expect(learning.record).toHaveBeenLastCalledWith(
+    expect.objectContaining({ text: null, by: 'none', result: 'cancel' })
+  )
+  await orch.handleTranscript('뭐라뭐라')
+  expect(learning.record).toHaveBeenLastCalledWith(
+    expect.objectContaining({ text: '뭐라뭐라', by: 'none', result: 'unknown' })
+  )
+})
+
+test('answer recorded as question', async () => {
+  const { orch, learning } = learnSetup([cmdAnswer])
+  await orch.handleTranscript('npm 캐시 지우는 명령 뭐야?')
+  expect(learning.record).toHaveBeenCalledWith(
+    expect.objectContaining({ by: 'ai', result: 'question' })
+  )
+})
+
+test('candidate card works without an AI back end (rules-only mode)', async () => {
+  const s = learnSetup([], { ai: undefined }, { candidates: portCandidates })
+  await s.orch.handleTranscript('8081 날려')
+  expect(s.presented).toEqual([candidateCard])
+})
