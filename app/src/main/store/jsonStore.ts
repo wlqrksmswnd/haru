@@ -1,6 +1,7 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import { defaultShortcutDirs } from '../tools/apps'
+import type { LearnedPhrase } from '../learn/phrases'
 
 export type Config = {
   hotkey: string
@@ -38,6 +39,8 @@ export type Memory = {
   projectAliases: Record<string, string>
   /** Claude Code hook endpoint: the token its hooks send and the port Haru listens on. */
   claudeNotify: { token: string; port: number } | null
+  /** Learned phrase templates: phraseKey -> template ("port|{} 날려" -> killPort). */
+  learnedPhrases: Record<string, LearnedPhrase>
 }
 
 export const DEFAULT_MEMORY: Memory = {
@@ -46,7 +49,8 @@ export const DEFAULT_MEMORY: Memory = {
   characterPos: null,
   appAliases: {},
   projectAliases: {},
-  claudeNotify: null
+  claudeNotify: null,
+  learnedPhrases: {}
 }
 
 export class JsonStore<T extends object> {

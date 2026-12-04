@@ -1,0 +1,258 @@
+import { parseKoreanNumber } from '../commands/koreanNumber'
+import { matchIntent } from '../commands/matcher'
+import type { ExecIntent } from '../ai/types'
+import type { JsonStore, Memory } from '../store/jsonStore'
+
+export type SlotKind = 'port' | 'app' | 'project'
+/**
+ * A sentence the AI (or a candidate card) understood, remembered as a template: the value
+ * the command used (port, app or project name) becomes the slot `{}` ("{} 날려" → killPort).
+ * When the value was not in the sentence, the template is the whole sentence and the value
+ * is kept in `fixed`.
+ */
+export type LearnedPhrase = {
+  template: string
+  kind: ExecIntent['kind']
+  slot?: SlotKind
+  fixed?: string | number
+  learnedAt: number
+  lastUsedAt: number
+  uses: number
+}
+export type LearnedMatch = { key: string; intent: ExecIntent }
+type Template = Omit<LearnedPhrase, 'learnedAt' | 'lastUsedAt' | 'uses'>
+
+export const MAX_PHRASES = 500
+const SLOT = '{}'
+/** Fixed text (slot and spaces removed) shorter than this is too common to learn. */
+const MIN_FIXED = 2
+/** Trailing words that do not change the command; longest first. */
+const ENDINGS = ['해 줘', '해줘', '줄래', '해봐', '줘', '봐', '요']
+/** A token starting with a number: "8081", "8081번", "팔천팔십일번". */
+const NUMBER_TOKEN = /^([0-9]+|[영공일이삼사오육칠팔구십백천만]+)(.*)$/
+
+const PROJECT_KINDS = new Set<ExecIntent['kind']>([
+  'openProject',
+  'startServer',
+  'stopServer',
+  'restartServer',
+  'showLogs',
+  'runTests',
+  'runBuild',
+  'showTestLogs',
+  'stopTests'
+])
+
+/** Same command, different wording by Whisper: "8,081 좀 날려줘." and "8081 날려" become one. */
+export function normalizePhrase(text: string): string {
+  let t = text
+    .replace(/[.,?!~]/g, '')
+    .replace(/(^|\s)좀(?=\s|$)/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+  for (let changed = true; changed; ) {
+    changed = false
+    for (const e of ENDINGS) {
+      if (t.endsWith(e) && t.length > e.length) {
+        const rest = t.slice(0, -e.length).trim()
+        if (rest === '') continue
+        t = rest
+        changed = true
+        break
+      }
+    }
+  }
+  return t
+}
+
+export function phraseKey(p: Pick<LearnedPhrase, 'template' | 'slot'>): string {
+  return `${p.slot ?? 'none'}|${p.template}`
+}
+
+const fixedLength = (template: string): number =>
+  template.replace(SLOT, '').replace(/\s+/g, '').length
+
+/** The command's value and which slot it would fill. */
+function valueOf(intent: ExecIntent): { slot: SlotKind; value: string | number } | null {
+  switch (intent.kind) {
+    case 'checkPort':
+    case 'killPort':
+      return { slot: 'port', value: intent.port }
+    case 'launchApp':
+      return { slot: 'app', value: intent.app }
+    case 'showClaude':
+      return null
+    default:
+      return intent.project ? { slot: 'project', value: intent.project } : null
+  }
+}
+
+function replacePort(t: string, port: number): string | null {
+  const tokens = t.split(' ')
+  for (let i = 0; i < tokens.length; i++) {
+    const m = tokens[i].match(NUMBER_TOKEN)
+    if (m && parseKoreanNumber(m[1]) === port) {
+      tokens[i] = SLOT + m[2]
+      return tokens.join(' ')
+    }
+  }
+  return null
+}
+
+function replaceName(t: string, names: (string | undefined)[]): string | null {
+  for (const name of names) {
+    const n = name?.trim()
+    if (!n) continue
+    const i = t.toLowerCase().indexOf(n.toLowerCase())
+    if (i >= 0) return t.slice(0, i) + SLOT + t.slice(i + n.length)
+  }
+  return null
+}
+
+/**
+ * The template to learn from a sentence and the command it meant, or null when it must not
+ * be learned (too little fixed text, or the rules already read it as another command).
+ */
+export function makeTemplate(text: string, intent: ExecIntent, spokenName?: string): Template | null {
+  const t = normalizePhrase(text)
+  if (t === '') return null
+  const rule = matchIntent(text)
+  if (rule && rule.kind !== intent.kind) return null
+
+  const v = valueOf(intent)
+  let out: Template
+  if (!v) {
+    out = { template: t, kind: intent.kind }
+  } else {
+    const replaced =
+      v.slot === 'port'
+        ? replacePort(t, v.value as number)
+        : replaceName(t, [spokenName, String(v.value)])
+    out = replaced
+      ? { template: replaced, kind: intent.kind, slot: v.slot }
+      : { template: t, kind: intent.kind, fixed: v.value }
+  }
+  return fixedLength(out.template) < MIN_FIXED ? null : out
+}
+
+const escapeRe = (s: string): string => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+
+function templateRegex(p: LearnedPhrase): RegExp {
+  const i = p.template.indexOf(SLOT)
+  if (!p.slot || i < 0) return new RegExp(`^${escapeRe(p.template)}$`)
+  let before = p.template.slice(0, i)
+  let after = p.template.slice(i + SLOT.length)
+  let group: string
+  if (p.slot === 'port') group = '(\\S+)'
+  else if (p.slot === 'app') group = '(.+?)'
+  else {
+    // A project slot may be left out ("서버 올려"), together with the space next to it.
+    if (after.startsWith(' ')) {
+      after = after.slice(1)
+      group = '(?:(.+?) )?'
+    } else if (before.endsWith(' ')) {
+      before = before.slice(0, -1)
+      group = '(?: (.+?))?'
+    } else group = '(.+?)?'
+  }
+  return new RegExp(`^${escapeRe(before)}${group}${escapeRe(after)}$`)
+}
+
+function intentFor(kind: ExecIntent['kind'], value: string | number | undefined): ExecIntent | null {
+  switch (kind) {
+    case 'checkPort':
+    case 'killPort': {
+      const port = typeof value === 'number' ? value : value ? parseKoreanNumber(value) : null
+      if (port === null || !Number.isInteger(port) || port < 1 || port > 65535) return null
+      return { kind, port }
+    }
+    case 'launchApp':
+      return value === undefined || String(value).trim() === ''
+        ? null
+        : { kind, app: String(value).trim() }
+    case 'showClaude':
+      return { kind }
+    default: {
+      if (!PROJECT_KINDS.has(kind)) return null
+      const project = value === undefined ? '' : String(value).trim()
+      return (project ? { kind, project } : { kind }) as ExecIntent
+    }
+  }
+}
+
+/** Learned phrases that fit the sentence: longer fixed text first, then most recently used. */
+export function matchPhrases(text: string, phrases: Record<string, LearnedPhrase>): LearnedMatch[] {
+  const t = normalizePhrase(text)
+  if (t === '') return []
+  const hits: { key: string; intent: ExecIntent; p: LearnedPhrase }[] = []
+  for (const [key, p] of Object.entries(phrases)) {
+    const m = t.match(templateRegex(p))
+    if (!m) continue
+    const value = p.slot ? m[1] : p.fixed
+    const intent = intentFor(p.kind, value)
+    if (intent) hits.push({ key, intent, p })
+  }
+  hits.sort(
+    (a, b) =>
+      fixedLength(b.p.template) - fixedLength(a.p.template) || b.p.lastUsedAt - a.p.lastUsedAt
+  )
+  return hits.map(({ key, intent }) => ({ key, intent }))
+}
+
+/** Learned phrases kept in memory.json (`learnedPhrases`). */
+export class PhraseBook {
+  constructor(
+    private readonly memory: JsonStore<Memory>,
+    private readonly now: () => number = Date.now
+  ) {}
+
+  private all(): Record<string, LearnedPhrase> {
+    return this.memory.get().learnedPhrases ?? {}
+  }
+
+  /** Saves the template and returns its key; null when the sentence must not be learned. */
+  learn(text: string, intent: ExecIntent, spokenName?: string): string | null {
+    const t = makeTemplate(text, intent, spokenName)
+    if (!t) return null
+    const key = phraseKey(t)
+    const at = this.now()
+    this.memory.update((m) => {
+      const book = (m.learnedPhrases ??= {})
+      book[key] = { ...t, learnedAt: at, lastUsedAt: at, uses: 0 }
+      const keys = Object.keys(book)
+      if (keys.length > MAX_PHRASES) {
+        keys
+          .sort((a, b) => book[a].lastUsedAt - book[b].lastUsedAt)
+          .slice(0, keys.length - MAX_PHRASES)
+          .forEach((k) => delete book[k])
+      }
+    })
+    return key
+  }
+
+  match(text: string): LearnedMatch[] {
+    return matchPhrases(text, this.all())
+  }
+
+  used(key: string): void {
+    if (!this.all()[key]) return
+    const at = this.now()
+    this.memory.update((m) => {
+      const p = m.learnedPhrases[key]
+      if (!p) return
+      p.lastUsedAt = at
+      p.uses += 1
+    })
+  }
+
+  forget(key: string): void {
+    if (!this.all()[key]) return
+    this.memory.update((m) => {
+      delete m.learnedPhrases[key]
+    })
+  }
+
+  count(): number {
+    return Object.keys(this.all()).length
+  }
+}

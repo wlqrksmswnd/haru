@@ -26,7 +26,8 @@ test('returns defaults for missing file', () => {
     characterPos: null,
     appAliases: {},
     projectAliases: {},
-    claudeNotify: null
+    claudeNotify: null,
+    learnedPhrases: {}
   })
 })
 
@@ -91,7 +92,8 @@ test('update persists immediately, creating parent dir, and reloads', () => {
     characterPos: null,
     appAliases: {},
     projectAliases: {},
-    claudeNotify: null
+    claudeNotify: null,
+    learnedPhrases: {}
   })
   expect(fs.existsSync(f + '.tmp')).toBe(false)
 })
@@ -142,4 +144,12 @@ test('memory defaults include empty alias maps', () => {
   const f = path.join(dir, 'old.json')
   fs.writeFileSync(f, JSON.stringify({ lastProject: 'C:/x' }))
   expect(new JsonStore(f, DEFAULT_MEMORY).get().appAliases).toEqual({})
+})
+
+test('memory defaults include learnedPhrases (old file without the key)', () => {
+  const f = path.join(dir, 'old.json')
+  fs.writeFileSync(f, JSON.stringify({ lastProject: 'C:/d/x', appAliases: { 디코: 'Discord' } }))
+  const m = new JsonStore(f, DEFAULT_MEMORY).get()
+  expect(m.learnedPhrases).toEqual({})
+  expect(m.appAliases).toEqual({ 디코: 'Discord' })
 })
