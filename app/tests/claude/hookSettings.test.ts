@@ -145,3 +145,28 @@ test('write creates the folder and needs no backup for a new file', () => {
 test('defaultClaudeSettingsPath', () => {
   expect(defaultClaudeSettingsPath('C:\\Users\\me')).toBe('C:\\Users\\me\\.claude\\settings.json')
 })
+
+test("the user's own empty entries survive turning hooks on and off", () => {
+  // An empty "hooks": {} or "Stop": [] that Haru then filled cannot be told apart from one
+  // Haru created, so it goes on toggle-off; empties Haru never touched always stay.
+  for (const before of [
+    { hooks: { PreToolUse: [] } },
+    { model: 'opus', hooks: { PreToolUse: [], Stop: [{ hooks: [] }] } },
+    { hooks: { PreToolUse: [{ hooks: [] }] } }
+  ]) {
+    const copy = structuredClone(before)
+    const on = withHaruHooks(before, 1, 't')
+    expect(hasHaruHooks(on)).toBe(true)
+    expect(withoutHaruHooks(on)).toEqual(copy)
+    expect(withoutHaruHooks(before)).toEqual(copy) // nothing of Haru's: nothing changes
+  }
+  expect(withoutHaruHooks({ hooks: {} })).toEqual({ hooks: {} })
+})
+
+test('the backup keeps the file as it was before Haru first wrote it', () => {
+  const f = path.join(dir, 'settings.json')
+  fs.writeFileSync(f, '{"model":"opus"}', 'utf8')
+  writeClaudeSettings(f, { model: 'sonnet' })
+  writeClaudeSettings(f, { model: 'haiku' })
+  expect(fs.readFileSync(`${f}.haru-bak`, 'utf8')).toBe('{"model":"opus"}')
+})

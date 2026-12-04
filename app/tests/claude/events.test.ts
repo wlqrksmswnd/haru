@@ -57,3 +57,12 @@ test('texts', () => {
     'blog: Claude Code가 확인을 기다려요'
   )
 })
+
+test('without a folder name the notice has no prefix', () => {
+  expect(claudeEventText({ kind: 'done', project: 'Claude Code' })).toBe(
+    'Claude Code 작업 끝났어요'
+  )
+  expect(claudeEventText({ kind: 'permission', project: 'Claude Code', tool: 'Bash' })).toBe(
+    'Claude Code가 Bash 실행 확인을 기다려요'
+  )
+})

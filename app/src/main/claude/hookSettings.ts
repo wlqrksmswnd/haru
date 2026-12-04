@@ -46,13 +46,18 @@ export function hasHaruHooks(settings: unknown): boolean {
   )
 }
 
-/** A copy without Haru's hooks; groups, events and `hooks` left empty by that go too. */
+/**
+ * A copy without Haru's hooks. A group, event or `hooks` left empty by taking Haru's out goes
+ * too; anything that was already empty (the user's own) stays as it was.
+ */
 export function withoutHaruHooks(settings: Settings): Settings {
   const out = structuredClone(settings)
   if (!isObject(out.hooks)) return out
   const hooks = out.hooks
+  let removedAny = false
   for (const [event, groups] of Object.entries(hooks)) {
     if (!Array.isArray(groups)) continue
+    let removed = false
     const kept: unknown[] = []
     for (const g of groups) {
       if (!isObject(g) || !Array.isArray((g as Group).hooks)) {
@@ -61,13 +66,19 @@ export function withoutHaruHooks(settings: Settings): Settings {
       }
       const inner = (g as Group).hooks as unknown[]
       const rest = inner.filter((h) => !isHaru(h))
-      if (rest.length === inner.length) kept.push(g)
-      else if (rest.length > 0) kept.push({ ...g, hooks: rest })
+      if (rest.length === inner.length) {
+        kept.push(g)
+        continue
+      }
+      removed = true
+      if (rest.length > 0) kept.push({ ...g, hooks: rest })
     }
+    if (!removed) continue
+    removedAny = true
     if (kept.length > 0) hooks[event] = kept
     else delete hooks[event]
   }
-  if (Object.keys(hooks).length === 0) delete out.hooks
+  if (removedAny && Object.keys(hooks).length === 0) delete out.hooks
   return out
 }
 
@@ -118,10 +129,14 @@ export function readClaudeSettings(
   return { ok: true, settings: parsed }
 }
 
-/** Backs the original up to `<file>.haru-bak`, then writes through a temp file and rename. */
+/**
+ * Writes through a temp file and rename. The first time Haru changes the file, the original
+ * is kept as `<file>.haru-bak`; later writes leave that backup alone.
+ */
 export function writeClaudeSettings(file: string, settings: Settings): void {
   fs.mkdirSync(path.dirname(file), { recursive: true })
-  if (fs.existsSync(file)) fs.copyFileSync(file, `${file}.haru-bak`)
+  const backup = `${file}.haru-bak`
+  if (fs.existsSync(file) && !fs.existsSync(backup)) fs.copyFileSync(file, backup)
   const tmp = `${file}.tmp`
   fs.writeFileSync(tmp, JSON.stringify(settings, null, 2) + '\n', 'utf8')
   fs.renameSync(tmp, file)

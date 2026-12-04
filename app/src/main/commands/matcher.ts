@@ -94,10 +94,10 @@ export function matchIntent(text: string): Intent | null {
     }
   }
 
-  // Before the server-log rule: "테스트 로그" is the test run's log, not the server's.
-  const testLogs = t.match(/^(?:(.*?)\s*)테스트\s*로그/)
+  // Before the server-log rule: "테스트 로그"/"빌드 로그" is the task run's log, not the server's.
+  const testLogs = t.match(/^(?:(.*?)\s*)(?:테스트|빌드)\s*로그/)
   if (testLogs) return withProject('showTestLogs', testLogs[1])
-  const stopTests = t.match(/^(?:(.*?)\s*)테스트\s*(멈|중지|그만|꺼)/)
+  const stopTests = t.match(/^(?:(.*?)\s*)(?:테스트|빌드)\s*(멈|중지|그만|꺼)/)
   if (stopTests) return withProject('stopTests', stopTests[1])
   const runTests = t.match(/^(?:(.*?)\s*)테스트\s*(돌려|해|실행|시작)/)
   if (runTests) return withProject('runTests', runTests[1])

@@ -49,7 +49,8 @@ const keyOf = (t: Target): string => `${t.part.label}> ${t.cmd}`
 type PartResult = TaskResult & { label: string; startFailed?: true }
 
 /** One build/test run of a project: its parts one after another. */
-type Run = { kind: TaskKind; current: ChildLike | null; stopped: boolean }
+/** `currentExited`: the current part's process has ended (also while Haru was stopping it). */
+type Run = { kind: TaskKind; current: ChildLike | null; currentExited: boolean; stopped: boolean }
 
 export class TaskRunner {
   private running = new Map<string, Run>()
@@ -119,7 +120,7 @@ export class TaskRunner {
           rows: [
             ...targets.map((t, i) => ({ label: `${i + 1}. ${t.part.label}`, value: t.cmd })),
             { label: `${all + 1}. 모두`, value: '차례로 전부' },
-            { label: '', value: "'2번'처럼 말해도 돼요. 고른 건 기억해 둘게요" }
+            { label: '', value: "'2번'처럼 말해도 돼요" }
           ],
           actions: [
             ...targets.map((t, i) => ({ id: pickId(i), label: t.part.label })),
@@ -135,7 +136,7 @@ export class TaskRunner {
 
   async stop(project: Project): Promise<ToolOutcome> {
     const run = this.running.get(project.path)
-    if (!run) return say('돌고 있는 테스트가 없어요')
+    if (!run) return say('돌고 있는 테스트나 빌드가 없어요')
     run.stopped = true
     this.running.delete(project.path)
     const pid = run.current?.pid
@@ -143,7 +144,9 @@ export class TaskRunner {
       try {
         await killProcessTree(this.exec, pid)
       } catch {
-        return say(`${project.name} ${WORD[run.kind]}를 멈추지 못했어요`)
+        // Still running: keep tracking it, so its result still comes and no second copy starts.
+        if (this.resume(project, run))
+          return say(`${project.name} ${WORD[run.kind]}를 멈추지 못했어요`)
       }
     }
     return say(`${project.name} ${WORD[run.kind]} 멈췄어요`)
@@ -151,7 +154,7 @@ export class TaskRunner {
 
   logs(project: Project, n = DEFAULT_LOG_LINES): ToolOutcome {
     const buf = this.logBuffers.get(project.path)
-    if (!buf || buf.lines.length === 0) return say('테스트 로그가 아직 없어요')
+    if (!buf || buf.lines.length === 0) return say('테스트나 빌드 로그가 아직 없어요')
     return {
       present: {
         kind: 'log',
@@ -174,6 +177,17 @@ export class TaskRunner {
     }
   }
 
+  /**
+   * After a failed kill: track the run again unless its process ended anyway (taskkill then
+   * fails too) or another run took its place. True when it was put back.
+   */
+  private resume(project: Project, run: Run): boolean {
+    if (run.currentExited || this.running.has(project.path)) return false
+    run.stopped = false
+    this.running.set(project.path, run)
+    return true
+  }
+
   private remember(project: Project, chosen: Target[]): void {
     this.memory.update((m) => {
       const keys = chosen.map(keyOf)
@@ -184,7 +198,7 @@ export class TaskRunner {
 
   /** Starts the parts one after another; returns what to say now. */
   private start(project: Project, kind: TaskKind, targets: Target[]): string {
-    const run: Run = { kind, current: null, stopped: false }
+    const run: Run = { kind, current: null, currentExited: false, stopped: false }
     this.running.set(project.path, run)
     const log = { kind, lines: [] as string[] }
     this.logBuffers.set(project.path, log)
@@ -211,6 +225,7 @@ export class TaskRunner {
         return next(i + 1)
       }
       run.current = child
+      run.currentExited = false
       const lines: string[] = []
       child.onLine((raw) => {
         const line = raw.replace(ANSI, '')
@@ -218,6 +233,7 @@ export class TaskRunner {
         push(line)
       })
       child.onExit((code) => {
+        if (run.current === child) run.currentExited = true
         if (!isCurrent()) return // stopped or timed out: already told
         const r = kind === 'test' ? readTestResult(lines, code) : readBuildResult(lines, code)
         results.push({ ...r, label: t.part.label })
@@ -231,9 +247,20 @@ export class TaskRunner {
       this.running.delete(project.path)
       const pid = run.current?.pid
       const kill = pid !== undefined ? killProcessTree(this.exec, pid) : Promise.resolve()
-      void kill
-        .catch((e) => console.error('[haru] failed to stop timed-out task:', e))
-        .finally(() => this.notify(held(`${project.name} ${WORD[kind]}가 10분이 넘어서 멈췄어요`)))
+      const stoppedText = `${project.name} ${WORD[kind]}가 10분이 넘어서 멈췄어요`
+      void kill.then(
+        () => this.notify(held(stoppedText)),
+        (e) => {
+          console.error('[haru] failed to stop timed-out task:', e)
+          this.notify(
+            held(
+              this.resume(project, run)
+                ? `${project.name} ${WORD[kind]}가 10분이 넘었는데 멈추지 못했어요`
+                : stoppedText
+            )
+          )
+        }
+      )
     }, TASK_TIMEOUT_MS)
 
     next(0)

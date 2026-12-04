@@ -36,7 +36,11 @@ class FakeChild implements ChildLike {
   }
 }
 
-function setup(parts: Part[], approved: string[] = []) {
+function setup(
+  parts: Part[],
+  approved: string[] = [],
+  execResult: Parameters<typeof fakeExec>[0] = {}
+) {
   const children: FakeChild[] = []
   const spawned: { cmd: string; cwd: string; env?: Record<string, string> }[] = []
   const spawn: Spawner = (cmd, cwd, env) => {
@@ -45,7 +49,7 @@ function setup(parts: Part[], approved: string[] = []) {
     children.push(c)
     return c
   }
-  const exec = fakeExec()
+  const exec = fakeExec(execResult)
   const mem = { approvedCommands: { [project.path]: approved } } as unknown as Memory
   const memory = { get: () => mem, update: (fn: (m: Memory) => void) => fn(mem) } as never
   const notes: Presentation[] = []
@@ -130,7 +134,7 @@ test('several parts show a choice card with 모두', () => {
       { label: '1. app', value: 'npm run test' },
       { label: '2. voice', value: taskCommand(voice, 'test') },
       { label: '3. 모두', value: '차례로 전부' },
-      { label: '', value: "'2번'처럼 말해도 돼요. 고른 건 기억해 둘게요" }
+      { label: '', value: "'2번'처럼 말해도 돼요" }
     ],
     actions: [
       { id: 'pick:0', label: 'app' },
@@ -289,12 +293,12 @@ test('stop kills the tree, stays quiet, and the next part does not start', async
   children[0].exit(1)
   expect(spawned).toHaveLength(1)
   expect(notes).toEqual([])
-  expect(say(await runner.stop(project))).toBe('돌고 있는 테스트가 없어요')
+  expect(say(await runner.stop(project))).toBe('돌고 있는 테스트나 빌드가 없어요')
 })
 
 test('logs', () => {
   const { runner, children } = setup([app], ['app> npm run test'])
-  expect(say(runner.logs(project))).toBe('테스트 로그가 아직 없어요')
+  expect(say(runner.logs(project))).toBe('테스트나 빌드 로그가 아직 없어요')
   runner.run(project, 'test')
   children[0].emit('\x1b[31mline one\x1b[0m')
   const o = runner.logs(project)
@@ -318,4 +322,46 @@ test('stopAll kills every running task quietly', async () => {
   expect(exec.calls).toHaveLength(1)
   children[0].exit(1)
   expect(notes).toEqual([])
+})
+
+test('a failed stop keeps the run tracked and its result still comes', async () => {
+  const { runner, children, notes } = setup([app], ['app> npm run test'], {
+    code: 1,
+    stderr: 'denied'
+  })
+  runner.run(project, 'test')
+  expect(say(await runner.stop(project))).toBe('Haru 테스트를 멈추지 못했어요')
+  expect(say(runner.run(project, 'test'))).toBe('이미 테스트 중이에요')
+  children[0].emit('      Tests  3 passed (3)')
+  children[0].exit(0)
+  expect(notes).toEqual([{ kind: 'bubble', text: 'app 테스트 통과 (3개)', holdMs: HOLD_MS }])
+})
+
+test('a stop whose kill fails because the process already ended counts as stopped', async () => {
+  let children: FakeChild[] = []
+  const s = setup([app], ['app> npm run test'], () => {
+    children[0].exit(1) // ended on its own while taskkill ran
+    return { code: 128, stderr: 'not found' }
+  })
+  children = s.children
+  s.runner.run(project, 'test')
+  expect(say(await s.runner.stop(project))).toBe('Haru 테스트 멈췄어요')
+  expect(s.notes).toEqual([])
+  expect(say(s.runner.run(project, 'test'))).toBe('app 테스트 돌리는 중이에요')
+})
+
+test('a timeout whose kill fails says so and keeps tracking the run', async () => {
+  const { runner, children, notes, timers } = setup([app], ['app> npm run test'], { code: 1 })
+  runner.run(project, 'test')
+  timers[0].fn()
+  await vi.waitFor(() => expect(notes).toHaveLength(1))
+  expect(notes[0]).toEqual({
+    kind: 'bubble',
+    text: 'Haru 테스트가 10분이 넘었는데 멈추지 못했어요',
+    holdMs: HOLD_MS
+  })
+  expect(say(runner.run(project, 'test'))).toBe('이미 테스트 중이에요')
+  children[0].exit(1)
+  expect(notes).toHaveLength(2)
+  expect(notes[1].kind).toBe('card')
 })

@@ -69,3 +69,10 @@ test.each([
   ['테스트 그만', { kind: 'stopTests' }],
   ['테스트 꺼줘', { kind: 'stopTests' }]
 ])('%s → %j (build/test)', (text, want) => expect(matchIntent(text)).toEqual(want))
+
+test.each([
+  ['빌드 멈춰', { kind: 'stopTests' }],
+  ['빌드 그만해', { kind: 'stopTests' }],
+  ['빌드 로그 보여줘', { kind: 'showTestLogs' }],
+  ['블로그 빌드 로그 보여줘', { kind: 'showTestLogs', project: '블로그' }]
+])('%s → %j (build stop/logs)', (text, want) => expect(matchIntent(text)).toEqual(want))
