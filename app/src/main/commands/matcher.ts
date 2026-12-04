@@ -80,6 +80,8 @@ export function matchIntent(text: string): Intent | null {
   const project = t.match(/^(?:(.+?)\s+)?프로젝트\s*열/)
   if (project) return withProject('openProject', project[1])
 
+  if (/^(클로드|claude)\s*(보여|열어|띄워)/i.test(t)) return { kind: 'showClaude' }
+
   const app = t.match(/^(.+?)\s*(켜|실행)/)
   if (app) return { kind: 'launchApp', app: app[1] }
 

@@ -46,3 +46,10 @@ test.each([
 
 test('unknown sentence → null', () => expect(matchIntent('오늘 날씨 어때')).toBeNull())
 test('empty → null', () => expect(matchIntent('  ')).toBeNull())
+
+test.each([
+  ['클로드 보여줘', { kind: 'showClaude' }],
+  ['Claude 열어줘', { kind: 'showClaude' }],
+  ['클로드 띄워줘', { kind: 'showClaude' }],
+  ['디스코드 켜줘', { kind: 'launchApp', app: '디스코드' }]
+])('%s → %j (Claude window)', (text, want) => expect(matchIntent(text)).toEqual(want))

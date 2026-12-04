@@ -7,6 +7,8 @@ export type Intent =
   | { kind: 'stopServer'; project?: string }
   | { kind: 'restartServer'; project?: string }
   | { kind: 'showLogs'; project?: string }
+  /** "클로드 보여줘": bring the Claude app window to the front */
+  | { kind: 'showClaude' }
   | { kind: 'confirm'; yes: boolean }
   /** "2번", "두 번째": 0-based index into the pending card's choices */
   | { kind: 'choose'; index: number }

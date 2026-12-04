@@ -20,7 +20,18 @@ import icon from '../../resources/icon.png?asset'
 import { createClaudeInterpreter } from './ai/claudeInterpreter'
 import type { AiContext } from './ai/types'
 import { matchIntent } from './commands/matcher'
-import { isActionId, type Presentation } from './commands/types'
+import { HOLD_MS, isActionId, type Presentation } from './commands/types'
+import { claudeEventText, type ClaudeEvent } from './claude/events'
+import {
+  defaultClaudeSettingsPath,
+  hasHaruHooks,
+  readClaudeSettings,
+  withHaruHooks,
+  withoutHaruHooks,
+  writeClaudeSettings
+} from './claude/hookSettings'
+import { newToken, startNotifyServer, type NotifyServer } from './claude/notifyServer'
+import { isClaudeInFront, showClaudeTool } from './claude/window'
 import { foreground } from './context/foreground'
 import { registerHotkey } from './hotkey'
 import { listProjects, normalizeAlias, resolveProject } from './context/projects'
@@ -62,6 +73,7 @@ let tray: Tray | null = null
 let servers: DevServerManager | null = null
 let voice: VoiceClient | null = null
 let orchestrator: Orchestrator | null = null
+let notifyServer: NotifyServer | null = null
 
 const bubble = (text: string): Presentation => ({ kind: 'bubble', text })
 /** Walking the Start Menu on every AI call is slow; shortcuts rarely change. */
@@ -80,6 +92,12 @@ const present = (p: Presentation): void => send('haru:present', p)
 /** Everything shown goes through the orchestrator so a replaced confirm card is also cancelled. */
 const notify = (p: Presentation): void => (orchestrator ? orchestrator.notify(p) : present(p))
 const setState = (s: HaruState): void => send('haru:state', s)
+/** Notices nobody asked for: they wait while a confirm/choice card waits for its answer. */
+const notifyWhenFree = (p: Presentation): void =>
+  orchestrator ? orchestrator.notifyWhenFree(p) : present(p)
+/** First choice for the Claude Code notice endpoint; a busy port moves to the next free one. */
+const NOTIFY_PORT = 47615
+const SETTINGS_UNREADABLE = 'Claude Code 설정 파일을 읽지 못했어요'
 
 function sendCharacter(config: JsonStore<Config>): void {
   const file = config.get().characterImage
@@ -144,11 +162,73 @@ function start(): void {
       })
       voice?.setWake({ ...wakeSettings(), enabled: on })
       refreshTray()
+    },
+    claudeNotifyEnabled: () => {
+      const r = readClaudeSettings(claudeSettings)
+      return r.ok && hasHaruHooks(r.settings)
+    },
+    onToggleClaudeNotify: (on) => {
+      setClaudeHooks(on)
+      refreshTray()
     }
   }
   const refreshTray = (): void => tray?.setContextMenu(buildTrayMenu(trayItems))
-  tray = createTray(trayItems)
   const memory = new JsonStore<Memory>(path.join(userData, 'memory.json'), DEFAULT_MEMORY)
+
+  // ── Claude Code notices: hooks in the user's ~/.claude/settings.json post to Haru. ──
+  const claudeSettings = defaultClaudeSettingsPath(app.getPath('home'))
+  if (!memory.get().claudeNotify) {
+    memory.update((m) => {
+      m.claudeNotify = { token: newToken(), port: NOTIFY_PORT }
+    })
+  }
+  /** Turns Haru's hooks on or off; only Haru's own hooks change. False when nothing changed. */
+  const setClaudeHooks = (on: boolean): boolean => {
+    const r = readClaudeSettings(claudeSettings)
+    if (!r.ok) {
+      notify(bubble(SETTINGS_UNREADABLE))
+      return false
+    }
+    const cn = memory.get().claudeNotify
+    if (on && !cn) return false
+    try {
+      writeClaudeSettings(
+        claudeSettings,
+        on && cn ? withHaruHooks(r.settings, cn.port, cn.token) : withoutHaruHooks(r.settings)
+      )
+      return true
+    } catch (e) {
+      console.error('[haru] writing Claude Code settings failed:', e)
+      notify(bubble('Claude Code 설정 파일을 고치지 못했어요'))
+      return false
+    }
+  }
+  const onClaudeEvent = (e: ClaudeEvent): void => {
+    void foreground().then((fg) => {
+      if (isClaudeInFront(fg)) return // already looking at it
+      notifyWhenFree({
+        kind: 'bubble',
+        text: claudeEventText(e),
+        holdMs: HOLD_MS,
+        onClick: 'showClaude'
+      })
+    })
+  }
+  const cn = memory.get().claudeNotify
+  if (cn) {
+    startNotifyServer({ token: cn.token, port: cn.port, onEvent: onClaudeEvent })
+      .then((srv) => {
+        notifyServer = srv
+        if (srv.port === cn.port) return
+        // The usual port was busy: remember the new one and point existing hooks at it.
+        memory.update((m) => {
+          m.claudeNotify = { token: cn.token, port: srv.port }
+        })
+        if (trayItems.claudeNotifyEnabled()) setClaudeHooks(true)
+      })
+      .catch((e) => console.error('[haru] Claude Code notice endpoint failed to start:', e))
+  }
+  tray = createTray(trayItems)
 
   protocol.handle(CHARACTER_SCHEME, () => {
     const file = config.get().characterImage
@@ -229,7 +309,7 @@ function start(): void {
         // not a URL: ignore
       }
     },
-    showClaude: async () => ({ present: bubble('아직 준비 중이에요') }),
+    showClaude: () => showClaudeTool(exec),
     present,
     setState
   })
@@ -254,11 +334,14 @@ function start(): void {
           console.log(`[haru] wake ignored: ${route.reason} ${e.text}`)
           return
         }
-        orch.handleTranscript(route.text, { ai: route.ai }).catch((err) => console.error('[haru]', err))
+        orch
+          .handleTranscript(route.text, { ai: route.ai })
+          .catch((err) => console.error('[haru]', err))
         return
       }
       case 'wakeStatus':
-        if (e.state === 'unavailable') console.log(`[haru] wake word unavailable: ${e.reason ?? ''}`)
+        if (e.state === 'unavailable')
+          console.log(`[haru] wake word unavailable: ${e.reason ?? ''}`)
         return refreshTray()
       case 'error':
         notify(bubble(`음성 인식에 문제가 생겼어요: ${e.message}`))
@@ -322,6 +405,9 @@ type TrayItems = {
   wakeEnabled: () => boolean
   wakeState: () => WakeState
   onToggleWake: (on: boolean) => void
+  /** Whether Haru's hooks are in ~/.claude/settings.json (read from the file each time). */
+  claudeNotifyEnabled: () => boolean
+  onToggleClaudeNotify: (on: boolean) => void
 }
 
 /** Rebuilt on wakeStatus so the wake checkbox follows the voice service. */
@@ -338,6 +424,12 @@ function buildTrayMenu(items?: TrayItems): Menu {
             enabled: !unavailable,
             checked: items.wakeEnabled(),
             click: (item: Electron.MenuItem) => items.onToggleWake(item.checked)
+          },
+          {
+            type: 'checkbox' as const,
+            label: 'Claude Code 알림',
+            checked: items.claudeNotifyEnabled(),
+            click: (item: Electron.MenuItem) => items.onToggleClaudeNotify(item.checked)
           },
           { type: 'separator' as const }
         ]
@@ -386,6 +478,7 @@ app.on('before-quit', (e) => {
   void stopped.finally(() => {
     clearTimeout(timer)
     voice?.dispose()
+    void notifyServer?.close()
     cleanup = 'done'
     app.quit()
   })

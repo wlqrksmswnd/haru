@@ -373,6 +373,8 @@ export class Orchestrator {
         return d.checkPort(intent.port)
       case 'killPort':
         return d.killPort(intent.port)
+      case 'showClaude':
+        return d.showClaude()
       case 'openProject':
       case 'startServer':
       case 'stopServer':

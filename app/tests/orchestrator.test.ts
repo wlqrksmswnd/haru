@@ -748,3 +748,10 @@ test('showClaude action presents the tool outcome', async () => {
   expect(showClaude).toHaveBeenCalledTimes(1)
   expect(presented).toEqual([bubble('Claude 열었어요')])
 })
+
+test('showClaude intent runs tool', async () => {
+  const { orch, deps, presented } = setup({}, { kind: 'showClaude' })
+  await orch.handleTranscript('클로드 보여줘')
+  expect(deps.showClaude).toHaveBeenCalledTimes(1)
+  expect(presented).toEqual([bubble('shown')])
+})

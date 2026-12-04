@@ -6,7 +6,10 @@ export type ClaudeEvent =
 /** The session's working folder name, which tells several sessions apart. */
 function projectOf(body: Record<string, unknown>): string {
   const cwd = typeof body.cwd === 'string' ? body.cwd : ''
-  const name = cwd.split(/[\\/]+/).filter(Boolean).pop()
+  const name = cwd
+    .split(/[\\/]+/)
+    .filter(Boolean)
+    .pop()
   return name ?? 'Claude Code'
 }
 
