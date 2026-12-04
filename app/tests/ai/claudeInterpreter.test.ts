@@ -3,7 +3,8 @@ import Anthropic from '@anthropic-ai/sdk'
 import {
   buildTools,
   createClaudeInterpreter,
-  parseResponse
+  parseResponse,
+  systemPrompt
 } from '../../src/main/ai/claudeInterpreter'
 import type { AiContext } from '../../src/main/ai/types'
 
@@ -95,6 +96,10 @@ describe('buildTools', () => {
     }
     expect(toolNamed(tools, 'runTests')?.input_schema?.properties?.project?.enum).toEqual(ctx.projects)
     expect(toolNamed(tools, 'showClaude')?.input_schema?.properties).toEqual({})
+  })
+
+  it('buildTools is byte-identical for the same names (a changed prefix breaks the prompt cache)', () => {
+    expect(JSON.stringify(buildTools(ctx))).toBe(JSON.stringify(buildTools({ ...ctx })))
   })
 
   it('buildTools drops enum tools when lists are empty', () => {
@@ -225,6 +230,11 @@ describe('parseResponse', () => {
     expect(r).toMatchObject({ copyText: 'npm cache clean --force', command: true })
   })
 
+  it('a backticked single word (a port, a setting name) is not a command', () => {
+    const r = parseResponse(msg([text('기본 포트는 `5173`이에요.')]), ctx, 'q')
+    expect(r).toMatchObject({ copyText: '기본 포트는 `5173`이에요.', command: false })
+  })
+
   it('copyText falls back to whole answer', () => {
     const r = parseResponse(msg([text('그냥 다시 켜 보세요.')]), ctx, 'q')
     expect(r).toMatchObject({ kind: 'answer', copyText: '그냥 다시 켜 보세요.', command: false })
@@ -286,13 +296,18 @@ describe('createClaudeInterpreter', () => {
     await createClaudeInterpreter(() => client).interpret('8081에 있는 거 꺼줘', ctx)
     const { body, opts } = calls[0]
     expect(Object.keys(body).sort()).toEqual(
-      ['max_tokens', 'messages', 'model', 'output_config', 'system', 'tools'].sort()
+      ['max_tokens', 'messages', 'model', 'output_config', 'system', 'thinking', 'tools'].sort()
     )
     expect(body.model).toBe('claude-haiku-5-5')
     expect(body.max_tokens).toBe(1024)
     expect(body.output_config).toEqual({ effort: 'low' })
     expect(body.messages).toEqual([{ role: 'user', content: '8081에 있는 거 꺼줘' }])
-    expect(body.thinking).toBeUndefined()
+    // Thinking off: an intent pick needs no reasoning, and thinking tokens were most of the wait.
+    expect(body.thinking).toEqual({ type: 'disabled' })
+    // The system block carries the cache breakpoint, so tools + system (~7k tokens) are cached for an hour.
+    expect(body.system).toEqual([
+      { type: 'text', text: systemPrompt(), cache_control: { type: 'ephemeral', ttl: '1h' } }
+    ])
     expect(opts).toMatchObject({ timeout: 15_000, maxRetries: 0 })
   })
 })

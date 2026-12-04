@@ -6,6 +6,11 @@ export const MODEL = 'claude-haiku-5-5'
 export const WEB_SEARCH_TOOL = 'web_search_20250305' as const
 export const AI_TIMEOUT_MS = 15_000
 const MAX_TOKENS = 1024
+/**
+ * Thinking off (Haiku 5.5 allows it at effort high or below). Even at effort low it spent up to
+ * ~350 thinking tokens on a one-tool pick, most of the wait. Revert this one line to turn it back on.
+ */
+const THINKING: Anthropic.Messages.ThinkingConfigParam = { type: 'disabled' }
 const MAX_SOURCES = 3
 const UNKNOWN_REPLY = '모르겠음'
 
@@ -98,7 +103,9 @@ export function systemPrompt(): string {
     `2) 맞는 이름이 목록에 없거나 무엇을 하라는지 모르겠으면 도구를 고르지 말고 정확히 "${UNKNOWN_REPLY}"라고만 답한다. 비슷한 것을 억지로 고르지 않는다.`,
     '3) spokenName에는 사용자가 실제로 말한 이름을 그대로 넣는다(예: "디코 켜줘" → spokenName "디코").',
     '4) 질문이면 필요할 때 웹 검색을 하고, 한국어로 핵심만 2~4줄로 답한다. 인사말이나 군더더기는 쓰지 않는다.',
-    '5) 답에 실행할 명령어가 있으면 백틱(`…`)으로 감싼다.'
+    '5) 답에 실행할 명령어가 있으면 백틱(`…`)으로 감싼다.',
+    // With thinking off a model can write a tool call as plain text; this keeps it in tool_use.
+    '6) 도구를 쓸 때는 글로 쓰지 말고 반드시 도구를 호출한다. 답에 XML 태그나 도구 호출 형식을 쓰지 않는다.'
   ].join('\n')
 }
 
@@ -158,12 +165,18 @@ function sourcesOf(content: Anthropic.Messages.ContentBlock[]): AiSource[] {
   return out
 }
 
-/** The first command in backticks (a ``` fence or an inline `span`), or null. */
+/**
+ * The first command in backticks (a ``` fence or an inline `span`), or null. An inline span
+ * needs a space: the model also backticks single words like `5173` or `server.port`, and
+ * copying just the port is not what the copy button is for.
+ */
 function firstCommand(text: string): string | null {
-  const m = /```[^\n`]*\n([\s\S]*?)```|`([^`\n]+)`/.exec(text)
-  if (!m) return null
-  const cmd = (m[1] ?? m[2]).trim()
-  return cmd === '' ? null : cmd
+  const re = /```[^\n`]*\n([\s\S]*?)```|`([^`\n]+)`/g
+  for (let m = re.exec(text); m; m = re.exec(text)) {
+    const cmd = (m[1] ?? m[2]).trim()
+    if (cmd !== '' && (m[1] !== undefined || /\s/.test(cmd))) return cmd
+  }
+  return null
 }
 
 export function parseResponse(msg: Anthropic.Message, ctx: AiContext, text: string): AiResult {
@@ -199,15 +212,21 @@ export function createClaudeInterpreter(make: () => Pick<Anthropic, 'messages'>)
         return { kind: 'error', reason: 'noKey' }
       }
       const tools = buildTools(ctx)
-      const system = systemPrompt()
+      // The breakpoint on the system block caches tools + system (they render first). 1h, not 5m:
+      // spoken commands are often more than five minutes apart.
+      const system: Anthropic.Messages.TextBlockParam[] = [
+        { type: 'text', text: systemPrompt(), cache_control: { type: 'ephemeral', ttl: '1h' } }
+      ]
       const messages: Anthropic.MessageParam[] = [{ role: 'user', content: text }]
       try {
         for (let attempt = 0; attempt < 2; attempt++) {
+          const started = Date.now()
           const msg = await client.messages.create(
             {
               model: MODEL,
               max_tokens: MAX_TOKENS,
               output_config: { effort: 'low' },
+              thinking: THINKING,
               system,
               tools,
               messages
@@ -215,7 +234,7 @@ export function createClaudeInterpreter(make: () => Pick<Anthropic, 'messages'>)
             // No SDK retries: on a dead network Haru must answer within one timeout, not three.
             { timeout: AI_TIMEOUT_MS, maxRetries: 0 }
           )
-          console.log('[haru] ai usage', msg.usage)
+          console.log('[haru] ai', `${Date.now() - started}ms`, msg.usage)
           if (msg.stop_reason !== 'pause_turn') return parseResponse(msg, ctx, text)
           // A long server-side search paused; sending its content back lets the server resume.
           messages.push({ role: 'assistant', content: msg.content })

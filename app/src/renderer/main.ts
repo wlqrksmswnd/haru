@@ -88,6 +88,8 @@ function showCard(p: Extract<Presentation, { kind: 'card' }>): void {
       actions.append(b)
     })
     card.append(actions)
+    // Answer cards: a click outside the buttons closes them (buttons stop propagation).
+    if (p.dismiss) card.onclick = clear
     // The main process stops accepting an answer after the same time, so the card goes too.
     hideTimer = window.setTimeout(clear, CONFIRM_TTL_MS)
   } else {

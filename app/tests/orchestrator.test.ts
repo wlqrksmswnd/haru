@@ -488,7 +488,8 @@ test('answer short → bubble, long or sourced or command → card with copy and
     { ...base, text: '가'.repeat(41), copyText: '가'.repeat(41) }
   ])
   await orch.handleTranscript('q1')
-  expect(presented[0]).toEqual(bubble('5173이에요.'))
+  // Answers stay long enough to read and close on a click.
+  expect(presented[0]).toEqual({ kind: 'bubble', text: '5173이에요.', holdMs: 30_000 })
   await orch.handleTranscript('q2')
   expect(presented[1]).toEqual({
     kind: 'card',
@@ -502,7 +503,8 @@ test('answer short → bubble, long or sourced or command → card with copy and
       { id: 'copy', label: '복사' },
       { id: 'open:0', label: 'vite.dev' },
       { id: 'open:1', label: 'github.com' }
-    ]
+    ],
+    dismiss: true
   })
   await orch.handleTranscript('q3')
   expect(presented[2]).toMatchObject({ kind: 'card', actions: [{ id: 'copy', label: '복사' }] })

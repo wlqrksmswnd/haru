@@ -65,6 +65,8 @@ const NO_KEY = 'AI 키가 없어서 이 말은 못 알아들어요 (ANTHROPIC_AP
 export const FLUSH_DELAY_MS = 5_000
 /** Answers longer than this, with sources, or with a command go on a card. */
 const ANSWER_BUBBLE_MAX = 40
+/** A short answer bubble stays this long (as long as an answer card), and a click closes it. */
+const ANSWER_HOLD_MS = 30_000
 
 /** Whether the last Hangul syllable has a final consonant; null for anything else. */
 function batchim(word: string): { has: boolean; rieul: boolean } | null {
@@ -610,7 +612,8 @@ export class Orchestrator {
 
   private showAnswer(a: Extract<AiResult, { kind: 'answer' }>): void {
     if (a.sources.length === 0 && !a.command && a.text.length <= ANSWER_BUBBLE_MAX) {
-      return this.notify(bubble(a.text))
+      // holdMs makes the bubble take clicks: it stays to be read and a click closes it.
+      return this.notify({ kind: 'bubble', text: a.text, holdMs: ANSWER_HOLD_MS })
     }
     const rows: CardRow[] = a.text
       .split('\n')
@@ -627,7 +630,8 @@ export class Orchestrator {
       actions: [
         { id: 'copy', label: '복사' },
         ...a.sources.map((s, i) => ({ id: `open:${i}` as const, label: s.host }))
-      ]
+      ],
+      dismiss: true
     }
     this.notify(card)
     this.lastAnswer = { copyText: a.copyText, urls: a.sources.map((s) => s.url), shown: card }

@@ -58,6 +58,8 @@ export type Presentation =
       rows: CardRow[]
       actions?: { id: ActionId; label: string }[]
       holdMs?: number
+      /** A click on the card itself (not a button) closes it, even with buttons (answer cards). */
+      dismiss?: boolean
     }
   /** Dev-server output shown in the overlay's log panel. */
   | { kind: 'log'; title: string; lines: string[]; running: boolean }
