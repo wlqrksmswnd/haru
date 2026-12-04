@@ -42,6 +42,7 @@
 ## 제약
 
 - 기존 제약 그대로: Windows 11, Electron 메인 프로세스, OS 호출은 주입 가능한 `Exec`, 화면 표시는 `orchestrator.notify()`를 거침, 단위 테스트는 실제 API를 부르지 않음.
+- **AI 모델은 Claude Haiku 5.5 유지 (2026-12-04 사용자 결정)**: OpenJarvis가 쓰는 로컬 모델(`qwen3.5:4b` 3.4GB, `qwen3.5:9b` 6.6GB)과 비교했다. 이 PC(RTX 4050 6GB, 평소 1.2GB 사용 + Whisper 약 2GB)에는 4B도 GPU에 다 안 올라가 1~2초 목표가 어렵고, 9B는 안 들어간다. 커뮤니티 BFCL(검증 안 됨) 4B 0.50·9B 0.66으로 도구 고르기가 불안한데, 틀린 고르기는 틀린 표현 학습으로 이어진다. 웹 검색도 따로 붙여야 한다. 학습으로 AI 호출이 줄어 Haiku 비용 부담은 작다. GPU를 바꾸거나 더 작고 좋은 모델이 나오면 `Interpreter`만 바꿔 다시 본다. 직접 재 보기(Ollama 설치, 하루 명령 30~40개)는 하지 않기로 했다.
 - 3-1의 AI 해석(`ai/claudeInterpreter.ts`)과 `Interpreter` 인터페이스를 그대로 쓴다. API 키는 곧 넣는다(사용자). 키가 없는 동안에도 후보 카드로 배울 수 있어야 한다.
 - 검증: `npm test`, `npm run typecheck`, `npx electron-vite build`.
 
