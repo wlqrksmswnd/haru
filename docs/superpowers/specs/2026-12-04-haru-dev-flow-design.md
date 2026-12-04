@@ -67,6 +67,7 @@
 - npm: `package.json`의 `build`·`test` 스크립트.
 - Python: `pyproject.toml`·`pytest.ini`·`tests/` 중 하나가 있으면 `pytest`. 그 폴더에 `.venv`가 있으면 `.venv\Scripts\python.exe -m pytest`, 없으면 `python -m pytest`(내 판단). Python 쪽 "빌드"는 없다: "빌드할 게 없어요".
 - 찾을 곳이 없으면 "〈프로젝트〉에 테스트가 없어요".
+- 같은 하위 폴더 찾기를 "서버 켜줘"에도 적용한다(내 판단). 지금은 하루 저장소처럼 맨 위에 package.json이 없으면 서버를 못 켠다. 맨 위에 서버 스크립트가 없을 때 하위 폴더의 것을 "app: dev"처럼 후보로 보여 준다.
 
 **여러 곳이면 (사용자 결정: 카드로 묻기)**: "1번 app / 2번 voice / 3번 모두" 카드를 띄운다. 말로 "2번"이라고 해도 된다. 한 곳뿐이면 묻지 않는다.
 
