@@ -23,6 +23,11 @@ function setup(over: Partial<Deps> = {}, intent: Intent | null = null) {
       restart: ok('restarted'),
       logs: vi.fn((): ToolOutcome => ({ present: bubble('logs') }))
     },
+    tasks: {
+      run: vi.fn((): ToolOutcome => ({ present: bubble('running') })),
+      stop: ok('task stopped'),
+      logs: vi.fn((): ToolOutcome => ({ present: bubble('task logs') }))
+    },
     rememberProject: vi.fn(),
     learnAlias: vi.fn(),
     copy: vi.fn(),
@@ -54,7 +59,10 @@ function killSetup() {
     kind: 'card',
     title: '종료할까요?',
     rows: [],
-    actions: [{ id: 'yes', label: '네' }, { id: 'no', label: '아니요' }]
+    actions: [
+      { id: 'yes', label: '네' },
+      { id: 'no', label: '아니요' }
+    ]
   }
   const s = setup({ killPort: vi.fn(async () => ({ confirm: { prompt, run } })) })
   return { ...s, run, prompt }
@@ -179,7 +187,11 @@ test('state goes working → idle around tool execution', async () => {
 
 test('tool throwing → bubble "문제가 생겼어요: <message>" and state idle', async () => {
   const { states, presented, orch } = setup(
-    { checkPort: vi.fn(async () => { throw new Error('boom') }) },
+    {
+      checkPort: vi.fn(async () => {
+        throw new Error('boom')
+      })
+    },
     { kind: 'checkPort', port: 1 }
   )
   await orch.handleTranscript('x')
@@ -188,7 +200,9 @@ test('tool throwing → bubble "문제가 생겼어요: <message>" and state idl
 })
 
 test('pending run throwing → bubble "문제가 생겼어요: <message>", state idle, nothing pending', async () => {
-  const run = vi.fn(async (): Promise<Presentation> => { throw new Error('nope') })
+  const run = vi.fn(async (): Promise<Presentation> => {
+    throw new Error('nope')
+  })
   const { orch, presented, states, deps } = setup({
     killPort: vi.fn(async () => ({ confirm: { prompt: bubble('정말?'), run } }))
   })
@@ -413,12 +427,21 @@ test('rule miss falls back to AI', async () => {
 
 test('rule miss on a spoken project also falls back to AI', async () => {
   const resolveProject = vi.fn(async (spoken?: string) =>
-    spoken === 'blog' ? { project: proj } : { error: `'${spoken}' 프로젝트를 못 찾았어요`, miss: true as const }
+    spoken === 'blog'
+      ? { project: proj }
+      : { error: `'${spoken}' 프로젝트를 못 찾았어요`, miss: true as const }
   )
-  const openProject = vi.fn(async (): Promise<ToolOutcome> => ({ present: bubble('blog 열었어요'), ok: true }))
+  const openProject = vi.fn(async (): Promise<ToolOutcome> => ({
+    present: bubble('blog 열었어요'),
+    ok: true
+  }))
   const { orch, presented, deps } = aiSetup(
     [{ kind: 'intent', intent: { kind: 'openProject', project: 'blog' }, spokenName: '블로그' }],
-    { resolveProject, openProject, match: vi.fn(() => ({ kind: 'openProject' as const, project: '블로그' })) }
+    {
+      resolveProject,
+      openProject,
+      match: vi.fn(() => ({ kind: 'openProject' as const, project: '블로그' }))
+    }
   )
   await orch.handleTranscript('블로그 열어줘')
   expect(deps.learnAlias).toHaveBeenCalledWith('project', '블로그', 'blog')
@@ -426,9 +449,12 @@ test('rule miss on a spoken project also falls back to AI', async () => {
 })
 
 test('AI launchApp without learning shows AI note; no learn when tool not ok', async () => {
-  const { orch, presented, deps } = aiSetup([aiLaunch('Discord', 'discord'), aiLaunch('Discord', '디코')], {
-    launchApp: launcher()
-  })
+  const { orch, presented, deps } = aiSetup(
+    [aiLaunch('Discord', 'discord'), aiLaunch('Discord', '디코')],
+    {
+      launchApp: launcher()
+    }
+  )
   await orch.handleTranscript('discord 좀')
   expect(presented[0]).toEqual(bubble('Discord 켰어요 · AI가 알아들었어요'))
   expect(deps.learnAlias).not.toHaveBeenCalled()
@@ -453,7 +479,12 @@ test('answer short → bubble, long or sourced or command → card with copy and
         { host: 'github.com', url: 'https://github.com/vitejs/vite' }
       ]
     },
-    { ...base, text: '`npm cache clean --force`', copyText: 'npm cache clean --force', command: true },
+    {
+      ...base,
+      text: '`npm cache clean --force`',
+      copyText: 'npm cache clean --force',
+      command: true
+    },
     { ...base, text: '가'.repeat(41), copyText: '가'.repeat(41) }
   ])
   await orch.handleTranscript('q1')
@@ -584,7 +615,11 @@ test('no AI when ai:false', async () => {
 
 /** "디코 켜줘" → AI picks Discord and learns 디코. */
 async function afterAiLaunch(now = { t: 0 }) {
-  const s = aiSetup([aiLaunch('Discord', '디코'), aiLaunch('Google Chrome', '크롬')], { launchApp: launcher() }, now)
+  const s = aiSetup(
+    [aiLaunch('Discord', '디코'), aiLaunch('Google Chrome', '크롬')],
+    { launchApp: launcher() },
+    now
+  )
   await s.orch.handleTranscript('디코 켜줘')
   vi.mocked(s.deps.learnAlias).mockClear()
   return s
@@ -614,9 +649,16 @@ test('correction to an unknown name → 못 찾았어요, no AI', async () => {
 test('project correction reopens and relearns', async () => {
   const news: Project = { name: 'news', path: 'C:\\p\\news' }
   const resolveProject = vi.fn(async (spoken?: string) =>
-    spoken === 'blog' ? { project: proj } : spoken === '뉴스' ? { project: news } : { error: 'x', miss: true as const }
+    spoken === 'blog'
+      ? { project: proj }
+      : spoken === '뉴스'
+        ? { project: news }
+        : { error: 'x', miss: true as const }
   )
-  const openProject = vi.fn(async (p: Project): Promise<ToolOutcome> => ({ present: bubble(`${p.name} 열었어요`), ok: true }))
+  const openProject = vi.fn(async (p: Project): Promise<ToolOutcome> => ({
+    present: bubble(`${p.name} 열었어요`),
+    ok: true
+  }))
   const { orch, presented, deps } = aiSetup(
     [{ kind: 'intent', intent: { kind: 'openProject', project: 'blog' }, spokenName: '블로그' }],
     { resolveProject, openProject }
@@ -677,7 +719,11 @@ function deferSetup() {
   }
   return { ...s, orch, timers, runTimers, advance: (ms: number) => (t += ms) }
 }
-const notice: Presentation = { kind: 'bubble', text: 'blog: Claude Code 작업 끝났어요', holdMs: 600_000 }
+const notice: Presentation = {
+  kind: 'bubble',
+  text: 'blog: Claude Code 작업 끝났어요',
+  holdMs: 600_000
+}
 
 test('notifyWhenFree shows at once when nothing is pending', () => {
   const { orch, presented } = deferSetup()
@@ -742,7 +788,9 @@ test('a deferred notice is deferred again when a new card is pending at flush ti
 })
 
 test('showClaude action presents the tool outcome', async () => {
-  const showClaude = vi.fn(async (): Promise<ToolOutcome> => ({ present: bubble('Claude 열었어요') }))
+  const showClaude = vi.fn(async (): Promise<ToolOutcome> => ({
+    present: bubble('Claude 열었어요')
+  }))
   const { orch, presented } = setup({ showClaude })
   await orch.handleAction('showClaude')
   expect(showClaude).toHaveBeenCalledTimes(1)
@@ -754,4 +802,47 @@ test('showClaude intent runs tool', async () => {
   await orch.handleTranscript('클로드 보여줘')
   expect(deps.showClaude).toHaveBeenCalledTimes(1)
   expect(presented).toEqual([bubble('shown')])
+})
+
+test('runTests resolves project and calls tasks.run', async () => {
+  const { orch, deps, presented } = setup({}, { kind: 'runTests', project: 'blog' })
+  await orch.handleTranscript('blog 테스트 돌려줘')
+  expect(deps.resolveProject).toHaveBeenCalledWith('blog')
+  expect(deps.rememberProject).toHaveBeenCalledWith(proj)
+  expect(deps.tasks.run).toHaveBeenCalledWith(proj, 'test')
+  expect(presented).toEqual([bubble('running')])
+})
+
+test('runBuild calls tasks.run with build', async () => {
+  const { orch, deps } = setup({}, { kind: 'runBuild' })
+  await orch.handleTranscript('빌드해줘')
+  expect(deps.tasks.run).toHaveBeenCalledWith(proj, 'build')
+})
+
+test('stopTests', async () => {
+  const { orch, deps, presented } = setup({}, { kind: 'stopTests' })
+  await orch.handleTranscript('테스트 멈춰')
+  expect(deps.tasks.stop).toHaveBeenCalledWith(proj)
+  expect(presented).toEqual([bubble('task stopped')])
+})
+
+test('showTestLogs', async () => {
+  const { orch, deps, presented } = setup({}, { kind: 'showTestLogs' })
+  await orch.handleTranscript('테스트 로그 보여줘')
+  expect(deps.tasks.logs).toHaveBeenCalledWith(proj)
+  expect(presented).toEqual([bubble('task logs')])
+})
+
+test('choice card from tasks works with 2번', async () => {
+  const pick1 = vi.fn(async () => bubble('voice 테스트 돌리는 중이에요'))
+  const prompt: Presentation = { kind: 'card', title: '어디서?', rows: [] }
+  const { orch, deps, presented } = setup({}, { kind: 'runTests' })
+  vi.mocked(deps.tasks.run).mockReturnValueOnce({
+    confirm: { prompt, run: vi.fn(), choices: [vi.fn(), pick1, vi.fn()] }
+  })
+  await orch.handleTranscript('테스트 돌려줘')
+  vi.mocked(deps.match).mockReturnValueOnce({ kind: 'choose', index: 1 })
+  await orch.handleTranscript('2번')
+  expect(pick1).toHaveBeenCalledTimes(1)
+  expect(presented).toEqual([prompt, bubble('voice 테스트 돌리는 중이에요')])
 })

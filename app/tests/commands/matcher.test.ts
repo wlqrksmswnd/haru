@@ -53,3 +53,19 @@ test.each([
   ['클로드 띄워줘', { kind: 'showClaude' }],
   ['디스코드 켜줘', { kind: 'launchApp', app: '디스코드' }]
 ])('%s → %j (Claude window)', (text, want) => expect(matchIntent(text)).toEqual(want))
+
+test.each([
+  ['테스트 돌려줘', { kind: 'runTests' }],
+  ['테스트해줘', { kind: 'runTests' }],
+  ['하루 테스트 돌려줘', { kind: 'runTests', project: '하루' }],
+  ['테스트 실행해줘', { kind: 'runTests' }],
+  ['빌드해줘', { kind: 'runBuild' }],
+  ['블로그 빌드 돌려줘', { kind: 'runBuild', project: '블로그' }],
+  ['빌드 실행해줘', { kind: 'runBuild' }],
+  ['테스트 로그 보여줘', { kind: 'showTestLogs' }],
+  ['하루 테스트 로그 보여줘', { kind: 'showTestLogs', project: '하루' }],
+  ['로그 보여줘', { kind: 'showLogs' }],
+  ['테스트 멈춰', { kind: 'stopTests' }],
+  ['테스트 그만', { kind: 'stopTests' }],
+  ['테스트 꺼줘', { kind: 'stopTests' }]
+])('%s → %j (build/test)', (text, want) => expect(matchIntent(text)).toEqual(want))

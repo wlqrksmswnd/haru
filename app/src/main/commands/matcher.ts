@@ -13,7 +13,18 @@ function normalize(text: string): string {
     .replace(/(\d),(?=\d)/g, '$1') // Whisper writes "3,000"
 }
 
-function withProject<K extends 'startServer' | 'stopServer' | 'restartServer' | 'showLogs' | 'openProject'>(
+type ProjectIntentKind =
+  | 'startServer'
+  | 'stopServer'
+  | 'restartServer'
+  | 'showLogs'
+  | 'openProject'
+  | 'runTests'
+  | 'runBuild'
+  | 'showTestLogs'
+  | 'stopTests'
+
+function withProject<K extends ProjectIntentKind>(
   kind: K,
   project: string | undefined
 ): Extract<Intent, { kind: K }> {
@@ -34,7 +45,16 @@ function matchPort(t: string): Intent | null {
 }
 
 const ORDINALS: Record<string, number> = {
-  첫: 1, 한: 1, 두: 2, 둘: 2, 세: 3, 셋: 3, 네: 4, 넷: 4, 다섯: 5, 여섯: 6
+  첫: 1,
+  한: 1,
+  두: 2,
+  둘: 2,
+  세: 3,
+  셋: 3,
+  네: 4,
+  넷: 4,
+  다섯: 5,
+  여섯: 6
 }
 const CHOICE = /^(\S+?)\s*번(?:\s*째)?(?:\s*(?:거|꺼|걸로|껄로|으로|로|요|이요|할게|해줘))?$/
 
@@ -73,6 +93,17 @@ export function matchIntent(text: string): Intent | null {
       return /(다른|골라|고를|바꿔)/.test(t) ? { ...intent, reselect: true } : intent
     }
   }
+
+  // Before the server-log rule: "테스트 로그" is the test run's log, not the server's.
+  const testLogs = t.match(/^(?:(.*?)\s*)테스트\s*로그/)
+  if (testLogs) return withProject('showTestLogs', testLogs[1])
+  const stopTests = t.match(/^(?:(.*?)\s*)테스트\s*(멈|중지|그만|꺼)/)
+  if (stopTests) return withProject('stopTests', stopTests[1])
+  const runTests = t.match(/^(?:(.*?)\s*)테스트\s*(돌려|해|실행|시작)/)
+  if (runTests) return withProject('runTests', runTests[1])
+  // Before launchApp, which would read "빌드 실행해줘" as an app called 빌드.
+  const build = t.match(/^(?:(.*?)\s*)빌드\s*(해|돌려|실행)/)
+  if (build) return withProject('runBuild', build[1])
 
   const logs = t.match(/^(?:(.*?)\s+)?로그(?:\s*(?:보여|보기|확인|줘|열어)|$)/)
   if (logs) return withProject('showLogs', logs[1]?.replace(/\s*서버$/, ''))

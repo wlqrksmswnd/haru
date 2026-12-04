@@ -7,6 +7,10 @@ export type Intent =
   | { kind: 'stopServer'; project?: string }
   | { kind: 'restartServer'; project?: string }
   | { kind: 'showLogs'; project?: string }
+  | { kind: 'runTests'; project?: string }
+  | { kind: 'runBuild'; project?: string }
+  | { kind: 'showTestLogs'; project?: string }
+  | { kind: 'stopTests'; project?: string }
   /** "클로드 보여줘": bring the Claude app window to the front */
   | { kind: 'showClaude' }
   | { kind: 'confirm'; yes: boolean }
@@ -68,5 +72,4 @@ export type PendingAction = {
  * found. Only launchApp and openProject set them; they decide alias learning and AI fallback.
  */
 export type ToolOutcome =
-  | { present: Presentation; ok?: true; miss?: true }
-  | { confirm: PendingAction }
+  { present: Presentation; ok?: true; miss?: true } | { confirm: PendingAction }

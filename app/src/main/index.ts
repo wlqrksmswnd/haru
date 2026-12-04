@@ -49,6 +49,7 @@ import {
 import { launchAppTool, listShortcutNames } from './tools/apps'
 import { DevServerManager, realSpawner } from './tools/devServer'
 import { checkPortTool, killPortTool } from './tools/ports'
+import { TaskRunner } from './tools/taskRunner'
 import { openProjectTool } from './tools/vscode'
 import { routeTranscript } from './voice/transcriptRoute'
 import {
@@ -71,6 +72,7 @@ protocol.registerSchemesAsPrivileged([
 let overlay: BrowserWindow | null = null
 let tray: Tray | null = null
 let servers: DevServerManager | null = null
+let tasks: TaskRunner | null = null
 let voice: VoiceClient | null = null
 let orchestrator: Orchestrator | null = null
 let notifyServer: NotifyServer | null = null
@@ -273,6 +275,9 @@ function start(): void {
   servers = new DevServerManager(realSpawner, exec, memory, notify, (dir) =>
     JSON.parse(fs.readFileSync(path.join(dir, 'package.json'), 'utf8'))
   )
+  // Results come unasked, possibly while a confirm card waits: they wait for it (notifyWhenFree).
+  const taskRunner = new TaskRunner(realSpawner, exec, memory, notifyWhenFree)
+  tasks = taskRunner
   const orch = new Orchestrator({
     match: matchIntent,
     launchApp: (name) =>
@@ -289,6 +294,7 @@ function start(): void {
       ),
     openProject: (p) => openProjectTool(exec, p),
     servers,
+    tasks: taskRunner,
     ai: { interpreter, context: aiContext },
     rememberProject: (p) =>
       memory.update((m) => {
@@ -474,7 +480,7 @@ app.on('before-quit', (e) => {
       resolve()
     }, QUIT_TIMEOUT_MS)
   })
-  const stopped = Promise.race([servers ? servers.stopAll() : Promise.resolve(), timeout])
+  const stopped = Promise.race([Promise.all([servers?.stopAll(), tasks?.stopAll()]), timeout])
   void stopped.finally(() => {
     clearTimeout(timer)
     voice?.dispose()

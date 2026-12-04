@@ -11,6 +11,7 @@ import { CORRECTION_TTL_MS, matchCorrection } from './ai/correction'
 import type { AiContext, AiResult, ExecIntent, Interpreter } from './ai/types'
 import { normalizeAlias, type Project, type Resolution } from './context/projects'
 import type { DevServerManager } from './tools/devServer'
+import type { TaskRunner } from './tools/taskRunner'
 
 export type HaruState = 'idle' | 'listening' | 'working'
 export type AliasKind = 'app' | 'project'
@@ -23,6 +24,7 @@ export type Deps = {
   resolveProject: (spoken?: string) => Promise<Resolution>
   openProject: (p: Project) => Promise<ToolOutcome>
   servers: Pick<DevServerManager, 'start' | 'stop' | 'restart' | 'logs'>
+  tasks: Pick<TaskRunner, 'run' | 'stop' | 'logs'>
   rememberProject: (p: Project) => void
   /** Without it Haru works as before: rules only. */
   ai?: { interpreter: Interpreter; context: () => Promise<AiContext> }
@@ -186,7 +188,8 @@ export class Orchestrator {
 
   async handleAction(id: ActionId): Promise<void> {
     if (id === 'copy') return this.copyAnswer()
-    if (id === 'showClaude') return this.guarded(async () => this.show(await this.deps.showClaude()))
+    if (id === 'showClaude')
+      return this.guarded(async () => this.show(await this.deps.showClaude()))
     if (id.startsWith('open:')) return this.openSource(Number(id.slice(5)))
     if (id.startsWith('pick:')) await this.choose(Number(id.slice(5)))
     else await this.answer(id === 'yes')
@@ -279,7 +282,12 @@ export class Orchestrator {
   private showCorrectable(o: ToolOutcome, kind: AliasKind, spokenName?: string): void {
     this.show(o)
     if ('present' in o) {
-      this.lastAi = { kind, ...(spokenName ? { spokenName } : {}), at: this.now(), shown: o.present }
+      this.lastAi = {
+        kind,
+        ...(spokenName ? { spokenName } : {}),
+        at: this.now(),
+        shown: o.present
+      }
     }
   }
 
@@ -379,7 +387,11 @@ export class Orchestrator {
       case 'startServer':
       case 'stopServer':
       case 'restartServer':
-      case 'showLogs': {
+      case 'showLogs':
+      case 'runTests':
+      case 'runBuild':
+      case 'showTestLogs':
+      case 'stopTests': {
         const r = await d.resolveProject(intent.project)
         if ('error' in r) return { present: bubble(r.error), ...(r.miss ? { miss: true } : {}) }
         d.rememberProject(r.project)
@@ -395,6 +407,14 @@ export class Orchestrator {
             return d.servers.restart(p)
           case 'showLogs':
             return d.servers.logs(p)
+          case 'runTests':
+            return d.tasks.run(p, 'test')
+          case 'runBuild':
+            return d.tasks.run(p, 'build')
+          case 'showTestLogs':
+            return d.tasks.logs(p)
+          case 'stopTests':
+            return d.tasks.stop(p)
         }
       }
     }
