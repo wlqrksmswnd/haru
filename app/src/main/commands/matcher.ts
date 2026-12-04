@@ -39,7 +39,7 @@ function matchPort(t: string): Intent | null {
   let port: number | null = null
   for (const c of candidates) {
     if (c === undefined) continue
-    port = parseKoreanNumber(c)
+    port = parseKoreanNumber(c) ?? parseKoreanNumber(c.replace(/번$/, '')) // "포트 3000번"
     if (port !== null) break
   }
   if (port === null) return null

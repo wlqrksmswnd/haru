@@ -91,3 +91,8 @@ test('아니 still confirm no; 서버 켜줘 still startServer', () => {
   expect(matchIntent('아니')).toEqual({ kind: 'confirm', yes: false })
   expect(matchIntent('서버 켜줘')).toEqual({ kind: 'startServer' })
 })
+
+test('port with 번 after it: 포트 3000번', () => {
+  expect(matchIntent('포트 3000번 확인해줘')).toEqual({ kind: 'checkPort', port: 3000 })
+  expect(matchIntent('포트 8081번 꺼줘')).toEqual({ kind: 'killPort', port: 8081 })
+})

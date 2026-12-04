@@ -17,9 +17,9 @@ test('hotkey text is passed through untouched', () => {
 // sherpa already heard "하루야" before waking, so a misspelled or missing wake word in the
 // Whisper transcript is still a command
 test('wake with misspelled wake word → handle the whole text', () => {
-  expect(routeTranscript('아로야 서버 켜줘', 'wake')).toEqual({
+  expect(routeTranscript('하르야 서버 켜줘', 'wake')).toEqual({
     kind: 'handle',
-    text: '아로야 서버 켜줘',
+    text: '하르야 서버 켜줘',
     ai: false
   })
 })
@@ -82,4 +82,9 @@ test('wake without wake word: misheard and learning questions are not commands',
   expect(routeTranscript('얼마나 배웠어', 'wake')).toMatchObject({ kind: 'ignore' })
   // with the wake word they go through
   expect(routeTranscript('하루야 잘못 알아들었어', 'wake')).toMatchObject({ kind: 'handle' })
+})
+
+test('wake with another spelling of 하루야: answers and learning questions go through', () => {
+  expect(routeTranscript('바로야 응', 'wake')).toEqual({ kind: 'handle', text: '응', ai: true })
+  expect(routeTranscript('다루야 얼마나 배웠어?', 'wake')).toMatchObject({ kind: 'handle', text: '얼마나 배웠어?' })
 })
