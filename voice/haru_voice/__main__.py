@@ -4,6 +4,7 @@ import threading
 import time
 from typing import Callable, Optional, TypeVar
 
+from .clips import ClipSaver
 from .recorder import Recorder
 from .server import WakeLoop, run_server
 from .transcriber import load_transcriber
@@ -64,8 +65,15 @@ def main() -> None:
     if wake is not None:
         recorder.set_wake_sink(wake.sink)
         wake.start()
+    clips = None
+    clips_dir = os.environ.get("HARU_VOICE_CLIPS")  # 있으면 받아쓴 녹음마다 wav + index.jsonl 저장(개발용)
+    if clips_dir:
+        clips = ClipSaver(clips_dir)
+        print(f"[haru_voice] saving recordings to {clips_dir}", file=sys.stderr, flush=True)
     try:
-        run_server(sys.stdin, sys.stdout, recorder, transcriber, wake=wake, wake_unavailable_reason=wake_reason)
+        run_server(
+            sys.stdin, sys.stdout, recorder, transcriber, wake=wake, wake_unavailable_reason=wake_reason, clips=clips
+        )
     finally:
         recorder.set_wake_sink(None)
         if wake is not None:

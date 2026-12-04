@@ -36,6 +36,10 @@ class Transcriber(Protocol):
     def transcribe(self, audio: np.ndarray) -> str: ...
 
 
+class ClipSink(Protocol):
+    def save(self, audio: np.ndarray, text: str, source: str, now: float) -> Optional[str]: ...
+
+
 def _log(msg: str) -> None:
     print(f"[haru_voice] {msg}", file=sys.stderr, flush=True)
 
@@ -274,6 +278,7 @@ def run_server(
     transcriber: Transcriber,
     wake: Optional[WakeLoop] = None,
     wake_unavailable_reason: Optional[str] = None,
+    clips: Optional["ClipSink"] = None,
 ) -> None:
     out = _Output(stdout)
     jobs: queue.Queue[tuple] = queue.Queue()
@@ -297,10 +302,13 @@ def run_server(
         try:
             out.emit({"type": "listening"})
             try:
-                text = transcriber.transcribe(recorder.record(preroll_frames=preroll_frames, wake=source == "wake"))
+                audio = recorder.record(preroll_frames=preroll_frames, wake=source == "wake")
+                text = transcriber.transcribe(audio)
             except Exception as e:  # 서버는 계속 살아 있어야 한다
                 out.emit({"type": "error", "message": str(e)}, end_recording=True)
                 return
+            if clips is not None and audio.size > 0:
+                clips.save(audio, text, source, time.time())  # 실패해도 예외 없음
             out.emit({"type": "transcript", "text": text, "source": source}, end_recording=True)
         finally:
             if wake is not None:

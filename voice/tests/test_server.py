@@ -504,3 +504,30 @@ def test_detector_reset_error_is_logged_once_and_server_keeps_going(capsys):
     assert err.count("wake detector reset error: RuntimeError: reset boom") == 1
     wake.feed(chunk_frame())  # 감지도 계속 된다(reset 실패해도 일시정지가 풀렸다)
     assert det.fed == 2
+
+
+# --- 녹음 모으기 (HARU_VOICE_CLIPS) ---
+
+
+class FakeClips:
+    def __init__(self):
+        self.saved = []
+
+    def save(self, audio, text, source, now):
+        self.saved.append((text, source, audio.size))
+        return "x.wav"
+
+
+def test_server_saves_clip_then_emits_transcript():
+    clips = FakeClips()
+    lines = run(['{"cmd":"listen"}\n', '{"cmd":"shutdown"}\n'], FakeTranscriber("서버 켜줘"), clips=clips)
+    assert clips.saved == [("서버 켜줘", "hotkey", 16000)]
+    assert {"type": "transcript", "text": "서버 켜줘", "source": "hotkey"} in lines
+
+
+def test_server_skips_clip_for_empty_audio():
+    clips = FakeClips()
+    stdin = io.StringIO('{"cmd":"listen"}\n{"cmd":"shutdown"}\n')
+    stdout = io.StringIO()
+    run_server(stdin, stdout, FakeRecorder(audio=np.zeros(0, "float32")), FakeTranscriber(""), clips=clips)
+    assert clips.saved == []
