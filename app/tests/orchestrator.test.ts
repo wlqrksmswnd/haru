@@ -1281,3 +1281,60 @@ test('candidate card works without an AI back end (rules-only mode)', async () =
   await s.orch.handleTranscript('8081 날려')
   expect(s.presented).toEqual([candidateCard])
 })
+
+// Review fixes (2026-12-04): forgetting a phrase right after it was learned, and no
+// learning from a command that could not find its project.
+
+test('misheard right after the AI taught a phrase forgets it', async () => {
+  const { orch, presented, deps, learning } = learnSetup([
+    { kind: 'intent', intent: { kind: 'checkPort', port: 8081 } }
+  ])
+  await orch.handleTranscript('8081 뭐야')
+  vi.mocked(deps.match).mockReturnValueOnce({ kind: 'misheard' })
+  await orch.handleTranscript('잘못 알아들었어')
+  expect(learning.forget).toHaveBeenCalledWith('learned-key')
+  expect(presented[1]).toEqual(bubble('그 말은 잊을게요'))
+})
+
+test('misheard right after yes on an AI confirm card forgets what it taught', async () => {
+  const { killPort } = confirmKill()
+  const { orch, deps, learning } = learnSetup(
+    [{ kind: 'intent', intent: { kind: 'killPort', port: 8081 } }],
+    { killPort }
+  )
+  await orch.handleTranscript('8081 날려')
+  await orch.handleAction('yes')
+  vi.mocked(deps.match).mockReturnValueOnce({ kind: 'misheard' })
+  await orch.handleTranscript('잘못 알아들었어')
+  expect(learning.forget).toHaveBeenCalledWith('learned-key')
+})
+
+test('misheard right after a candidate pick forgets what it taught', async () => {
+  const { orch, deps, learning } = learnSetup([{ kind: 'unknown' }], {}, { candidates: portCandidates })
+  await orch.handleTranscript('8081 날려')
+  await orch.handleAction('pick:0')
+  vi.mocked(deps.match).mockReturnValueOnce({ kind: 'misheard' })
+  await orch.handleTranscript('잘못 알아들었어')
+  expect(learning.forget).toHaveBeenCalledWith('learned-key')
+})
+
+test('AI project command not learned when no project could be found', async () => {
+  const { orch, presented, learning } = learnSetup(
+    [{ kind: 'intent', intent: { kind: 'startServer' } }],
+    { resolveProject: vi.fn(async () => ({ error: '어느 프로젝트인지 모르겠어요' })) }
+  )
+  await orch.handleTranscript('서버 좀 띄워')
+  expect(learning.learn).not.toHaveBeenCalled()
+  expect(presented).toEqual([bubble('어느 프로젝트인지 모르겠어요')])
+})
+
+test('candidate project command not learned when no project could be found', async () => {
+  const { orch, learning } = learnSetup(
+    [{ kind: 'unknown' }],
+    { resolveProject: vi.fn(async () => ({ error: '어느 프로젝트인지 모르겠어요' })) },
+    { candidates: [{ label: '서버 켜기', intent: { kind: 'startServer' } }] }
+  )
+  await orch.handleTranscript('그거 켜')
+  await orch.handleAction('pick:0')
+  expect(learning.learn).not.toHaveBeenCalled()
+})

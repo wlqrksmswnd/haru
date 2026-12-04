@@ -142,6 +142,8 @@ export class Orchestrator {
   private pending: Pending | null = null
   private lastAi: LastAi | null = null
   private lastLearned: LastLearned | null = null
+  /** The key a candidate pick just learned, handed from the choice to `accepted`. */
+  private learnedByChoice: string | null = null
   /** The project the last command ran on (for the history). */
   private lastRunProject: string | null = null
   private lastAnswer: LastAnswer | null = null
@@ -415,8 +417,10 @@ export class Orchestrator {
         if (this.pending && mayLearn) Object.assign(this.pending, { learn, learnText: text })
         return
       }
-      if (!o.miss && learn()) o = withNote(o, this.learnedNote(text))
-      return this.show(o)
+      const key = this.didWork(intent, o) ? learn() : null
+      if (key) o = withNote(o, this.learnedNote(text))
+      this.show(o)
+      return this.justLearned(key, o)
     }
     const kind: AliasKind = intent.kind === 'launchApp' ? 'app' : 'project'
     const target = intent.kind === 'launchApp' ? intent.app : intent.project
@@ -432,8 +436,25 @@ export class Orchestrator {
       } else {
         o = withNote(o, 'AI가 알아들었어요')
       }
+      this.showCorrectable(o, kind, spokenName)
+      return this.justLearned(key, o)
     }
     this.showCorrectable(o, kind, spokenName)
+  }
+
+  /**
+   * Whether a command really ran: not a miss, and a project command found its project
+   * ("어느 프로젝트인지 모르겠어요" is no success to learn from).
+   */
+  private didWork(intent: ExecIntent, o: ToolOutcome): boolean {
+    if (isMiss(o)) return false
+    const needsProject = !['launchApp', 'checkPort', 'killPort', 'showClaude'].includes(intent.kind)
+    return !needsProject || this.lastRunProject !== null
+  }
+
+  /** A phrase just learned can be forgotten like a learned phrase just used. Call after showing. */
+  private justLearned(key: string | null, o: ToolOutcome): void {
+    if (key && 'present' in o) this.lastLearned = { key, at: this.now(), shown: o.present }
   }
 
   /**
@@ -454,10 +475,11 @@ export class Orchestrator {
     const text = u.text
     const choices = cands.map((c) => async (): Promise<ToolOutcome> => {
       const o = await this.run(c.intent)
-      if (isMiss(o)) return o
+      if (!this.didWork(c.intent, o)) return o
       const entry = { text, source: u.source, by: 'card' as const, kind: c.intent.kind }
       this.safely(() => l.record({ ...entry, ...this.detail(c.intent), result: resultOf(o) }))
       const key = this.learnPhrase(text, c.intent)
+      this.learnedByChoice = key
       return key && 'present' in o ? withNote(o, this.learnedNote(text)) : o
     })
     const shown = said(text)
@@ -617,6 +639,7 @@ export class Orchestrator {
       this.notify(bubble(`${choices.length}번까지만 있어요. 처음부터 다시 말해 주세요`))
       return
     }
+    this.learnedByChoice = null
     await this.guarded(async () => this.accepted(pending, await choice()))
   }
 
@@ -626,10 +649,13 @@ export class Orchestrator {
    */
   private accepted(pending: Pending, r: Presentation | ToolOutcome): void {
     const key = pending.learn ? pending.learn() : null
+    const byChoice = this.learnedByChoice
+    this.learnedByChoice = null
     // A choice may lead to another card (a candidate that needs confirming).
     let o: ToolOutcome = 'kind' in r ? { present: r } : r
     if (key && pending.learnText) o = withNote(o, this.learnedNote(pending.learnText))
     this.show(o)
+    this.justLearned(key ?? byChoice, o)
   }
 
   private now(): number {
@@ -653,6 +679,7 @@ export class Orchestrator {
       this.notify(bubble('취소했어요'))
       return
     }
+    this.learnedByChoice = null
     await this.guarded(async () => this.accepted(pending, await pending.action.run()))
   }
 
