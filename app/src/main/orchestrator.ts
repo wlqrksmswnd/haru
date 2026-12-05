@@ -15,6 +15,7 @@ import type { TaskRunner } from './tools/taskRunner'
 import type { LearnedMatch } from './learn/phrases'
 import type { HandledBy, HistoryEntry, HistoryResult } from './learn/history'
 import type { Candidate } from './learn/candidates'
+import type { GoogleTools } from './google/tools'
 
 export type HaruState = 'idle' | 'listening' | 'working'
 export type AliasKind = 'app' | 'project'
@@ -54,6 +55,8 @@ export type Deps = {
   openUrl: (url: string) => void
   /** Brings the Claude app window to the front (a Claude Code notice was clicked). */
   showClaude: () => Promise<ToolOutcome>
+  /** Gmail and Calendar; without it those commands say how to connect. */
+  google?: GoogleTools
   present: (p: Presentation) => void
   setState: (s: HaruState) => void
   now?: () => number
@@ -130,6 +133,20 @@ const said = (text: string): string =>
     .replace(/[.?!~]+$/, '')
     .trim()
 
+const NOT_CONNECTED = "Google에 연결되지 않았어요. 트레이에서 'Google 연결'을 눌러 주세요"
+/** Commands that do not run on a project. */
+const NO_PROJECT = new Set<string>([
+  'launchApp',
+  'checkPort',
+  'killPort',
+  'showClaude',
+  'addEvent',
+  'showSchedule',
+  'showMail'
+])
+/** Google commands carry a title and a date: no one-slot phrase template fits them. */
+const NOT_LEARNED = new Set<string>(['addEvent', 'showSchedule', 'showMail'])
+
 const isMiss = (o: ToolOutcome): boolean => 'present' in o && o.miss === true
 const resultOf = (o: ToolOutcome): HistoryResult =>
   'confirm' in o ? 'asked' : o.miss ? 'miss' : 'ok'
@@ -160,6 +177,8 @@ export class Orchestrator {
   private noKeyNoticed = false
   /** A notice waiting for the pending card to finish; only the latest is kept. */
   private deferred: Presentation | null = null
+  /** The waiting notice is a verification code: a plain notice does not push it out. */
+  private deferredPriority = false
 
   constructor(private readonly deps: Deps) {}
 
@@ -185,12 +204,16 @@ export class Orchestrator {
    * waiting for an answer is never replaced, so its action is not silently cancelled. The
    * notice shows after the card is answered or expires; of several, only the latest.
    */
-  notifyWhenFree(p: Presentation): void {
+  notifyWhenFree(p: Presentation, opts: { priority?: boolean } = {}): void {
+    const priority = opts.priority === true
     if (this.isFree()) {
       this.deferred = null
+      this.deferredPriority = false
       return this.notify(p)
     }
+    if (this.deferred && this.deferredPriority && !priority) return
     this.deferred = p
+    this.deferredPriority = priority
     this.scheduleAtExpiry()
   }
 
@@ -215,6 +238,7 @@ export class Orchestrator {
     if (!p) return
     if (!this.isFree()) return this.scheduleAtExpiry() // a newer card came up meanwhile
     this.deferred = null
+    this.deferredPriority = false
     this.notify(p)
   }
 
@@ -355,9 +379,19 @@ export class Orchestrator {
     if (id === 'showClaude')
       return this.guarded(async () => this.show(await this.deps.showClaude()))
     if (id.startsWith('open:')) return this.openSource(Number(id.slice(5)))
+    if (id.startsWith('google:')) return this.googleAction(Number(id.slice(7)))
     if (id === 'forget') return this.forgetLast('hotkey')
     if (id.startsWith('pick:')) await this.choose(Number(id.slice(5)))
     else await this.answer(id === 'yes')
+  }
+
+  private async googleAction(n: number): Promise<void> {
+    const g = this.deps.google
+    if (!g) return this.notify(bubble(NOT_CONNECTED))
+    await this.guarded(async () => {
+      const o = await g.action(n)
+      if (o) this.show(o)
+    })
   }
 
   private copyAnswer(): void {
@@ -461,7 +495,7 @@ export class Orchestrator {
   /** Learns the sentence; never throws (a failed save must not hide what already ran). */
   private learnPhrase(text: string, intent: ExecIntent, spokenName?: string): string | null {
     const l = this.deps.learning
-    if (!l) return null
+    if (!l || NOT_LEARNED.has(intent.kind)) return null
     return this.safely(() => l.learn(text, intent, spokenName)) ?? null
   }
 
@@ -557,8 +591,7 @@ export class Orchestrator {
    */
   private didWork(intent: ExecIntent, o: ToolOutcome): boolean {
     if (isMiss(o)) return false
-    const needsProject = !['launchApp', 'checkPort', 'killPort', 'showClaude'].includes(intent.kind)
-    return !needsProject || this.lastRunProject !== null
+    return NO_PROJECT.has(intent.kind) || this.lastRunProject !== null
   }
 
   /** A phrase just learned can be forgotten like a learned phrase just used. Call after showing. */
@@ -645,8 +678,7 @@ export class Orchestrator {
   /** History fields for a command: its value and the project it ran on. */
   private detail(intent: ExecIntent): Pick<HistoryEntry, 'value' | 'project'> {
     const value = valueOf(intent)
-    const isProject = !['launchApp', 'checkPort', 'killPort', 'showClaude'].includes(intent.kind)
-    const project = isProject ? this.lastRunProject : null
+    const project = NO_PROJECT.has(intent.kind) ? null : this.lastRunProject
     return { ...(value !== undefined ? { value } : {}), ...(project ? { project } : {}) }
   }
 
@@ -828,6 +860,12 @@ export class Orchestrator {
         return d.killPort(intent.port)
       case 'showClaude':
         return d.showClaude()
+      case 'addEvent':
+        return d.google ? d.google.addEvent(intent.event) : { present: bubble(NOT_CONNECTED) }
+      case 'showSchedule':
+        return d.google ? d.google.showSchedule(intent.day) : { present: bubble(NOT_CONNECTED) }
+      case 'showMail':
+        return d.google ? d.google.showMail() : { present: bubble(NOT_CONNECTED) }
       case 'openProject':
       case 'startServer':
       case 'stopServer':

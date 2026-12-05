@@ -82,6 +82,9 @@ function valueOf(intent: ExecIntent): { slot: SlotKind; value: string | number }
     case 'launchApp':
       return { slot: 'app', value: intent.app }
     case 'showClaude':
+    case 'addEvent':
+    case 'showSchedule':
+    case 'showMail':
       return null
     default:
       return intent.project ? { slot: 'project', value: intent.project } : null

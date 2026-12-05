@@ -102,3 +102,19 @@ test('port with 번 after it: 포트 3000번', () => {
   expect(matchIntent('포트 3000번 확인해줘')).toEqual({ kind: 'checkPort', port: 3000 })
   expect(matchIntent('포트 8081번 꺼줘')).toEqual({ kind: 'killPort', port: 8081 })
 })
+
+// Google (2026-12-05): events and mail, before the app rule ("만들어줘", "열어줘")
+test('Google: add an event, ask for the schedule or mail', () => {
+  const now = new Date(2026, 11, 5, 10, 0)
+  expect(matchIntent('내일 오후 3시에 치과 일정 잡아줘', now)).toEqual({
+    kind: 'addEvent',
+    event: { title: '치과', date: '2026-12-06', time: '15:00' }
+  })
+  // The rules cannot read the date: nobody by rule, so the AI gets it
+  expect(matchIntent('다음 주 셋째 금요일 회의 잡아줘', now)).toBe(null)
+  expect(matchIntent('오늘 일정 알려줘', now)).toEqual({ kind: 'showSchedule', day: 'today' })
+  expect(matchIntent('내일 일정 있어?', now)).toEqual({ kind: 'showSchedule', day: 'tomorrow' })
+  expect(matchIntent('메일 온 거 있어', now)).toEqual({ kind: 'showMail' })
+  expect(matchIntent('크롬 켜줘', now)).toEqual({ kind: 'launchApp', app: '크롬' })
+  expect(matchIntent('메일 앱 켜줘', now)).toEqual({ kind: 'launchApp', app: '메일 앱' })
+})

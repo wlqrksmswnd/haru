@@ -1,3 +1,5 @@
+import type { NewEvent } from '../google/calendar'
+
 export type Intent =
   | { kind: 'launchApp'; app: string }
   | { kind: 'checkPort'; port: number }
@@ -13,6 +15,10 @@ export type Intent =
   | { kind: 'stopTests'; project?: string }
   /** "클로드 보여줘": bring the Claude app window to the front */
   | { kind: 'showClaude' }
+  /** Google: save an event (after a confirm card), show a day's events, show unread mail */
+  | { kind: 'addEvent'; event: NewEvent }
+  | { kind: 'showSchedule'; day: 'today' | 'tomorrow' }
+  | { kind: 'showMail' }
   | { kind: 'confirm'; yes: boolean }
   /** "2번", "두 번째": 0-based index into the pending card's choices */
   | { kind: 'choose'; index: number }
