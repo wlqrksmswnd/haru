@@ -95,7 +95,8 @@ export function matchIntent(text: string): Intent | null {
     const project = server[1]
     if (/(다시\s*켜|재시작|리스타트)/.test(t)) return withProject('restartServer', project)
     if (/(꺼|종료|중지|멈)/.test(t)) return withProject('stopServer', project)
-    if (/(켜|실행|시작)/.test(t)) {
+    // "열어": Whisper writes "서버 켜줘" as "서버 열어줘" (bench 2026-12-05)
+    if (/(켜|실행|시작|열어)/.test(t)) {
       const intent = withProject('startServer', project)
       // "서버 다른 걸로 켜줘": ask again instead of using the remembered script
       return /(다른|골라|고를|바꿔)/.test(t) ? { ...intent, reselect: true } : intent

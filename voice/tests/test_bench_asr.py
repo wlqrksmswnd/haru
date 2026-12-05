@@ -1,4 +1,4 @@
-from haru_voice.train.bench_asr import cer, normalize, wake_heard
+from haru_voice.train.bench_asr import cer, normalize, strip_wake, wake_heard
 
 
 def test_cer_identical_is_zero():
@@ -41,3 +41,10 @@ def test_bench_kind():
     assert bench_kind("두 번째") == "short"
     assert bench_kind("크롬 열어줘") == "command"
     assert bench_kind("하루 서버 켜줘") == "command"
+
+
+def test_latin_wake_word_like_the_app():
+    # 힌트에 프로젝트 이름 "Haru"가 있으면 Whisper가 "Haru야"로 쓴다(앱도 호출어로 받음)
+    assert wake_heard("Haru야 테스트 돌려줘")
+    assert strip_wake("Haru야 빌드해줘") == "빌드해줘"
+    assert not wake_heard("Haruka 켜줘")

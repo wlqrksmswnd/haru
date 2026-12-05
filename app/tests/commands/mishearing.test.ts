@@ -19,3 +19,19 @@ test('the matcher reads the fixed text', () => {
   expect(matchIntent('포토 3000번 확인해줘')).toEqual({ kind: 'checkPort', port: 3000 })
   expect(matchIntent('포트 삼촌번 꺼줘')).toEqual({ kind: 'killPort', port: 3000 })
 })
+
+// bench set 2026-12-05: every setting wrote these the same way
+test.each([
+  ['최소', '취소'],
+  ['일본', '1번'],
+  ['최소 금액', '최소 금액'],
+  ['일본 여행', '일본 여행']
+])('whole-sentence fix: %s → %s', (input, out) => {
+  expect(fixMishearing(input)).toBe(out)
+})
+
+test('the matcher reads the bench mishearings as answers', () => {
+  expect(matchIntent('최소.')).toEqual({ kind: 'confirm', yes: false })
+  expect(matchIntent('일본')).toEqual({ kind: 'choose', index: 0 })
+  expect(matchIntent('이 번')).toEqual({ kind: 'choose', index: 1 })
+})

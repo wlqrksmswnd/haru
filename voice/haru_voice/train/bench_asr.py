@@ -27,7 +27,8 @@ DATA = os.path.join(os.path.dirname(__file__), "..", "..", "data")
 _PUNCT = re.compile(r"[\s.,!?~·\-'\"…]")
 # 정답 쪽 표기 변형: Whisper가 숫자를 한글·쉼표로 적어도 맞은 것으로 본다
 _VARIANTS = {"3000번": ["삼천번", "3,000번"], "vs코드": ["vscode", "브이에스코드"]}
-_WAKE = re.compile(r"^\s*\S{0,2}[루로]야(?=$|[\s,.!?])[\s,.!?]*")
+# "Haru야"·"Haru"도 호출어(앱의 wakeWord.ts와 같게, 2026-12-05)
+_WAKE = re.compile(r"^\s*(?:\S{0,2}[루로]야|(?i:haru)\s*(?:야|아|ya)?)(?=$|[\s,.!?])[\s,.!?]*")
 
 
 def normalize(s: str) -> str:

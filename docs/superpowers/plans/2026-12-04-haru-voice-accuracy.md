@@ -173,7 +173,7 @@
 - [ ] **Step 3: 구현** — `run_bench(data_dir, record=None, ask=input, only=None)`. 안내 문구에 "평소처럼, 마이크와 평소 거리에서"를 넣는다.
 - [ ] **Step 4: 통과 확인** — `pytest tests -q` PASS.
 - [ ] **Step 5: 커밋** — `feat(voice): bench recording set for comparing speech settings`
-- [ ] **Step 6: 사용자 녹음 요청** — 사용자에게 `voice\`에서 `.venv\Scripts\python -m haru_voice.train.record bench`(약 10분)를 부탁한다. 녹음이 끝나면 다음을 돌린다.
+- [x] **Step 6: 사용자 녹음 요청** — 사용자에게 `voice\`에서 `.venv\Scripts\python -m haru_voice.train.record bench`(약 10분)를 부탁한다. 녹음이 끝나면 다음을 돌린다.
 
   ```powershell
   .venv\Scripts\python -m haru_voice.train.bench_asr
@@ -182,6 +182,8 @@
   결과로 다음 둘을 정하고 로드맵 `[추가]`에 숫자와 함께 적는다.
   1. **A1 기준**: short·breath에서 빈 받아쓰기가 3개 이상이면 원인(녹음 vs Whisper)을 로그로 보고 Task 1의 기준을 다시 본다.
   2. **고침 표**: 두 번 이상 똑같이 틀린 이름이나 단어는 Task 8의 `fixMishearing`이나 별명 후보에 더한다.
+
+  - **결과 (2026-12-05)**: 2026-12-05 시험용 녹음 세트(63문장) 결과(`bench_asr`, 실제 앱 힌트 = 고정 4개 + 크롬·디코·디스코드·스팀 + Path·Mix·Addictionary·Haru): 세트 명령 CER 이전 3.7% → 지금 3.8%, 세트 한숨 13.3% → 8.3%(호출어 20/20), 짧은 대답 정답 11/14로 같음, 예전 녹음의 한숨 명령 10.2% → 6.7%. 고정 힌트만이면 세트 명령 7.4%·한숨 10.6%라서 앱·프로젝트 힌트를 유지한다. "테스트"를 힌트에 더해 봤지만 전체로는 나아지지 않았다(명령 4.8%). 힌트에 프로젝트 이름 "Haru"가 들어가면 Whisper가 호출어를 "Haru야"로 쓴다 → 앱과 `bench_asr` 모두 호출어로 받는다. 모든 설정에서 똑같이 틀린 말은 고침 표에 넣었다: 문장 전체 "최소"→취소, "일본"→1번("이 번"은 원래 2번으로 읽음), "서버 열어줘"→서버 켜기. 남은 것: 짧은 "응" 하나는 "다음 영상에서 만나요" 같은 환각이 됐다(후속 듣기에선 답이 아니라 버려짐), "서버 꺼줘"를 "켜줘"로(모든 설정, 서버 켜기는 이미 켜져 있으면 해가 없음), "8081"을 "팔 공 팔"로. 일반 문장(AI 질문) CER은 앱 힌트에서 2.0% → 9.3%로 나빠진다(힌트 단어가 끼어듦) — 질문은 AI가 뜻으로 읽으므로 받아들이고, 문제가 되면 다시 본다.
 
 ### Task 7: 앱이 힌트를 만들어 보내기 (B2 Electron)
 
