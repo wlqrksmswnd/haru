@@ -11,8 +11,11 @@ const SEP = '[\\s,.!?~…]'
 // syllable before 루/로, as the first word of a wake recording, is taken as the wake word.
 const NAME = '[가-힣][루로]\\s*[야아]'
 const FILLER = '(?:어|음|아|자|저)'
+// And in Latin letters: "Haru야", "Haru", "haru ya" (PC test 2026-12-05).
+const LATIN = 'haru(?:\\s*(?:야|아|ya))?'
 const WAKE = new RegExp(
-  `^${SEP}*(?:(?:${FILLER}${SEP}+)?${NAME}|[루로]\\s*야)(?=$|${SEP})${SEP}*`
+  `^${SEP}*(?:(?:${FILLER}${SEP}+)?(?:${NAME}|${LATIN})|[루로]\\s*야)(?=$|${SEP})${SEP}*`,
+  'i'
 )
 
 /** Strip a leading wake word from a transcript; `rest` is the text after it. */

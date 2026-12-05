@@ -21,6 +21,8 @@ test.each([
   ['서버 재시작해줘', { kind: 'restartServer' }],
   ['로그 보여줘', { kind: 'showLogs' }],
   ['응', { kind: 'confirm', yes: true }],
+  // Whisper often writes a short "응" as "음" (PC test 2026-12-05)
+  ['음', { kind: 'confirm', yes: true }],
   ['어 그래', { kind: 'confirm', yes: true }],
   ['아니', { kind: 'confirm', yes: false }],
   ['아니요', { kind: 'confirm', yes: false }],
