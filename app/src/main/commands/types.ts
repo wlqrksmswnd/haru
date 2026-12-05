@@ -35,6 +35,8 @@ export type ActionId =
   | 'forget'
   | `pick:${number}`
   | `open:${number}`
+  /** A Google notice or card button: what it does is kept in google/notices.ts under this number. */
+  | `google:${number}`
 export const pickId = (i: number): ActionId => `pick:${i}`
 export function isActionId(v: unknown): v is ActionId {
   return (
@@ -43,7 +45,7 @@ export function isActionId(v: unknown): v is ActionId {
     v === 'copy' ||
     v === 'showClaude' ||
     v === 'forget' ||
-    (typeof v === 'string' && (/^pick:\d{1,2}$/.test(v) || /^open:\d$/.test(v)))
+    (typeof v === 'string' && (/^pick:\d{1,2}$/.test(v) || /^open:\d$/.test(v) || /^google:\d{1,6}$/.test(v)))
   )
 }
 export type Presentation =

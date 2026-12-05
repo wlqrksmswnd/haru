@@ -19,3 +19,11 @@ test('isActionId accepts forget', () => {
   expect(isActionId('forget')).toBe(true)
   expect(isActionId('forget:1')).toBe(false)
 })
+
+test('isActionId accepts google:<n> for Google notices', () => {
+  expect(isActionId('google:0')).toBe(true)
+  expect(isActionId('google:123456')).toBe(true)
+  expect(isActionId('google:')).toBe(false)
+  expect(isActionId('google:1234567')).toBe(false)
+  expect(isActionId('google:x')).toBe(false)
+})
