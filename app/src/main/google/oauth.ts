@@ -3,7 +3,8 @@ import { createHash, randomBytes } from 'node:crypto'
 /** Google OAuth for a desktop app: loopback redirect + PKCE (the user's own client). */
 export type ClientInfo = { clientId: string; clientSecret: string }
 export type Fetch = (url: string, init?: RequestInit) => Promise<Response>
-export type Tokens = { accessToken: string; expiresAt: number; refreshToken?: string }
+/** scope: what the user actually granted (space-separated), when Google says. */
+export type Tokens = { accessToken: string; expiresAt: number; refreshToken?: string; scope?: string }
 
 export const SCOPES = [
   'https://www.googleapis.com/auth/gmail.readonly',
@@ -73,6 +74,7 @@ async function tokenRequest(f: Fetch, body: Record<string, string>, now: number)
     access_token?: string
     expires_in?: number
     refresh_token?: string
+    scope?: string
     error?: string
   }
   if (!res.ok) {
@@ -83,7 +85,8 @@ async function tokenRequest(f: Fetch, body: Record<string, string>, now: number)
   return {
     accessToken: j.access_token,
     expiresAt: now + (j.expires_in ?? 3600) * 1000,
-    ...(j.refresh_token ? { refreshToken: j.refresh_token } : {})
+    ...(j.refresh_token ? { refreshToken: j.refresh_token } : {}),
+    ...(j.scope ? { scope: j.scope } : {})
   }
 }
 

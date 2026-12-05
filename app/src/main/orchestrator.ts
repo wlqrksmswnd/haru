@@ -144,7 +144,8 @@ const NO_PROJECT = new Set<string>([
   'showSchedule',
   'showMail'
 ])
-/** Google commands carry a title and a date: no one-slot phrase template fits them. */
+/** Google commands carry a title and a date: no one-slot phrase template fits them, and the
+ * history keeps no sentence for them. */
 const NOT_LEARNED = new Set<string>(['addEvent', 'showSchedule', 'showMail'])
 
 const isMiss = (o: ToolOutcome): boolean => 'present' in o && o.miss === true
@@ -689,7 +690,8 @@ export class Orchestrator {
     u.recorded = true
     this.safely(() =>
       l.record({
-        text: u.text,
+        // A Google command's sentence holds an event title or date: like questions, kept out
+        text: intent && NOT_LEARNED.has(intent.kind) ? null : u.text,
         source: u.source,
         by,
         ...(intent ? { kind: intent.kind, ...this.detail(intent) } : {}),

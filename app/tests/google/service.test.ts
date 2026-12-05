@@ -8,7 +8,9 @@ const json = (status: number, body: unknown): Response =>
   new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } })
 const CLIENT = JSON.stringify({ installed: { client_id: 'id', client_secret: 'sec' } })
 
-function setup(opts: { clientFile?: string | null; token?: string; google?: GoogleMemory } = {}) {
+function setup(
+  opts: { clientFile?: string | null; token?: string; google?: GoogleMemory; scope?: string } = {}
+) {
   const files = new Map<string, Buffer>()
   const dir = 'U'
   if (opts.clientFile !== null) files.set(path.join(dir, 'google-client.json'), Buffer.from(opts.clientFile ?? CLIENT))
@@ -24,7 +26,12 @@ function setup(opts: { clientFile?: string | null; token?: string; google?: Goog
   }
   const fetch = vi.fn(async (url: string) => {
     if (url.startsWith('https://oauth2.googleapis.com/token'))
-      return json(200, { access_token: 'at', expires_in: 3600, refresh_token: 'rt' })
+      return json(200, {
+        access_token: 'at',
+        expires_in: 3600,
+        refresh_token: 'rt',
+        ...(opts.scope ? { scope: opts.scope } : {})
+      })
     if (url.includes('/profile')) return json(200, { emailAddress: 'Me@Gmail.com' })
     if (url.includes('revoke')) return json(200, {})
     if (url.includes('/messages?')) return json(200, { messages: [] })
@@ -113,17 +120,39 @@ describe('GoogleService', () => {
     expect(s.svc.state).toBe('connected')
     expect(s.svc.email).toBe('me@gmail.com')
     expect(s.files.get(path.join('U', 'google-token.bin'))?.toString()).toBe('enc:rt')
-    expect(s.mem()).toEqual({ email: 'me@gmail.com', seenMail: null, firedReminders: {}, todoDigestDate: null })
+    expect(s.mem()).toEqual({
+      email: 'me@gmail.com',
+      seenMail: null,
+      mailSince: null,
+      firedReminders: {},
+      todoDigestDate: null
+    })
     expect(texts(s.shown)).toContain('Google에 연결했어요 (me@gmail.com)')
     expect(s.timers.length).toBeGreaterThan(0)
     expect(s.svc.aiContext()).toEqual({ today: '2026-12-05 토요일' })
     expect(s.deps.onChange).toHaveBeenCalled()
   })
 
+  it('a permission left unticked: says so and keeps nothing', async () => {
+    const s = setup({ scope: 'https://www.googleapis.com/auth/gmail.readonly' })
+    const done = s.svc.connect()
+    await flush()
+    const auth = new URL(s.opened[0])
+    s.redirect(`?state=${auth.searchParams.get('state')}&code=c0de`)
+    await done
+    expect(texts(s.shown)).toContain(
+      'Gmail·캘린더 권한이 빠졌어요. 다시 연결할 때 두 항목 모두 체크해 주세요'
+    )
+    expect(s.svc.state).toBe('disconnected')
+    expect(s.files.has(path.join('U', 'google-token.bin'))).toBe(false)
+    expect(s.mem()).toBe(null)
+    expect(s.timers).toHaveLength(0)
+  })
+
   it('a saved token starts the watchers', () => {
     const s = setup({
       token: 'rt',
-      google: { email: 'me@gmail.com', seenMail: [], firedReminders: {}, todoDigestDate: null }
+      google: { email: 'me@gmail.com', seenMail: [], mailSince: 1, firedReminders: {}, todoDigestDate: null }
     })
     s.svc.start()
     expect(s.svc.state).toBe('connected')
@@ -133,7 +162,7 @@ describe('GoogleService', () => {
   it('disconnect revokes, forgets and stops', async () => {
     const s = setup({
       token: 'rt',
-      google: { email: 'me@gmail.com', seenMail: [], firedReminders: {}, todoDigestDate: null }
+      google: { email: 'me@gmail.com', seenMail: [], mailSince: 1, firedReminders: {}, todoDigestDate: null }
     })
     s.svc.start()
     await s.svc.disconnect()

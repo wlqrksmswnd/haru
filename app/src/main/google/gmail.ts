@@ -10,6 +10,8 @@ export type MailMeta = {
   subject: string
   snippet: string
   labels: string[]
+  /** When Gmail received it (ms) */
+  date: number
 }
 export type MailKind =
   | { kind: 'code'; code: string }
@@ -19,7 +21,8 @@ export type MailKind =
 export type Attachment = { filename: string; attachmentId: string; size: number }
 
 const API = 'https://gmail.googleapis.com/gmail/v1/users/me'
-export const WATCH_QUERY = 'in:inbox is:unread newer_than:2d'
+/** "from:me": Gmail may mark mail to oneself as read, and that is the mail with the files. */
+export const WATCH_QUERY = 'in:inbox newer_than:2d (is:unread OR from:me)'
 export const PRIMARY_QUERY = 'in:inbox is:unread category:primary'
 
 /** Words that say a mail carries a one-time code. "번호" alone does not (order numbers). */
@@ -131,6 +134,7 @@ export function createGmail(c: Pick<GoogleClient, 'get'>): Gmail {
         threadId: string
         labelIds?: string[]
         snippet?: string
+        internalDate?: string
         payload?: Part
       }>(
         `${API}/messages/${encodeURIComponent(id)}?format=metadata&metadataHeaders=From&metadataHeaders=Subject`
@@ -143,7 +147,8 @@ export function createGmail(c: Pick<GoogleClient, 'get'>): Gmail {
         ...parseFrom(header('From')),
         subject: header('Subject'),
         snippet: unescape(r.snippet ?? ''),
-        labels: r.labelIds ?? []
+        labels: r.labelIds ?? [],
+        date: Number(r.internalDate ?? 0) || 0
       }
     },
     async full(id) {

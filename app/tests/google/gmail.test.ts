@@ -93,6 +93,7 @@ describe('createGmail', () => {
         threadId: 'ta',
         labelIds: ['INBOX'],
         snippet: 'Tom&#39;s note',
+        internalDate: '1700000000000',
         payload: {
           headers: [
             { name: 'From', value: '"홍길동" <hong@x.com>' },
@@ -112,7 +113,8 @@ describe('createGmail', () => {
       fromName: '홍길동',
       subject: '회의 자료',
       snippet: "Tom's note",
-      labels: ['INBOX']
+      labels: ['INBOX'],
+      date: 1700000000000
     })
   })
 

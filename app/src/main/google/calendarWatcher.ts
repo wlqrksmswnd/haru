@@ -59,7 +59,10 @@ export class CalendarWatcher {
     for (const r of due) fired[r.key] = now.getTime()
     const todos = todoDigest(this.list, now, digestDate)
     if (todos) digestDate = localDate(now)
-    d.save({ firedReminders: fired, todoDigestDate: digestDate })
+    const pruned = Object.keys(fired).length !== Object.keys(st.firedReminders).length
+    if (due.length > 0 || pruned || digestDate !== st.todoDigestDate) {
+      d.save({ firedReminders: fired, todoDigestDate: digestDate }) // not every 30 seconds
+    }
 
     for (const r of due) {
       const e = r.event

@@ -51,6 +51,8 @@ export type Memory = {
   google: {
     email: string
     seenMail: string[] | null
+    /** When the first mail check ran: older unread mail is never told as new. */
+    mailSince: number | null
     firedReminders: Record<string, number>
     todoDigestDate: string | null
   } | null

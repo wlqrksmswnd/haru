@@ -14,6 +14,7 @@ import {
   exchangeCode,
   parseClientFile,
   pkcePair,
+  SCOPES,
   waitForCode,
   type ClientInfo,
   type Fetch,
@@ -59,6 +60,9 @@ const CAL_REFRESH_MS = 5 * 60_000
 const WEEKDAYS = '일월화수목금토'
 
 const bubble = (text: string): Presentation => ({ kind: 'bubble', text })
+const FRESH = { seenMail: null, mailSince: null, firedReminders: {}, todoDigestDate: null }
+export const MISSING_SCOPE =
+  'Gmail·캘린더 권한이 빠졌어요. 다시 연결할 때 두 항목 모두 체크해 주세요'
 
 /** Google connection, its two watchers and the voice tools, all on injected I/O. */
 export class GoogleService {
@@ -93,10 +97,14 @@ export class GoogleService {
     this.mail = new MailWatcher({
       gmail: this.gmail,
       me: () => d.memory.get()?.email ?? null,
-      state: () => ({ seenMail: d.memory.get()?.seenMail ?? null }),
-      save: (s) => this.saveMemory({ seenMail: s.seenMail }),
+      state: () => ({
+        seenMail: d.memory.get()?.seenMail ?? null,
+        since: d.memory.get()?.mailSince ?? null
+      }),
+      save: (s) => this.saveMemory({ seenMail: s.seenMail, mailSince: s.since }),
       notices: this.notices,
-      notify
+      notify,
+      now: d.now
     })
     const now = (): Date => new Date(d.now())
     this.cal = new CalendarWatcher({
@@ -178,9 +186,16 @@ export class GoogleService {
         return this.d.notify(bubble('Google 연결을 취소했어요'))
       }
       const tokens = await exchangeCode(this.d.fetch, client, code, verifier, redirectUri, this.d.now())
+      // The consent screen lets each permission be unticked: without both, every call is a 403.
+      const granted = tokens.scope?.split(' ') ?? SCOPES
+      if (!SCOPES.every((s) => granted.includes(s))) {
+        this.client.connected(tokens)
+        await this.client.disconnect()
+        return this.d.notify(bubble(MISSING_SCOPE))
+      }
       const stored = this.client.connected(tokens)
       const email = await this.gmail.profile()
-      this.d.memory.set({ email, seenMail: null, firedReminders: {}, todoDigestDate: null })
+      this.d.memory.set({ email, ...FRESH })
       this.stop()
       this.startWatchers()
       this.d.notify(
@@ -233,7 +248,7 @@ export class GoogleService {
         // a token from before, but the account is not known yet
         try {
           const email = await this.gmail.profile()
-          this.d.memory.set({ email, seenMail: null, firedReminders: {}, todoDigestDate: null })
+          this.d.memory.set({ email, ...FRESH })
         } catch {
           // try again next time
         }

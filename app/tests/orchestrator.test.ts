@@ -1708,8 +1708,19 @@ test('Google: an AI-read event is not learned as a phrase, and the history has n
   const rec = learning.record.mock.calls.map((c) => c[0] as Record<string, unknown>)
   expect(rec[0]).toMatchObject({ by: 'ai', kind: 'addEvent', result: 'asked' })
   expect(rec[0]).not.toHaveProperty('value')
-  // only the spoken text (as for every command), never the event fields
+  // no calendar or mail content: not the sentence (it holds the title), not the event fields
+  expect(rec[0].text).toBe(null)
+  expect(JSON.stringify(rec)).not.toContain('치과')
   expect(JSON.stringify(rec)).not.toContain('2026-12-06')
+})
+
+test('Google: a rule-read event keeps no sentence in the history either', async () => {
+  const g = googleTools()
+  const { orch, learning } = learnSetup([], { google: g.google })
+  vi.mocked(orch['deps'].match).mockReturnValueOnce({ kind: 'addEvent', event })
+  await orch.handleTranscript('내일 3시 치과 일정 잡아줘')
+  const rec = learning.record.mock.calls.map((c) => c[0] as Record<string, unknown>)
+  expect(rec[0]).toMatchObject({ by: 'rule', kind: 'addEvent', text: null })
 })
 
 test('notifyWhenFree: a waiting priority notice is not pushed out by a plain one', async () => {

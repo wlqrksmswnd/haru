@@ -16,6 +16,7 @@ describe('Notices', () => {
   })
 })
 
+const NOW = 1_800_000_000_000
 const meta = (id: string, o: Partial<MailMeta> = {}): MailMeta => ({
   id,
   threadId: `t${id}`,
@@ -24,11 +25,12 @@ const meta = (id: string, o: Partial<MailMeta> = {}): MailMeta => ({
   subject: `제목${id}`,
   snippet: '',
   labels: ['INBOX', 'UNREAD', 'CATEGORY_PERSONAL'],
+  date: NOW,
   ...o
 })
 
 function setup(mails: MailMeta[], seen: string[] | null, opts: { attachments?: number; body?: string } = {}) {
-  let state: MailState = { seenMail: seen }
+  let state: MailState = { seenMail: seen, since: seen === null ? null : NOW - 60_000 }
   const shown: { p: Presentation; priority: boolean }[] = []
   const gmail: Gmail = {
     profile: vi.fn(async () => 'me@gmail.com'),
@@ -51,7 +53,8 @@ function setup(mails: MailMeta[], seen: string[] | null, opts: { attachments?: n
     state: () => state,
     save: (s) => (state = s),
     notices,
-    notify: (p, priority) => shown.push({ p, priority: priority === true })
+    notify: (p, priority) => shown.push({ p, priority: priority === true }),
+    now: () => NOW
   })
   return { w, shown, notices, state: () => state, gmail }
 }
@@ -66,6 +69,21 @@ describe('MailWatcher', () => {
     expect(await s.w.tick()).toBe(true)
     expect(s.shown).toEqual([])
     expect(s.state().seenMail).toEqual(['1', '2'])
+    expect(s.state().since).toBe(NOW)
+  })
+
+  it('an old unread mail that moves up into the list is not new', async () => {
+    const s = setup([meta('old', { date: NOW - 3_600_000 })], ['a', 'b'])
+    await s.w.tick()
+    expect(s.shown).toEqual([])
+    expect(s.state().seenMail).toEqual(['a', 'b', 'old'])
+  })
+
+  it('nothing new: memory is not written again', async () => {
+    const s = setup([meta('1')], ['1'])
+    const before = s.state()
+    await s.w.tick()
+    expect(s.state()).toBe(before)
   })
 
   it('an empty first check still counts as the baseline', async () => {

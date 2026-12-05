@@ -122,3 +122,13 @@ describe('CalendarWatcher', () => {
     expect(s.w.events()).toEqual([meeting])
   })
 })
+
+describe('CalendarWatcher writes', () => {
+  it('memory is written only when something changed', async () => {
+    const s = setup([], { firedReminders: {}, todoDigestDate: '2026-12-05' })
+    await s.w.refresh()
+    const before = s.state()
+    s.w.tick()
+    expect(s.state()).toBe(before)
+  })
+})

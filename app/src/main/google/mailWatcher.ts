@@ -2,8 +2,11 @@ import { HOLD_MS, type Presentation } from '../commands/types'
 import { classifyMail, needsBody, WATCH_QUERY, type Gmail, type MailMeta } from './gmail'
 import { GMAIL_INBOX, mailUrl, type NoticeAction, type Notices } from './notices'
 
-/** seenMail: ids already looked at, oldest first; null until the first check took note. */
-export type MailState = { seenMail: string[] | null }
+/**
+ * seenMail: ids already looked at, oldest first; null until the first check took note.
+ * since: when that first check ran; older mail is never new (it was unread and out of the list).
+ */
+export type MailState = { seenMail: string[] | null; since: number | null }
 
 const KEEP_SEEN = 300
 const LIST_MAX = 20
@@ -24,6 +27,7 @@ export class MailWatcher {
       save: (s: MailState) => void
       notices: Notices
       notify: (p: Presentation, priority?: boolean) => void
+      now: () => number
     }
   ) {}
 
@@ -41,17 +45,22 @@ export class MailWatcher {
   private async check(): Promise<void> {
     const d = this.deps
     const list = await d.gmail.listUnread(WATCH_QUERY, LIST_MAX)
-    const seen = d.state().seenMail
+    const { seenMail: seen, since } = d.state()
     // Gmail lists newest first; the saved ids keep the oldest first.
     const fresh = list.filter((x) => !seen?.includes(x.id)).reverse()
+    if (seen !== null && fresh.length === 0) return // nothing to write either
     const remember = (): void =>
-      d.save({ seenMail: [...(seen ?? []), ...fresh.map((x) => x.id)].slice(-KEEP_SEEN) })
-    if (seen === null || fresh.length === 0) return remember()
+      d.save({
+        seenMail: [...(seen ?? []), ...fresh.map((x) => x.id)].slice(-KEEP_SEEN),
+        since: since ?? d.now()
+      })
+    if (seen === null) return remember()
 
     const me = d.me()
     const found: Found[] = []
     for (const x of fresh) {
       const m = await d.gmail.meta(x.id)
+      if (since !== null && m.date < since) continue // old unread mail that moved up the list
       const body = needsBody(m) ? (await d.gmail.full(m.id)).text : undefined
       const k = classifyMail(m, me, body)
       if (k.kind === 'code') found.push({ m, kind: 'code', code: k.code })
