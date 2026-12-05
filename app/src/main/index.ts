@@ -432,7 +432,11 @@ function start(): void {
           return
         }
         orch
-          .handleTranscript(route.text, { ai: route.ai, source: e.source })
+          .handleTranscript(route.text, {
+            ai: route.ai,
+            aiOnNameMiss: route.aiOnNameMiss,
+            source: e.source
+          })
           .catch((err) => console.error('[haru]', err))
           .finally(() => {
             updateHints() // the most used names may have changed

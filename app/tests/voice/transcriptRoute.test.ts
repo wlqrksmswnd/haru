@@ -20,7 +20,8 @@ test('wake with misspelled wake word → handle the whole text', () => {
   expect(routeTranscript('하르야 서버 켜줘', 'wake')).toEqual({
     kind: 'handle',
     text: '하르야 서버 켜줘',
-    ai: false
+    ai: false,
+    aiOnNameMiss: true
   })
 })
 
@@ -28,7 +29,8 @@ test('wake without wake word → handle trimmed text', () => {
   expect(routeTranscript('  서버 켜줘 ', 'wake')).toEqual({
     kind: 'handle',
     text: '서버 켜줘',
-    ai: false
+    ai: false,
+    aiOnNameMiss: true
   })
 })
 
@@ -119,4 +121,21 @@ test('followup ignores other speech, silence, and answers when no card is waitin
   expect(routeTranscript('오늘 날씨 어때', 'followup', undefined, true)).toEqual(ignore)
   expect(routeTranscript('', 'followup', undefined, true)).toEqual({ kind: 'ignore', reason: 'empty transcript' })
   expect(routeTranscript('응', 'followup', undefined, false)).toEqual({ kind: 'ignore', reason: 'followup, no card waiting' })
+})
+
+test('wake without wake word: a rule command may ask the AI only for a name it cannot find', () => {
+  expect(routeTranscript('패스믹스 열어줘', 'wake')).toEqual({
+    kind: 'handle',
+    text: '패스믹스 열어줘',
+    ai: false,
+    aiOnNameMiss: true
+  })
+})
+
+test('wake without wake word: a learned phrase gets no AI at all', () => {
+  expect(routeTranscript('패스믹스 날려', 'wake', () => true)).toEqual({
+    kind: 'handle',
+    text: '패스믹스 날려',
+    ai: false
+  })
 })

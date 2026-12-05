@@ -221,11 +221,13 @@ export class Orchestrator {
 
   /**
    * `ai: false` for speech that may be a false wake: rules and learned phrases only, never an
-   * AI call or a candidate card. `source` is only recorded in the history.
+   * AI call or a candidate card. `aiOnNameMiss` lifts that for one case: the rules read a
+   * command and only its app/project name missed (name guess and AI may help, no card).
+   * `source` is only recorded in the history.
    */
   async handleTranscript(
     text: string,
-    opts: { ai?: boolean; source?: SpeechSource } = {}
+    opts: { ai?: boolean; aiOnNameMiss?: boolean; source?: SpeechSource } = {}
   ): Promise<void> {
     if (text.trim() === '') {
       this.notify(bubble('잘 못 들었어요'))
@@ -261,7 +263,7 @@ export class Orchestrator {
     }
     this.pending = null // a new command cancels any pending confirmation
     const allowAsk = opts.ai !== false
-    const ai = allowAsk ? this.deps.ai : undefined
+    let ai = allowAsk ? this.deps.ai : undefined
     const u: Utterance = { text, source, recorded: false }
     await this.guarded(async () => {
       let miss: ToolOutcome | null = null
@@ -281,8 +283,10 @@ export class Orchestrator {
           }
         }
         // Whisper may have misspelled the name: try the one close known name (never for speech
-        // without the wake word, which may be a video)
-        const guessed = allowAsk ? await this.withGuessedName(intent) : null
+        // without the wake word, which may be a video, unless aiOnNameMiss)
+        const nameHelp = allowAsk || opts.aiOnNameMiss === true
+        if (nameHelp) ai = this.deps.ai
+        const guessed = nameHelp ? await this.withGuessedName(intent) : null
         if (guessed) {
           this.log(u, 'rule', resultOf(guessed.outcome), guessed.intent)
           // "아니, ○○" fixes a wrong guess and teaches the misheard name (as for an AI answer)

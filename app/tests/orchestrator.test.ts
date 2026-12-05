@@ -1516,3 +1516,33 @@ test('waitingCard is the confirm card until answered or expired', async () => {
   await orch.handleTranscript('응', { source: 'followup', ai: false })
   expect(orch.waitingCard).toBeNull()
 })
+
+// --- 호출어가 받아쓰기에서만 빠진 말: 이름을 못 찾을 때만 AI (2026-12-05 사용자 결정) ---
+
+test('aiOnNameMiss: a rule command whose name misses asks the AI and learns the alias', async () => {
+  const launchApp = launcher()
+  const { orch, presented, interpret, deps } = aiSetup([aiLaunch('Discord', '디스코')], {
+    launchApp,
+    match: vi.fn(() => ({ kind: 'launchApp' as const, app: '디스코' }))
+  })
+  await orch.handleTranscript('디스코 켜줘', { ai: false, aiOnNameMiss: true, source: 'wake' })
+  expect(interpret).toHaveBeenCalledTimes(1)
+  expect(launchApp.mock.calls.map((c) => c[0])).toEqual(['디스코', 'Discord'])
+  expect(presented.at(-1)?.kind).toBeDefined()
+  expect(deps.learnAlias).toHaveBeenCalledWith('app', '디스코', 'Discord')
+})
+
+test('aiOnNameMiss: no AI when the rules did not read a command', async () => {
+  const { orch, interpret } = aiSetup([aiLaunch('Discord')])
+  await orch.handleTranscript('오늘 날씨 어때', { ai: false, aiOnNameMiss: true, source: 'wake' })
+  expect(interpret).not.toHaveBeenCalled()
+})
+
+test('ai: false alone still never asks the AI on a name miss', async () => {
+  const { orch, interpret } = aiSetup([aiLaunch('Discord')], {
+    launchApp: launcher(),
+    match: vi.fn(() => ({ kind: 'launchApp' as const, app: '디스코' }))
+  })
+  await orch.handleTranscript('디스코 켜줘', { ai: false, source: 'wake' })
+  expect(interpret).not.toHaveBeenCalled()
+})

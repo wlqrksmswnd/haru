@@ -6,9 +6,10 @@ import type { TranscriptSource } from './voiceClient'
 /**
  * `ai`: whether the text may go to the AI. False when a wake had no wake word in its transcript:
  * it may be video/TV speech, so it gets rules only, never an AI call (cost and odd answers).
+ * `aiOnNameMiss`: except when the rules read a command and only its app/project name missed.
  */
 export type Route =
-  | { kind: 'handle'; text: string; ai: boolean }
+  | { kind: 'handle'; text: string; ai: boolean; aiOnNameMiss?: true }
   | { kind: 'ignore'; reason: string }
 
 /**
@@ -58,7 +59,12 @@ export function routeTranscript(
     if (isAnswer && !(intent === null && learned(text))) {
       return { kind: 'ignore', reason: 'no wake word, not a command' }
     }
-    return { kind: 'handle', text: text.trim(), ai: false }
+    // The wake recognizer did hear "하루야" and the rules read a command, so when only its
+    // app/project name is unknown ("패스믹스" for "Path Mix") the AI may find it (user decision
+    // 2026-12-05); the alias it learns lets the rules do it next time.
+    return intent
+      ? { kind: 'handle', text: text.trim(), ai: false, aiOnNameMiss: true }
+      : { kind: 'handle', text: text.trim(), ai: false }
   }
   if (rest.trim() === '') return { kind: 'ignore', reason: 'nothing after wake word' }
   return { kind: 'handle', text: rest, ai: true }
