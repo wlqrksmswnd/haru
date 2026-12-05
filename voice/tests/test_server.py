@@ -21,14 +21,16 @@ class FakeRecorder:
         self.audio = np.ones(16000, "float32") if audio is None else audio
         self.prerolls = []
         self.wakes = []  # record(wake=...) 값
+        self.followups = []  # record(followup=...) 값
         self.entered = threading.Event()
         self.release = threading.Event()
         if not block:
             self.release.set()
 
-    def record(self, preroll_frames=HOTKEY_PREROLL_FRAMES, wake=False):
+    def record(self, preroll_frames=HOTKEY_PREROLL_FRAMES, wake=False, followup=False):
         self.prerolls.append(preroll_frames)
         self.wakes.append(wake)
+        self.followups.append(followup)
         self.entered.set()
         assert self.release.wait(TIMEOUT)
         return self.audio
@@ -284,6 +286,17 @@ def test_hotkey_listen_has_hotkey_source():
     assert lines[-1] == {"type": "transcript", "text": "서버 켜줘", "source": "hotkey"}
     assert s.recorder.prerolls == [HOTKEY_PREROLL_FRAMES]
     assert s.recorder.wakes == [False]
+
+
+def test_followup_listen_has_followup_source():
+    s = Server(wake=make_wake(FakeDetector()))
+    s.send({"cmd": "listen", "followup": True})
+    s.wait_type("transcript")
+    lines = s.shutdown()
+    assert lines[-1] == {"type": "transcript", "text": "서버 켜줘", "source": "followup"}
+    assert s.recorder.prerolls == [HOTKEY_PREROLL_FRAMES]
+    assert s.recorder.wakes == [False]
+    assert s.recorder.followups == [True]
 
 
 def test_listen_during_recording_is_dropped():

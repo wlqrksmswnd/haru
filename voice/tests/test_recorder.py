@@ -197,9 +197,9 @@ def test_recorder_wake_record_trims_preroll_and_needs_voiced_run(monkeypatch):
     calls = []
     real_collect = R.collect
 
-    def spy(pre, nxt, min_voiced_frames=1, keep_on_timeout=False):
+    def spy(pre, nxt, min_voiced_frames=1, keep_on_timeout=False, start_timeout=R.START_TIMEOUT_SECONDS):
         calls.append((min_voiced_frames, keep_on_timeout))
-        return real_collect(pre, nxt, min_voiced_frames, keep_on_timeout=keep_on_timeout)
+        return real_collect(pre, nxt, min_voiced_frames, keep_on_timeout, start_timeout)
 
     monkeypatch.setattr(R, "collect", spy)
     audio = rec.record(preroll_frames=R.WAKE_PREROLL_FRAMES, wake=True)
@@ -224,3 +224,46 @@ def test_recorder_hotkey_record_keeps_preroll_untrimmed(monkeypatch):
     monkeypatch.setattr(rec._buffer, "next", lambda timeout: next(it, None))
     audio = rec.record()
     assert audio.size == (R.HOTKEY_PREROLL_FRAMES + 30) * FRAME_SAMPLES
+
+
+def test_followup_collect_waits_longer_for_speech_start():
+    from haru_voice.recorder import FOLLOWUP_START_SECONDS
+
+    # 카드를 읽고 4초 뒤에 "응"(4프레임): 단축키(3초)라면 버려졌을 말
+    quiet = 4000 // FRAME_MS
+    live = [frame(0.0)] * quiet + [frame(0.3)] * 4 + [frame(0.0)] * 30
+    audio = collect([], feeder(live), WAKE_MIN_VOICED_FRAMES, start_timeout=FOLLOWUP_START_SECONDS)
+    assert audio.size == (quiet + 4 + SILENCE_FRAMES) * FRAME_SAMPLES
+    assert FOLLOWUP_START_SECONDS > START_TIMEOUT_SECONDS
+
+
+def test_followup_collect_silence_is_empty():
+    from haru_voice.recorder import FOLLOWUP_START_SECONDS
+
+    live = [frame(0.0)] * (FOLLOWUP_START_SECONDS * 1000 // FRAME_MS + 10)
+    assert collect([], feeder(live), WAKE_MIN_VOICED_FRAMES, start_timeout=FOLLOWUP_START_SECONDS).size == 0
+
+
+def test_recorder_followup_record_needs_voiced_run_and_waits_longer(monkeypatch):
+    from haru_voice import recorder as R
+
+    rec = R.Recorder()
+
+    class Active:
+        active = True
+
+    rec._stream = Active()
+    for f in [frame(0.2)] * 20:
+        rec._buffer.push(f)
+    it = iter([frame(0.3)] * 5 + [frame(0.0)] * 25)
+    monkeypatch.setattr(rec._buffer, "next", lambda timeout: next(it, None))
+    calls = []
+    real_collect = R.collect
+
+    def spy(pre, nxt, min_voiced_frames=1, keep_on_timeout=False, start_timeout=R.START_TIMEOUT_SECONDS):
+        calls.append((len(pre), min_voiced_frames, keep_on_timeout, start_timeout))
+        return real_collect(pre, nxt, min_voiced_frames, keep_on_timeout, start_timeout)
+
+    monkeypatch.setattr(R, "collect", spy)
+    rec.record(followup=True)
+    assert calls == [(R.HOTKEY_PREROLL_FRAMES, 3, False, R.FOLLOWUP_START_SECONDS)]

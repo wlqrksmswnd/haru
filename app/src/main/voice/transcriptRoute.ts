@@ -1,3 +1,4 @@
+import { matchCorrection } from '../ai/correction'
 import { matchIntent } from '../commands/matcher'
 import { splitWakeWord } from '../commands/wakeWord'
 import type { TranscriptSource } from './voiceClient'
@@ -20,12 +21,29 @@ export type Route =
 export function routeTranscript(
   text: string,
   source: TranscriptSource,
-  learned: (text: string) => boolean = () => false
+  learned: (text: string) => boolean = () => false,
+  cardWaiting = false
 ): Route {
   if (source === 'hotkey') return { kind: 'handle', text, ai: true }
   // Separate reason so an empty wake recording is not mistaken for a missed wake word in logs
   if (text.trim() === '') return { kind: 'ignore', reason: 'empty transcript' }
   const { heard, rest } = splitWakeWord(text)
+  if (!heard && source === 'followup') {
+    // The few seconds after a card that waits for an answer (user decision 2026-12-05): only an
+    // answer to that card counts. Anything else may be a video or someone else talking, and
+    // must not replace the card with a "모르는 명령" bubble.
+    if (!cardWaiting) return { kind: 'ignore', reason: 'followup, no card waiting' }
+    const t = text.trim()
+    const intent = matchIntent(t)
+    const isAnswer =
+      intent?.kind === 'confirm' ||
+      intent?.kind === 'choose' ||
+      intent?.kind === 'misheard' ||
+      matchCorrection(t) !== null
+    return isAnswer
+      ? { kind: 'handle', text: t, ai: false }
+      : { kind: 'ignore', reason: 'followup, not an answer' }
+  }
   if (!heard) {
     // Without a wake word in the transcript this may be a false wake on video/TV speech, so
     // only a real command goes through: no "모르는 명령" bubble, and never a yes/no or

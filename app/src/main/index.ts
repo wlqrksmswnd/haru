@@ -56,6 +56,7 @@ import { checkPortTool, killPortTool, type PortContext } from './tools/ports'
 import { TaskRunner } from './tools/taskRunner'
 import { openProjectTool } from './tools/vscode'
 import { guessName } from './commands/fuzzyName'
+import { FollowUp } from './voice/followUp'
 import { buildHints } from './voice/hints'
 import { routeTranscript } from './voice/transcriptRoute'
 import {
@@ -408,6 +409,7 @@ function start(): void {
   const storeWarnings = [config, memory].map(storeWarning).filter((w) => w !== null)
   if (storeWarnings.length) notify(bubble(storeWarnings.join(' / ')))
 
+  const followUp = new FollowUp(() => voice?.followUp() ?? false)
   const onVoice = (e: VoiceEvent): void => {
     switch (e.type) {
       case 'ready':
@@ -419,15 +421,24 @@ function start(): void {
         return setState('listening')
       case 'transcript': {
         setState('idle')
-        const route = routeTranscript(e.text, e.source, (t) => phrases.match(t).length > 0)
+        const route = routeTranscript(
+          e.text,
+          e.source,
+          (t) => phrases.match(t).length > 0,
+          orch.waitingCard !== null
+        )
         if (route.kind === 'ignore') {
-          console.log(`[haru] wake ignored: ${route.reason} ${e.text}`)
+          console.log(`[haru] ${e.source} ignored: ${route.reason} ${e.text}`)
           return
         }
         orch
           .handleTranscript(route.text, { ai: route.ai, source: e.source })
           .catch((err) => console.error('[haru]', err))
-          .finally(updateHints) // the most used names may have changed
+          .finally(() => {
+            updateHints() // the most used names may have changed
+            // A card now waits for an answer: listen a few seconds more, no wake word needed
+            if (followUp.afterSpeech(orch.waitingCard)) console.log('[haru] follow-up listening')
+          })
         return
       }
       case 'wakeStatus':

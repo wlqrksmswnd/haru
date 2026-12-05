@@ -333,3 +333,37 @@ test('hints are resent after a restart', () => {
   procs[1].emit('{"type":"ready","device":"cuda"}')
   expect(hintLines(procs[1])).toEqual(['{"cmd":"hints","words":["크롬"]}\n'])
 })
+
+// --- 후속 듣기 ---
+
+test('followUp() writes listen with followup and is refused while recording', () => {
+  const { procs, client } = readyClient()
+  expect(client.followUp()).toBe(true)
+  expect(client.followUp()).toBe(false)
+  expect(client.isFollowingUp).toBe(true)
+  expect(procs[0].written.map((l) => JSON.parse(l))).toEqual([{ cmd: 'listen', followup: true }])
+})
+
+test('followup transcript keeps its source', () => {
+  const { procs, client, events } = readyClient()
+  client.followUp()
+  procs[0].emit('{"type":"transcript","text":"응","source":"followup"}')
+  expect(events.at(-1)).toEqual({ type: 'transcript', text: '응', source: 'followup' })
+  expect(client.isFollowingUp).toBe(false)
+})
+
+test('hotkey during a follow-up takes it over: the transcript counts as hotkey', () => {
+  const { procs, client, events } = readyClient()
+  client.followUp()
+  expect(client.listen()).toBe(true)
+  expect(procs[0].written).toHaveLength(1) // the recording under way is reused
+  procs[0].emit('{"type":"transcript","text":"서버 켜줘","source":"followup"}')
+  expect(events.at(-1)).toEqual({ type: 'transcript', text: '서버 켜줘', source: 'hotkey' })
+})
+
+test('hotkey during a wake recording is still refused', () => {
+  const { procs, client } = readyClient()
+  procs[0].emit('{"type":"wake","score":0.9}')
+  expect(client.listen()).toBe(false)
+  expect(client.isFollowingUp).toBe(false)
+})

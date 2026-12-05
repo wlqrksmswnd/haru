@@ -18,7 +18,7 @@ import type { Candidate } from './learn/candidates'
 
 export type HaruState = 'idle' | 'listening' | 'working'
 export type AliasKind = 'app' | 'project'
-export type SpeechSource = 'hotkey' | 'wake'
+export type SpeechSource = 'hotkey' | 'wake' | 'followup'
 
 /** Phrase learning (phase 3-3): learned templates, candidate cards and the local history. */
 export type Learning = {
@@ -188,6 +188,11 @@ export class Orchestrator {
     }
     this.deferred = p
     this.scheduleAtExpiry()
+  }
+
+  /** The card waiting for an answer (same object until it changes), or null. For follow-up listening. */
+  get waitingCard(): object | null {
+    return this.isFree() ? null : this.pending
   }
 
   private isFree(): boolean {

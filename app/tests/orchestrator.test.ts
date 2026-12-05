@@ -1501,3 +1501,18 @@ test('"○○ 켜줘" never opens a project', async () => {
   await orch.handleTranscript('패스믹스 켜줘')
   expect(openProject).not.toHaveBeenCalled()
 })
+
+// --- 후속 듣기: 답을 기다리는 카드 ---
+
+test('waitingCard is the confirm card until answered or expired', async () => {
+  const { orch, deps } = killSetup()
+  expect(orch.waitingCard).toBeNull()
+  vi.mocked(deps.match).mockReturnValueOnce({ kind: 'killPort', port: 3000 })
+  await orch.handleTranscript('3000 죽여')
+  const card = orch.waitingCard
+  expect(card).not.toBeNull()
+  expect(orch.waitingCard).toBe(card) // same object while the same card waits
+  vi.mocked(deps.match).mockReturnValueOnce({ kind: 'confirm', yes: true })
+  await orch.handleTranscript('응', { source: 'followup', ai: false })
+  expect(orch.waitingCard).toBeNull()
+})
