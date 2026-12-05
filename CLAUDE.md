@@ -20,7 +20,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 **작업 중 "나중에 하자"처럼 미룬 일이나 결정은 메모리가 아니라 로드맵의 해당 단계 아래에 `[추가] … (날짜)`로 적고 커밋한다.** 맞는 단계가 없으면 사용자와 상의해 단계를 정한다.
 
-현재 상태: 1~3단계를 모두 `main`에 합쳤다(2026-12-04). 2단계(호출어)의 수동 E2E 일부는 미룸(로드맵 2단계 `[추가]`). 3단계는 3-1(AI와 검색), 3-2(개발 흐름: Claude Code 알림, 빌드·테스트, 포트 주인), 3-3(말투 학습: AI가 맞힌 표현을 틀로 기억, 후보 카드, 실행 기록, 최근 본 프로젝트. 설계 `specs/2026-12-04-haru-phrase-learning-design.md`, 계획 `plans/2026-12-04-haru-phrase-learning.md`)이고, PC 확인 A(키 없이)·B(키 넣고)까지 마쳤다(결과는 로드맵 3단계 `[추가]`). 3-2의 프로젝트 한 줄 설명·테스트 실패 AI 요약은 별도 계획. 음성 인식 개선(설계 `specs/2026-12-04-haru-voice-accuracy-design.md`, 계획 `plans/2026-12-04-haru-voice-accuracy.md`)도 시험용 녹음 세트 비교와 PC 확인을 마치고 `main`에 합쳤다(2026-12-05, 후속 듣기·"○○ 열어줘" 포함, 결과는 로드맵 3단계 `[추가]`). 그다음 후보는 Google 연결(Gmail·캘린더, 로드맵 3단계 `[추가]`).
+현재 상태: 1~3단계를 모두 `main`에 합쳤다(2026-12-04). 2단계(호출어)의 수동 E2E 일부는 미룸(로드맵 2단계 `[추가]`). 3단계는 3-1(AI와 검색), 3-2(개발 흐름: Claude Code 알림, 빌드·테스트, 포트 주인), 3-3(말투 학습: AI가 맞힌 표현을 틀로 기억, 후보 카드, 실행 기록, 최근 본 프로젝트. 설계 `specs/2026-12-04-haru-phrase-learning-design.md`, 계획 `plans/2026-12-04-haru-phrase-learning.md`)이고, PC 확인 A(키 없이)·B(키 넣고)까지 마쳤다(결과는 로드맵 3단계 `[추가]`). 3-2의 프로젝트 한 줄 설명·테스트 실패 AI 요약(계획 `plans/2026-12-05-haru-project-descriptions.md`)은 브랜치 `feat/project-descriptions`에서 구현했고 PC 확인을 기다린다. 음성 인식 개선(설계 `specs/2026-12-04-haru-voice-accuracy-design.md`, 계획 `plans/2026-12-04-haru-voice-accuracy.md`)도 시험용 녹음 세트 비교와 PC 확인을 마치고 `main`에 합쳤다(2026-12-05, 후속 듣기·"○○ 열어줘" 포함, 결과는 로드맵 3단계 `[추가]`). 그다음 후보는 Google 연결(Gmail·캘린더, 로드맵 3단계 `[추가]`).
 
 ## 명령어
 
@@ -57,6 +57,8 @@ npx electron-vite build   # 번들만 (npm run build = typecheck + build)
 `transcript` → `commands/matcher.ts`(규칙 기반 한국어 → `Intent`, 한글 숫자는 `koreanNumber.ts`) → `orchestrator.ts` → 도구(`tools/*`) → `ToolOutcome` → 오버레이.
 - 해석 순서: 확인·선택 답, "아니, ○○" 고치기 → 규칙 → **배운 표현**(`learn/phrases.ts`, `memory.json`의 `learnedPhrases`) → AI(`ai/claudeInterpreter.ts`) → **후보 카드**(`learn/candidates.ts`) → "아직 모르는 명령이에요". 규칙이 맞히면 배운 표현은 보지 않는다. 앱·프로젝트 `miss`면 다음 단계로 넘어간다("○○ 열어줘"는 규칙이 앱 켜기로 읽고, 그런 앱이 없으면 같은 이름의 프로젝트를 먼저 열어 본다). 그 전에 호출어가 들렸거나 단축키로 들어온 말이면, 자모가 가까운 아는 이름이 하나뿐일 때 그 이름으로 한 번 더 해 본다(`commands/fuzzyName.ts`, "'크롬'으로 알아들었어요"). 매처는 문맥이 확실한 받아쓰기 오류를 먼저 고친다(`commands/mishearing.ts`: 숫자 앞 "포토"→포트, 포트·번 곁 "삼촌"→삼천, 문장 전체 "최소"→취소·"일본"→1번).
 - 말투 학습(`learn/`): AI가 맞힌 명령이나 후보 카드에서 고른 명령은 받아들여졌을 때(바로 실행 성공, 또는 확인 카드에 "응"·선택) 틀로 배운다. 값(포트·앱·프로젝트 이름)이 빈칸 `{}`이 된다("{} 날려" → killPort, 키 `port|{} 날려`). 빈칸은 하나, 고정된 말 2글자 이상, 규칙이 다른 명령으로 읽는 말은 안 배움. 배운 표현이라도 확인 카드는 똑같이 뜨고, 그 카드엔 "잘못 알아들었어"(`forget`) 버튼이 붙는다. 실행 30초 안의 "잘못 알아들었어"나 맨 "아니"는 그 틀을 지운다. `ai: false`(호출어 없는 말)는 규칙과 배운 표현까지만, 후보 카드는 안 띄운다. 단, 호출어로 깼는데 받아쓰기에서 호출어만 빠진 말을 규칙이 명령으로 읽었고 앱·프로젝트 이름만 못 찾았으면(`aiOnNameMiss`) 비슷한 이름 추측과 AI까지 해 본다("패스믹스 열어줘" → Path Mix, 별명으로 배움. 사용자 결정 2026-12-05).
+- **프로젝트 한 줄 설명**(`context/projectInfo.ts`, `context/descriptions.ts`, `ai/oneShot.ts`): 하루가 켜질 때 조용히, 새 프로젝트와 README·package.json 수정 시각이 바뀐 프로젝트만 AI로 한 줄 설명을 만든다(README가 없으면 package.json `description`을 그대로, 키가 없으면 멈춤). AI 해석에 프로젝트 이름과 함께 넘긴다. AI가 설명으로 골랐으면(`sure: false` → `AiResult.unsure`) 실행 전에 "'○○' 말하는 거죠?" 카드를 띄우고, "응"이면 실행하고 말한 표현을 프로젝트 별명으로 저장한다(`Orchestrator.askUnsure`). AI에 보내는 것은 README 글 줄 최대 5줄과 package.json `name`·`description`뿐(경로 없음).
+- 빌드·테스트가 실패하면 실패한 부분의 출력 끝 40줄(3,000자)만 AI에 보내 한 줄 요약을 카드 맨 위 `AI` 행으로 붙인다(`summarizeFailure`). 키가 없거나 실패하면 요약 없이 그대로.
 - 실행 기록(`learn/history.ts`): `%APPDATA%\Haru\history.jsonl`에 말 하나당 한 줄(누가 알아들었는지·명령·값·결과, 질문은 문장 없이). 최근 2,000줄. 후보 순서, AI에 보내는 이름 순서, "얼마나 배웠어?"(최근 7일 AI 없이 처리한 비율)에 쓴다. PC 밖으로 보내지 않는다.
 - `ToolOutcome`은 바로 보여줄 `present` 또는 확인이 필요한 `confirm`(`PendingAction`)이다. 확인 대기는 Orchestrator가 하나만 들고 있고, 30초(`CONFIRM_TTL_MS`)가 지나거나 다른 것이 화면에 뜨면 취소된다. **화면에 띄우는 것은 반드시 `orchestrator.notify()`를 거친다**(카드가 바뀌면 대기 중인 확인도 같이 버려지게).
 - 선택지 카드: `PendingAction.choices` + 버튼 id `pick:<i>` + 음성 "2번"(`Intent` `choose`).
@@ -72,7 +74,7 @@ npx electron-vite build   # 번들만 (npm run build = typecheck + build)
 
 **오버레이** (`overlay.ts`, `overlayWindow.ts`, `renderer/`): 투명·항상 위·**포커스를 받지 않는**(`focusable: false`, `showInactive()`) 700×440 창이다. 평소에는 클릭이 통과하고, 캐릭터·카드·로그 패널 위에서만 렌더러가 `haru:interactive`로 마우스를 받는다. 캐릭터를 드래그하면 메인이 커서를 따라 창을 옮기고, 놓으면 `overlayLayout()`이 캐릭터를 작업 영역 안에 두고 패널이 열릴 방향(`Side`: 왼쪽/오른쪽, 위/아래)을 정한다. 위치는 `memory.json`의 `characterPos`에 저장한다. 표시 종류는 `Presentation`의 `bubble`(5초) / `card`(10초, 버튼이 있으면 30초) / `log`(마우스를 올려 두면 안 닫힘)이고, 새 표시가 이전 것을 바꾼다. 렌더러 ↔ 메인 IPC 채널은 `haru:*`이며 preload(`src/preload/index.ts`, 타입은 `index.d.ts`)에 모여 있다.
 
-**저장소**: `%APPDATA%\Haru\config.json`(사용자 설정: 단축키, 프로젝트 폴더, 캐릭터 이미지, 바로가기 폴더)과 `memory.json`(하루가 쌓는 것: 마지막 프로젝트, 승인한 스크립트, 캐릭터 위치, 별명, Claude Code 알림 토큰·포트). `store/jsonStore.ts`가 기본값 위에 파일 값을 덮어 읽어서 새 키는 자동으로 기본값을 갖는다. 깨진 파일은 `.bad-<시각>`으로 옮겨 두고 기본값으로 시작한다.
+**저장소**: `%APPDATA%\Haru\config.json`(사용자 설정: 단축키, 프로젝트 폴더, 캐릭터 이미지, 바로가기 폴더)과 `memory.json`(하루가 쌓는 것: 마지막 프로젝트, 승인한 스크립트, 캐릭터 위치, 별명, Claude Code 알림 토큰·포트, 프로젝트 한 줄 설명 `projectDescriptions`). `store/jsonStore.ts`가 기본값 위에 파일 값을 덮어 읽어서 새 키는 자동으로 기본값을 갖는다. 깨진 파일은 `.bad-<시각>`으로 옮겨 두고 기본값으로 시작한다.
 
 ## 작업 시 주의
 
