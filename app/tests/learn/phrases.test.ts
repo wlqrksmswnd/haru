@@ -114,13 +114,13 @@ test('app and port slots may not be empty', () => {
 
 test('same template for app and project keeps both', () => {
   const book = phrasesWith(
-    ['디스코드 열어봐', { kind: 'launchApp', app: 'Discord' }, '디스코드'],
-    ['패스믹스 열어봐', { kind: 'openProject', project: 'Path Mix' }, '패스믹스']
+    ['디스코드 띄워봐', { kind: 'launchApp', app: 'Discord' }, '디스코드'],
+    ['패스믹스 띄워봐', { kind: 'openProject', project: 'Path Mix' }, '패스믹스']
   )
-  expect(Object.keys(book).sort()).toEqual(['app|{} 열어', 'project|{} 열어'])
-  const m = matchPhrases('크롬 열어봐', book)
+  expect(Object.keys(book).sort()).toEqual(['app|{} 띄워', 'project|{} 띄워'])
+  const m = matchPhrases('크롬 띄워봐', book)
   expect(m).toHaveLength(2)
-  expect(m[0].key).toBe('project|{} 열어') // most recently used first
+  expect(m[0].key).toBe('project|{} 띄워') // most recently used first
 })
 
 test('longer fixed text first, then most recently used', () => {

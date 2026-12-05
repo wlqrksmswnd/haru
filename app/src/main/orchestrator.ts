@@ -266,6 +266,15 @@ export class Orchestrator {
           this.log(u, 'rule', resultOf(o), intent)
           return this.show(o)
         }
+        // "패스믹스 열어줘": the rules read "열어" as an app, but it may be a project
+        if (intent.kind === 'launchApp' && /열어/.test(text)) {
+          const asProject: ExecIntent = { kind: 'openProject', project: intent.app }
+          const p = await this.run(asProject)
+          if (!isMiss(p)) {
+            this.log(u, 'rule', resultOf(p), asProject)
+            return this.show(p)
+          }
+        }
         // Whisper may have misspelled the name: try the one close known name (never for speech
         // without the wake word, which may be a video)
         const guessed = allowAsk ? await this.withGuessedName(intent) : null

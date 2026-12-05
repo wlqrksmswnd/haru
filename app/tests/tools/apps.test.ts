@@ -15,6 +15,7 @@ afterEach(async () => {
 
 test('aliases', () => {
   expect(APP_ALIASES['디스코드']).toBe('Discord')
+  expect(APP_ALIASES['디코']).toBe('Discord')
   expect(APP_ALIASES['크롬']).toBe('Google Chrome')
   expect(APP_ALIASES['스팀']).toBe('Steam')
   expect(APP_ALIASES['스포티파이']).toBe('Spotify')

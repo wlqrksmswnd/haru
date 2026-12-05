@@ -120,7 +120,8 @@ export function matchIntent(text: string): Intent | null {
 
   if (/^(클로드|claude)\s*(보여|열어|띄워)/i.test(t)) return { kind: 'showClaude' }
 
-  const app = t.match(/^(.+?)\s*(켜|실행)/)
+  // "열어줘" too: "프로젝트 열어"·"로그 열어"·"클로드 열어" were taken above.
+  const app = t.match(/^(.+?)\s*(켜|실행|열어)/)
   if (app) return { kind: 'launchApp', app: app[1] }
 
   return null

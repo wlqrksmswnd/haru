@@ -1401,7 +1401,7 @@ test('guessed app name runs with a note', async () => {
     guessName,
     match: vi.fn(() => ({ kind: 'launchApp' as const, app: '그럼' }))
   })
-  await orch.handleTranscript('그럼 열어줘')
+  await orch.handleTranscript('그럼 켜줘')
   expect(launchApp.mock.calls.map((c) => c[0])).toEqual(['그럼', '크롬'])
   expect(interpret).not.toHaveBeenCalled()
   expect(presented).toEqual([bubble("크롬 켰어요 · '크롬'으로 알아들었어요")])
@@ -1432,7 +1432,7 @@ test('no guess without wake word', async () => {
     guessName,
     match: vi.fn(() => ({ kind: 'launchApp' as const, app: '그럼' }))
   })
-  await orch.handleTranscript('그럼 열어줘', { ai: false })
+  await orch.handleTranscript('그럼 켜줘', { ai: false })
   expect(guessName).not.toHaveBeenCalled()
 })
 
@@ -1461,9 +1461,43 @@ test('a wrong guess can be corrected with "아니, ○○" and the misheard name
     guessName: vi.fn(async () => '크롬'),
     match
   })
-  await orch.handleTranscript('그림 열어줘')
+  await orch.handleTranscript('그림 켜줘')
   expect(presented[0]).toEqual(bubble("크롬 켰어요 · '크롬'으로 알아들었어요"))
   await orch.handleTranscript('아니, 그림판')
   expect(launchApp.mock.calls.map((c) => c[0])).toEqual(['그림', '크롬', '그림판'])
   expect(deps.learnAlias).toHaveBeenCalledWith('app', '그림', '그림판')
+})
+
+// --- "○○ 열어줘": 앱이 없으면 같은 이름의 프로젝트 ---
+
+test('"○○ 열어줘" opens the project of that name when there is no such app', async () => {
+  const launchApp = launcher()
+  const resolveProject = vi.fn(async (spoken?: string) =>
+    spoken === '패스믹스'
+      ? { project: proj }
+      : { error: `'${spoken}' 프로젝트를 못 찾았어요`, miss: true as const }
+  )
+  const openProject = vi.fn(async (): Promise<ToolOutcome> => ({ present: bubble('blog 열었어요'), ok: true }))
+  const { orch, presented, interpret } = aiSetup([], {
+    launchApp,
+    resolveProject,
+    openProject,
+    match: vi.fn(() => ({ kind: 'launchApp' as const, app: '패스믹스' }))
+  })
+  await orch.handleTranscript('패스믹스 열어줘')
+  expect(launchApp.mock.calls.map((c) => c[0])).toEqual(['패스믹스'])
+  expect(openProject).toHaveBeenCalledTimes(1)
+  expect(interpret).not.toHaveBeenCalled()
+  expect(presented).toEqual([bubble('blog 열었어요')])
+})
+
+test('"○○ 켜줘" never opens a project', async () => {
+  const openProject = vi.fn(async (): Promise<ToolOutcome> => ({ present: bubble('blog 열었어요'), ok: true }))
+  const { orch } = aiSetup([], {
+    launchApp: launcher(),
+    openProject,
+    match: vi.fn(() => ({ kind: 'launchApp' as const, app: '패스믹스' }))
+  })
+  await orch.handleTranscript('패스믹스 켜줘')
+  expect(openProject).not.toHaveBeenCalled()
 })

@@ -6,6 +6,7 @@ import { normalizeAlias } from '../context/projects'
 
 export const APP_ALIASES: Record<string, string> = {
   디스코드: 'Discord',
+  디코: 'Discord',
   크롬: 'Google Chrome',
   스팀: 'Steam',
   스포티파이: 'Spotify',

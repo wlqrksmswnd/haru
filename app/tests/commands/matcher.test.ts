@@ -4,6 +4,8 @@ import { matchIntent } from '../../src/main/commands/matcher'
 test.each([
   ['디스코드 켜줘', { kind: 'launchApp', app: '디스코드' }],
   ['크롬 실행해줘.', { kind: 'launchApp', app: '크롬' }],
+  ['디코 열어줘', { kind: 'launchApp', app: '디코' }],
+  ['크롬 열어', { kind: 'launchApp', app: '크롬' }],
   ['3000번 포트 쓰고 있어?', { kind: 'checkPort', port: 3000 }],
   ['삼천번 포트 확인해줘', { kind: 'checkPort', port: 3000 }],
   ['포트 5173 확인', { kind: 'checkPort', port: 5173 }],
