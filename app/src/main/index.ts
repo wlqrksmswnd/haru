@@ -18,6 +18,9 @@ import { electronApp, optimizer } from '@electron-toolkit/utils'
 import Anthropic from '@anthropic-ai/sdk'
 import icon from '../../resources/icon.png?asset'
 import { createClaudeInterpreter } from './ai/claudeInterpreter'
+import { createAskText, describeProject, summarizeFailure } from './ai/oneShot'
+import { descriptionsOf, refreshDescriptions } from './context/descriptions'
+import { readProjectSource } from './context/projectInfo'
 import type { AiContext } from './ai/types'
 import { matchIntent } from './commands/matcher'
 import { HOLD_MS, isActionId, type Presentation } from './commands/types'
@@ -279,6 +282,26 @@ function start(): void {
   // SDK default credentials (ANTHROPIC_API_KEY, or an `ant auth login` profile). Never stored
   // by Haru. A constructor that finds no key throws, which the interpreter reports as noKey.
   const interpreter = createClaudeInterpreter(() => new Anthropic())
+  // Short one-off calls: failure summaries (only the error lines are sent) and project
+  // descriptions (only the README's first lines and package.json name/description).
+  let noKey = false
+  const askText = createAskText(
+    () => new Anthropic(),
+    () => {
+      noKey = true
+    }
+  )
+  // Quietly, in the background: new projects and those whose README/package.json changed.
+  void refreshDescriptions(
+    listProjects(config.get().projectRoots),
+    memory,
+    (src) => describeProject(askText, src),
+    readProjectSource,
+    () => noKey
+  ).then(
+    (n) => console.log(`[haru] descriptions +${n}`),
+    (e) => console.error('[haru] descriptions failed:', e)
+  )
   // Phrase learning: templates in memory.json, the history next to it (this PC only).
   const phrases = new PhraseBook(memory)
   const history = new HistoryLog(path.join(app.getPath('userData'), 'history.jsonl'))
@@ -290,12 +313,13 @@ function start(): void {
     return shortcutNames.names
   }
   const projectNames = (): string[] => listProjects(config.get().projectRoots).map((p) => p.name)
-  // Names only, as before; the ones used most come first so the AI picks them more easily.
+  // Names (never paths) plus one-line descriptions; the ones used most come first.
   const aiContext = async (): Promise<AiContext> => {
     const used = history.frequency()
     return {
       apps: byUse(await appNames(), used.apps),
-      projects: byUse(projectNames(), used.projects)
+      projects: byUse(projectNames(), used.projects),
+      descriptions: descriptionsOf(listProjects(config.get().projectRoots), memory.get())
     }
   }
   // Whisper hint words: the apps and projects used most, by the names the user says.
@@ -343,7 +367,15 @@ function start(): void {
     projects: listProjects(config.get().projectRoots)
   })
   // Results come unasked, possibly while a confirm card waits: they wait for it (notifyWhenFree).
-  const taskRunner = new TaskRunner(realSpawner, exec, memory, notifyWhenFree)
+  const taskRunner = new TaskRunner(
+    realSpawner,
+    exec,
+    memory,
+    notifyWhenFree,
+    undefined,
+    undefined,
+    (lines) => summarizeFailure(askText, lines)
+  )
   tasks = taskRunner
   const orch = new Orchestrator({
     match: matchIntent,

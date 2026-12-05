@@ -1546,3 +1546,84 @@ test('ai: false alone still never asks the AI on a name miss', async () => {
   await orch.handleTranscript('디스코 켜줘', { ai: false, source: 'wake' })
   expect(interpret).not.toHaveBeenCalled()
 })
+
+const unsureCard: Presentation = {
+  kind: 'card',
+  title: "'blog' 말하는 거죠?",
+  rows: [],
+  actions: [
+    { id: 'yes', label: '네' },
+    { id: 'no', label: '아니요' }
+  ]
+}
+const aiUnsure = (kind: 'openProject' | 'startServer', spokenName?: string): AiResult => ({
+  kind: 'intent',
+  intent: { kind, project: 'blog' },
+  ...(spokenName ? { spokenName } : {}),
+  unsure: true
+})
+
+test('a project picked by its description asks first; yes runs it and learns the alias', async () => {
+  const { orch, presented, deps } = aiSetup([aiUnsure('openProject', '글 쓰는 거')])
+  await orch.handleTranscript('글 쓰는 거 열어줘')
+  expect(deps.openProject).not.toHaveBeenCalled()
+  expect(presented).toEqual([unsureCard])
+  vi.mocked(deps.match).mockReturnValueOnce({ kind: 'confirm', yes: true })
+  await orch.handleTranscript('응')
+  expect(deps.openProject).toHaveBeenCalledWith(proj)
+  expect(deps.learnAlias).toHaveBeenCalledWith('project', '글 쓰는 거', 'blog')
+  expect(presented[1]).toEqual(bubble("opened · '글 쓰는 거'를 기억했어요"))
+})
+
+test('no to an unsure project runs nothing and learns nothing', async () => {
+  const { orch, deps } = aiSetup([aiUnsure('openProject', '글 쓰는 거')])
+  await orch.handleTranscript('글 쓰는 거 열어줘')
+  vi.mocked(deps.match).mockReturnValueOnce({ kind: 'confirm', yes: false })
+  await orch.handleTranscript('아니')
+  expect(deps.openProject).not.toHaveBeenCalled()
+  expect(deps.learnAlias).not.toHaveBeenCalled()
+})
+
+test('an unsure server start asks too, and yes starts it and learns', async () => {
+  const { orch, presented, deps } = aiSetup([aiUnsure('startServer', '글 쓰는 거')])
+  await orch.handleTranscript('글 쓰는 거 서버 켜줘')
+  expect(deps.servers.start).not.toHaveBeenCalled()
+  expect(presented).toEqual([unsureCard])
+  await orch.handleAction('yes')
+  expect(deps.servers.start).toHaveBeenCalledWith(proj)
+  expect(deps.learnAlias).toHaveBeenCalledWith('project', '글 쓰는 거', 'blog')
+})
+
+test('unsure without a project (current project) runs at once', async () => {
+  const { orch, presented, deps } = aiSetup([
+    { kind: 'intent', intent: { kind: 'openProject' }, unsure: true }
+  ])
+  await orch.handleTranscript('그거 열어줘')
+  expect(deps.openProject).toHaveBeenCalled()
+  expect(presented.some((p) => p.kind === 'card')).toBe(false)
+})
+
+test('unsure with no spoken name, or the name itself, asks but learns no alias', async () => {
+  for (const r of [aiUnsure('openProject'), aiUnsure('openProject', 'Blog')]) {
+    const { orch, presented, deps } = aiSetup([r])
+    await orch.handleTranscript('열어줘 그거')
+    expect(presented).toEqual([unsureCard])
+    vi.mocked(deps.match).mockReturnValueOnce({ kind: 'confirm', yes: true })
+    await orch.handleTranscript('응')
+    expect(deps.openProject).toHaveBeenCalledWith(proj)
+    expect(deps.learnAlias).not.toHaveBeenCalled()
+  }
+})
+
+test('yes to an unsure project that then misses learns no alias', async () => {
+  const openProject = vi.fn(async (): Promise<ToolOutcome> => ({
+    present: bubble('못 열었어요'),
+    miss: true
+  }))
+  const { orch, deps } = aiSetup([aiUnsure('openProject', '글 쓰는 거')], { openProject })
+  await orch.handleTranscript('글 쓰는 거 열어줘')
+  vi.mocked(deps.match).mockReturnValueOnce({ kind: 'confirm', yes: true })
+  await orch.handleTranscript('응')
+  expect(openProject).toHaveBeenCalled()
+  expect(deps.learnAlias).not.toHaveBeenCalled()
+})

@@ -124,7 +124,11 @@ const FORGOT = '그 말은 잊을게요'
 const BARE_NO = /^(아니|아니요|아니야|아니에요|아냐|아뇨)$/
 const FORGET_BUTTON = { id: 'forget', label: '잘못 알아들었어' } as const
 /** The sentence as said, for "'…'를 기억했어요". */
-const said = (text: string): string => text.trim().replace(/[.?!~]+$/, '').trim()
+const said = (text: string): string =>
+  text
+    .trim()
+    .replace(/[.?!~]+$/, '')
+    .trim()
 
 const isMiss = (o: ToolOutcome): boolean => 'present' in o && o.miss === true
 const resultOf = (o: ToolOutcome): HistoryResult =>
@@ -237,7 +241,12 @@ export class Orchestrator {
     const intent = this.deps.match(text)
     if (intent?.kind === 'confirm') {
       // A bare "아니" with no card up: the learned phrase just used was wrong.
-      const bareNo = BARE_NO.test(text.trim().replace(/[.!?~]+$/, '').trim())
+      const bareNo = BARE_NO.test(
+        text
+          .trim()
+          .replace(/[.!?~]+$/, '')
+          .trim()
+      )
       if (!intent.yes && bareNo && !this.pending && this.freshLearned()) {
         return this.forgetLast(source)
       }
@@ -307,9 +316,7 @@ export class Orchestrator {
    * Runs `intent` again with the one known name close to the app/project name that missed.
    * Null when there is no guess or the guess misses too.
    */
-  private async withGuessedName(
-    intent: ExecIntent
-  ): Promise<{
+  private async withGuessedName(intent: ExecIntent): Promise<{
     intent: ExecIntent
     outcome: ToolOutcome
     kind: AliasKind
@@ -430,6 +437,9 @@ export class Orchestrator {
     }
     switch (r.kind) {
       case 'intent':
+        if (r.unsure && 'project' in r.intent && r.intent.project) {
+          return this.askUnsure(u, r.intent, r.intent.project, r.spokenName)
+        }
         return this.runAi(u, r.intent, r.spokenName, ruleKind)
       case 'answer':
         this.log(u, 'ai', 'question')
@@ -478,7 +488,8 @@ export class Orchestrator {
     const text = u.text
     // The rules read the same command and only missed the name: the alias is enough.
     const mayLearn = ruleKind !== intent.kind
-    const learn = (): string | null => (mayLearn ? this.learnPhrase(text, intent, spokenName) : null)
+    const learn = (): string | null =>
+      mayLearn ? this.learnPhrase(text, intent, spokenName) : null
     if (intent.kind !== 'launchApp' && intent.kind !== 'openProject') {
       let o = await this.run(intent) // ports and servers: same cards as by rule
       this.log(u, 'ai', resultOf(o), intent)
@@ -510,6 +521,34 @@ export class Orchestrator {
       return this.justLearned(key, o)
     }
     this.showCorrectable(o, kind, spokenName)
+  }
+
+  /**
+   * The AI picked a project by its description, not its name: "'blog' 말하는 거죠?" first.
+   * Yes runs it and, if it worked, remembers what was said as the project's alias.
+   */
+  private askUnsure(u: Utterance, intent: ExecIntent, project: string, spokenName?: string): void {
+    const run = async (): Promise<ToolOutcome> => {
+      let o = await this.run(intent)
+      const alias =
+        spokenName !== undefined && normalizeAlias(spokenName) !== normalizeAlias(project)
+      if (alias && this.didWork(intent, o)) {
+        this.deps.learnAlias('project', spokenName, project)
+        o = withNote(o, `'${spokenName}'${eul(spokenName)} 기억했어요`)
+      }
+      return o
+    }
+    const prompt: Presentation = {
+      kind: 'card',
+      title: `'${project}' 말하는 거죠?`,
+      rows: [],
+      actions: [
+        { id: 'yes', label: '네' },
+        { id: 'no', label: '아니요' }
+      ]
+    }
+    this.log(u, 'ai', 'asked', intent)
+    this.show({ confirm: { prompt, run } })
   }
 
   /**
