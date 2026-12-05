@@ -19,7 +19,7 @@ import Anthropic from '@anthropic-ai/sdk'
 import icon from '../../resources/icon.png?asset'
 import { createClaudeInterpreter } from './ai/claudeInterpreter'
 import { createAskText, describeProject, summarizeFailure } from './ai/oneShot'
-import { refreshDescriptions } from './context/descriptions'
+import { descriptionsOf, refreshDescriptions } from './context/descriptions'
 import { readProjectSource } from './context/projectInfo'
 import type { AiContext } from './ai/types'
 import { matchIntent } from './commands/matcher'
@@ -313,12 +313,13 @@ function start(): void {
     return shortcutNames.names
   }
   const projectNames = (): string[] => listProjects(config.get().projectRoots).map((p) => p.name)
-  // Names only, as before; the ones used most come first so the AI picks them more easily.
+  // Names (never paths) plus one-line descriptions; the ones used most come first.
   const aiContext = async (): Promise<AiContext> => {
     const used = history.frequency()
     return {
       apps: byUse(await appNames(), used.apps),
-      projects: byUse(projectNames(), used.projects)
+      projects: byUse(projectNames(), used.projects),
+      descriptions: descriptionsOf(listProjects(config.get().projectRoots), memory.get())
     }
   }
   // Whisper hint words: the apps and projects used most, by the names the user says.

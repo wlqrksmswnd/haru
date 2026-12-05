@@ -59,7 +59,10 @@ function fakeClient(...replies: (Anthropic.Message | Error)[]) {
   return { client: client as unknown as Pick<Anthropic, 'messages'>, calls }
 }
 
-type AnyTool = { name: string; input_schema?: { properties?: Record<string, Record<string, unknown>> } }
+type AnyTool = {
+  name: string
+  input_schema?: { properties?: Record<string, Record<string, unknown>> }
+}
 const toolNamed = (tools: unknown[], name: string) =>
   (tools as AnyTool[]).find((t) => t.name === name)
 
@@ -94,7 +97,9 @@ describe('buildTools', () => {
     for (const name of ['runTests', 'runBuild', 'showTestLogs', 'stopTests', 'showClaude']) {
       expect(toolNamed(tools, name), name).toBeDefined()
     }
-    expect(toolNamed(tools, 'runTests')?.input_schema?.properties?.project?.enum).toEqual(ctx.projects)
+    expect(toolNamed(tools, 'runTests')?.input_schema?.properties?.project?.enum).toEqual(
+      ctx.projects
+    )
     expect(toolNamed(tools, 'showClaude')?.input_schema?.properties).toEqual({})
   })
 
@@ -113,7 +118,11 @@ describe('buildTools', () => {
 
 describe('parseResponse', () => {
   it('tool_use killPort 8081 → intent killPort', () => {
-    const r = parseResponse(msg([toolUse('killPort', { port: 8081 })], 'tool_use'), ctx, '8081에 있는 거 꺼줘')
+    const r = parseResponse(
+      msg([toolUse('killPort', { port: 8081 })], 'tool_use'),
+      ctx,
+      '8081에 있는 거 꺼줘'
+    )
     expect(r).toEqual({ kind: 'intent', intent: { kind: 'killPort', port: 8081 } })
   })
 
@@ -149,8 +158,16 @@ describe('parseResponse', () => {
 
   it('project tool with and without project', () => {
     expect(
-      parseResponse(msg([toolUse('startServer', { project: 'Haru', spokenName: '하루' })]), ctx, 'x')
-    ).toEqual({ kind: 'intent', intent: { kind: 'startServer', project: 'Haru' }, spokenName: '하루' })
+      parseResponse(
+        msg([toolUse('startServer', { project: 'Haru', spokenName: '하루' })]),
+        ctx,
+        'x'
+      )
+    ).toEqual({
+      kind: 'intent',
+      intent: { kind: 'startServer', project: 'Haru' },
+      spokenName: '하루'
+    })
     expect(parseResponse(msg([toolUse('showLogs', {})]), ctx, 'x')).toEqual({
       kind: 'intent',
       intent: { kind: 'showLogs' }
@@ -158,16 +175,30 @@ describe('parseResponse', () => {
   })
 
   it('cut-off or refused tool call is never run', () => {
-    expect(parseResponse(msg([toolUse('stopServer', {})], 'max_tokens'), ctx, 'x')).toEqual({ kind: 'unknown' })
-    expect(parseResponse(msg([toolUse('killPort', { port: 3000 })], 'refusal'), ctx, 'x')).toEqual({ kind: 'unknown' })
-    expect(parseResponse(msg([text('말할 수 없어요')], 'refusal'), ctx, 'x')).toEqual({ kind: 'unknown' })
+    expect(parseResponse(msg([toolUse('stopServer', {})], 'max_tokens'), ctx, 'x')).toEqual({
+      kind: 'unknown'
+    })
+    expect(parseResponse(msg([toolUse('killPort', { port: 3000 })], 'refusal'), ctx, 'x')).toEqual({
+      kind: 'unknown'
+    })
+    expect(parseResponse(msg([text('말할 수 없어요')], 'refusal'), ctx, 'x')).toEqual({
+      kind: 'unknown'
+    })
   })
 
   it('rejects tool input outside lists', () => {
-    expect(parseResponse(msg([toolUse('launchApp', { app: 'Notepad', spokenName: '메모장' })]), ctx, 'x')).toEqual({ kind: 'unknown' })
-    expect(parseResponse(msg([toolUse('killPort', { port: 70000 })]), ctx, 'x')).toEqual({ kind: 'unknown' })
-    expect(parseResponse(msg([toolUse('checkPort', { port: '80' })]), ctx, 'x')).toEqual({ kind: 'unknown' })
-    expect(parseResponse(msg([toolUse('openProject', { project: 'Other' })]), ctx, 'x')).toEqual({ kind: 'unknown' })
+    expect(
+      parseResponse(msg([toolUse('launchApp', { app: 'Notepad', spokenName: '메모장' })]), ctx, 'x')
+    ).toEqual({ kind: 'unknown' })
+    expect(parseResponse(msg([toolUse('killPort', { port: 70000 })]), ctx, 'x')).toEqual({
+      kind: 'unknown'
+    })
+    expect(parseResponse(msg([toolUse('checkPort', { port: '80' })]), ctx, 'x')).toEqual({
+      kind: 'unknown'
+    })
+    expect(parseResponse(msg([toolUse('openProject', { project: 'Other' })]), ctx, 'x')).toEqual({
+      kind: 'unknown'
+    })
     expect(parseResponse(msg([toolUse('rmrf', {})]), ctx, 'x')).toEqual({ kind: 'unknown' })
   })
 
@@ -211,7 +242,11 @@ describe('parseResponse', () => {
   it('search error object is ignored', () => {
     const r = parseResponse(
       msg([
-        { type: 'web_search_tool_result', tool_use_id: 's', content: { type: 'web_search_tool_result_error', error_code: 'unavailable' } },
+        {
+          type: 'web_search_tool_result',
+          tool_use_id: 's',
+          content: { type: 'web_search_tool_result_error', error_code: 'unavailable' }
+        },
         text('검색이 안 됐어요.')
       ]),
       ctx,
@@ -221,12 +256,20 @@ describe('parseResponse', () => {
   })
 
   it('copyText is the first backtick span', () => {
-    const r = parseResponse(msg([text('`npm cache clean --force`로 지워요. 확인은 `npm cache verify`.')]), ctx, 'q')
+    const r = parseResponse(
+      msg([text('`npm cache clean --force`로 지워요. 확인은 `npm cache verify`.')]),
+      ctx,
+      'q'
+    )
     expect(r).toMatchObject({ kind: 'answer', copyText: 'npm cache clean --force', command: true })
   })
 
   it('copyText handles a fenced block', () => {
-    const r = parseResponse(msg([text('이렇게 하세요:\n```powershell\nnpm cache clean --force\n```')]), ctx, 'q')
+    const r = parseResponse(
+      msg([text('이렇게 하세요:\n```powershell\nnpm cache clean --force\n```')]),
+      ctx,
+      'q'
+    )
     expect(r).toMatchObject({ copyText: 'npm cache clean --force', command: true })
   })
 
@@ -248,7 +291,10 @@ describe('parseResponse', () => {
 
 describe('createClaudeInterpreter', () => {
   it('pause_turn is continued once', async () => {
-    const paused = msg([{ type: 'server_tool_use', id: 's', name: 'web_search', input: {} }], 'pause_turn')
+    const paused = msg(
+      [{ type: 'server_tool_use', id: 's', name: 'web_search', input: {} }],
+      'pause_turn'
+    )
     const { client, calls } = fakeClient(paused, msg([text('답이에요.')]))
     const r = await createClaudeInterpreter(() => client).interpret('질문', ctx)
     expect(r).toMatchObject({ kind: 'answer', text: '답이에요.' })
@@ -274,12 +320,20 @@ describe('createClaudeInterpreter', () => {
   it('AuthenticationError → noKey', async () => {
     const err = new Anthropic.AuthenticationError(401, {}, 'bad key', new Headers())
     const { client } = fakeClient(err)
-    expect(await createClaudeInterpreter(() => client).interpret('x', ctx)).toEqual({ kind: 'error', reason: 'noKey' })
+    expect(await createClaudeInterpreter(() => client).interpret('x', ctx)).toEqual({
+      kind: 'error',
+      reason: 'noKey'
+    })
   })
 
   it('CredentialsError (no key anywhere, thrown at request time) → noKey', async () => {
-    const { client } = fakeClient(new Anthropic.CredentialsError('Could not resolve authentication method'))
-    expect(await createClaudeInterpreter(() => client).interpret('x', ctx)).toEqual({ kind: 'error', reason: 'noKey' })
+    const { client } = fakeClient(
+      new Anthropic.CredentialsError('Could not resolve authentication method')
+    )
+    expect(await createClaudeInterpreter(() => client).interpret('x', ctx)).toEqual({
+      kind: 'error',
+      reason: 'noKey'
+    })
   })
 
   it('other error → failed', async () => {
@@ -310,5 +364,78 @@ describe('createClaudeInterpreter', () => {
       { type: 'text', text: systemPrompt(), cache_control: { type: 'ephemeral', ttl: '1h' } }
     ])
     expect(opts).toMatchObject({ timeout: 15_000, maxRetries: 0 })
+  })
+})
+
+describe('project descriptions and sure', () => {
+  const dctx: AiContext = {
+    apps: [],
+    projects: ['Path Mix', 'blog'],
+    descriptions: { 'Path Mix': '유튜브 플레이리스트 섞는 웹앱' }
+  }
+  const projectProp = (c: AiContext, name = 'openProject') =>
+    toolNamed(buildTools(c), name)?.input_schema?.properties?.project
+
+  it('adds the descriptions to the project description; the enum stays names', () => {
+    const p = projectProp(dctx)
+    expect(p?.enum).toEqual(['Path Mix', 'blog'])
+    expect(p?.description).toContain('Path Mix: 유튜브 플레이리스트 섞는 웹앱')
+    expect(p?.description).not.toContain('blog:')
+  })
+
+  it('without descriptions the project description is unchanged', () => {
+    const plain = projectProp({ apps: [], projects: ['Path Mix', 'blog'] })
+    const empty = projectProp({ apps: [], projects: ['Path Mix', 'blog'], descriptions: {} })
+    expect(plain?.description).toBe(
+      '말한 프로젝트. 말하지 않았으면 빼면 지금 작업 중인 프로젝트가 된다.'
+    )
+    expect(empty?.description).toBe(plain?.description)
+  })
+
+  it('every project tool has a boolean sure', () => {
+    for (const n of [
+      'openProject',
+      'startServer',
+      'stopServer',
+      'restartServer',
+      'showLogs',
+      'runTests',
+      'runBuild',
+      'showTestLogs',
+      'stopTests'
+    ]) {
+      expect(toolNamed(buildTools(dctx), n)?.input_schema?.properties?.sure?.type).toBe('boolean')
+    }
+  })
+
+  it('sure: false → unsure', () => {
+    const r = parseResponse(
+      msg([
+        toolUse('openProject', {
+          project: 'Path Mix',
+          sure: false,
+          spokenName: '플레이리스트 만드는 거'
+        })
+      ]),
+      dctx,
+      '플레이리스트 만드는 거 열어줘'
+    )
+    expect(r).toEqual({
+      kind: 'intent',
+      intent: { kind: 'openProject', project: 'Path Mix' },
+      spokenName: '플레이리스트 만드는 거',
+      unsure: true
+    })
+  })
+
+  it('sure: true or no sure → no unsure', () => {
+    for (const input of [{ project: 'Path Mix', sure: true }, { project: 'Path Mix' }]) {
+      const r = parseResponse(msg([toolUse('openProject', input)]), dctx, 'x')
+      expect(r).toEqual({ kind: 'intent', intent: { kind: 'openProject', project: 'Path Mix' } })
+    }
+  })
+
+  it('the system prompt says to set sure false when picking by description', () => {
+    expect(systemPrompt()).toMatch(/설명.*sure/)
   })
 })

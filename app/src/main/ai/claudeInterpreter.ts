@@ -34,6 +34,12 @@ const PROJECT_TOOL_TEXT: Record<ProjectTool, string> = {
   stopTests: '돌고 있는 프로젝트의 테스트·빌드를 멈춘다.'
 }
 
+const PROJECT_TEXT = '말한 프로젝트. 말하지 않았으면 빼면 지금 작업 중인 프로젝트가 된다.'
+const SURE = {
+  type: 'boolean',
+  description: '사용자가 프로젝트 이름을 말했거나 지금 프로젝트면 true, 설명만 듣고 골랐으면 false'
+}
+
 const SPOKEN_NAME = {
   type: 'string',
   description: '사용자가 실제로 말한 이름 그대로(예: "디코"). 정식 이름으로 바꾸지 말 것.'
@@ -55,6 +61,12 @@ function tool(
 
 export function buildTools(input: AiContext): Anthropic.Messages.ToolUnion[] {
   const ctx = { apps: [...new Set(input.apps)], projects: [...new Set(input.projects)] }
+  // Same text as before when there are no descriptions, so the cached prefix stays valid.
+  const described = ctx.projects
+    .filter((p) => input.descriptions?.[p])
+    .map((p) => `${p}: ${input.descriptions![p]}`)
+  const projectText =
+    described.length > 0 ? `${PROJECT_TEXT} 프로젝트 설명: ${described.join(' / ')}` : PROJECT_TEXT
   // Strict tool schemas reject minimum/maximum; toIntent checks the range instead.
   const port = { port: { type: 'integer', description: '포트 번호(1~65535)' } }
   const tools: Anthropic.Messages.ToolUnion[] = []
@@ -79,9 +91,10 @@ export function buildTools(input: AiContext): Anthropic.Messages.ToolUnion[] {
             project: {
               type: 'string',
               enum: ctx.projects,
-              description: '말한 프로젝트. 말하지 않았으면 빼면 지금 작업 중인 프로젝트가 된다.'
+              description: projectText
             },
-            spokenName: SPOKEN_NAME
+            spokenName: SPOKEN_NAME,
+            sure: SURE
           }
         : {}
     tools.push(tool(name, PROJECT_TOOL_TEXT[name], props, []))
@@ -100,7 +113,8 @@ export function systemPrompt(): string {
     '4) 질문이면 필요할 때 웹 검색을 하고, 한국어로 핵심만 2~4줄로 답한다. 인사말이나 군더더기는 쓰지 않는다.',
     '5) 답에 실행할 명령어가 있으면 백틱(`…`)으로 감싼다.',
     // PC check: a spoken command once went to web search and came back as an answer card.
-    '6) 하루가 할 수 있는 일을 시키는 말이면 웹 검색하지 말고 도구를 호출한다.'
+    '6) 하루가 할 수 있는 일을 시키는 말이면 웹 검색하지 말고 도구를 호출한다.',
+    `7) 프로젝트 이름 대신 하는 일로 말하면 설명 목록에서 가장 맞는 것을 고르고 sure를 false로 한다. 맞는 것이 없으면 "${UNKNOWN_REPLY}".`
   ].join('\n')
 }
 
@@ -135,7 +149,12 @@ function toIntent(block: Anthropic.Messages.ToolUseBlock, ctx: AiContext): AiRes
       if (project === undefined) return { kind: 'intent', intent: { kind } }
       if (typeof project !== 'string' || !ctx.projects.includes(project)) return unknown
       const intent: ExecIntent = { kind, project }
-      return { kind: 'intent', intent, ...spoken(input) }
+      return {
+        kind: 'intent',
+        intent,
+        ...spoken(input),
+        ...(input.sure === false ? { unsure: true as const } : {})
+      }
     }
   }
 }
@@ -239,7 +258,11 @@ export function createClaudeInterpreter(make: () => Pick<Anthropic, 'messages'>)
         if (e instanceof Anthropic.AuthenticationError || e instanceof Anthropic.CredentialsError) {
           return { kind: 'error', reason: 'noKey' }
         }
-        return { kind: 'error', reason: 'failed', detail: e instanceof Error ? e.message : String(e) }
+        return {
+          kind: 'error',
+          reason: 'failed',
+          detail: e instanceof Error ? e.message : String(e)
+        }
       }
     }
   }

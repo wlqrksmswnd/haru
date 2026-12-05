@@ -7,13 +7,19 @@ export type ExecIntent = Exclude<
 >
 
 /** Everything the AI is told besides the spoken sentence: names only, never paths. */
-export type AiContext = { apps: string[]; projects: string[] }
+export type AiContext = {
+  apps: string[]
+  projects: string[]
+  /** Project name → one-line description (only those that have one). */
+  descriptions?: Record<string, string>
+}
 
 export type AiSource = { host: string; url: string }
 
 export type AiResult =
   /** spokenName: the name as the user said it ("디코"), the raw material for an alias. */
-  | { kind: 'intent'; intent: ExecIntent; spokenName?: string }
+  /** unsure: the project was picked from its description, not its name → ask first. */
+  | { kind: 'intent'; intent: ExecIntent; spokenName?: string; unsure?: true }
   | {
       kind: 'answer'
       title: string
