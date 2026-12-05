@@ -18,7 +18,9 @@ import { electronApp, optimizer } from '@electron-toolkit/utils'
 import Anthropic from '@anthropic-ai/sdk'
 import icon from '../../resources/icon.png?asset'
 import { createClaudeInterpreter } from './ai/claudeInterpreter'
-import { createAskText, summarizeFailure } from './ai/oneShot'
+import { createAskText, describeProject, summarizeFailure } from './ai/oneShot'
+import { refreshDescriptions } from './context/descriptions'
+import { readProjectSource } from './context/projectInfo'
 import type { AiContext } from './ai/types'
 import { matchIntent } from './commands/matcher'
 import { HOLD_MS, isActionId, type Presentation } from './commands/types'
@@ -280,8 +282,26 @@ function start(): void {
   // SDK default credentials (ANTHROPIC_API_KEY, or an `ant auth login` profile). Never stored
   // by Haru. A constructor that finds no key throws, which the interpreter reports as noKey.
   const interpreter = createClaudeInterpreter(() => new Anthropic())
-  // Short one-off calls (failure summaries). Only the error lines are sent.
-  const askText = createAskText(() => new Anthropic())
+  // Short one-off calls: failure summaries (only the error lines are sent) and project
+  // descriptions (only the README's first lines and package.json name/description).
+  let noKey = false
+  const askText = createAskText(
+    () => new Anthropic(),
+    () => {
+      noKey = true
+    }
+  )
+  // Quietly, in the background: new projects and those whose README/package.json changed.
+  void refreshDescriptions(
+    listProjects(config.get().projectRoots),
+    memory,
+    (src) => describeProject(askText, src),
+    readProjectSource,
+    () => noKey
+  ).then(
+    (n) => console.log(`[haru] descriptions +${n}`),
+    (e) => console.error('[haru] descriptions failed:', e)
+  )
   // Phrase learning: templates in memory.json, the history next to it (this PC only).
   const phrases = new PhraseBook(memory)
   const history = new HistoryLog(path.join(app.getPath('userData'), 'history.jsonl'))

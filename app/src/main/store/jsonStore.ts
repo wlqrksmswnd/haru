@@ -41,6 +41,8 @@ export type Memory = {
   claudeNotify: { token: string; port: number } | null
   /** Learned phrase templates: phraseKey -> template ("port|{} 날려" -> killPort). */
   learnedPhrases: Record<string, LearnedPhrase>
+  /** projectPath -> one-line description and the README/package.json mtime it was made from. */
+  projectDescriptions: Record<string, { text: string | null; mtime: number }>
 }
 
 export const DEFAULT_MEMORY: Memory = {
@@ -50,7 +52,8 @@ export const DEFAULT_MEMORY: Memory = {
   appAliases: {},
   projectAliases: {},
   claudeNotify: null,
-  learnedPhrases: {}
+  learnedPhrases: {},
+  projectDescriptions: {}
 }
 
 export class JsonStore<T extends object> {

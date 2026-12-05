@@ -1,7 +1,12 @@
 import { describe, expect, it, vi } from 'vitest'
 import Anthropic from '@anthropic-ai/sdk'
 import { AI_TIMEOUT_MS, MODEL } from '../../src/main/ai/claudeInterpreter'
-import { createAskText, firstLine, summarizeFailure } from '../../src/main/ai/oneShot'
+import {
+  createAskText,
+  describeProject,
+  firstLine,
+  summarizeFailure
+} from '../../src/main/ai/oneShot'
 
 function reply(text: string, stop_reason = 'end_turn'): Anthropic.Message {
   return {
@@ -120,5 +125,34 @@ describe('summarizeFailure', () => {
 
   it('null answer → null', async () => {
     expect(await summarizeFailure(async () => null, ['e'])).toBeNull()
+  })
+})
+
+describe('describeProject', () => {
+  it('no README text → package description without asking', async () => {
+    const ask = vi.fn(async () => 'x')
+    expect(await describeProject(ask, { readme: [], description: '섞기', mtime: 1 })).toBe('섞기')
+    expect(await describeProject(ask, { readme: [], mtime: 1 })).toBeNull()
+    expect(ask).not.toHaveBeenCalled()
+  })
+
+  it('README text → asks with README lines, name and description, and no path', async () => {
+    let sent = ''
+    const ask = async (_s: string, user: string): Promise<string | null> => {
+      sent = user
+      return '"유튜브 플레이리스트 섞는 웹앱"\n설명'
+    }
+    const src = {
+      readme: ['Path Mix', '플레이리스트를 섞는다'],
+      name: 'path-mix',
+      description: '섞기',
+      mtime: 1
+    }
+    expect(await describeProject(ask, src)).toBe('유튜브 플레이리스트 섞는 웹앱')
+    expect(sent).toContain('Path Mix')
+    expect(sent).toContain('플레이리스트를 섞는다')
+    expect(sent).toContain('path-mix')
+    expect(sent).toContain('섞기')
+    expect(sent).not.toMatch(/[A-Za-z]:\\/)
   })
 })

@@ -1,9 +1,5 @@
 import { expect, test } from 'vitest'
-import {
-  RECENT_WINDOW_MS,
-  RecentProjects,
-  SAMPLE_MS
-} from '../../src/main/context/recentProjects'
+import { RECENT_WINDOW_MS, RecentProjects, SAMPLE_MS } from '../../src/main/context/recentProjects'
 import type { ForegroundInfo } from '../../src/main/context/projects'
 
 const code = (proj: string): ForegroundInfo => ({
