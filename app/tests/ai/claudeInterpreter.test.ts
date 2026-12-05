@@ -439,3 +439,36 @@ describe('project descriptions and sure', () => {
     expect(systemPrompt()).toMatch(/설명.*sure/)
   })
 })
+
+describe('API schema limits', () => {
+  it('strict tools stay within 24 optional parameters in all (API limit)', () => {
+    const many: AiContext = {
+      apps: ['Discord'],
+      projects: ['a', 'b'],
+      descriptions: { a: '설명' }
+    }
+    type T = {
+      strict?: boolean
+      input_schema?: { properties?: Record<string, unknown>; required?: string[] }
+    }
+    const optional = (buildTools(many) as T[])
+      .filter((t) => t.strict)
+      .reduce((n, t) => {
+        const props = Object.keys(t.input_schema?.properties ?? {})
+        const req = t.input_schema?.required ?? []
+        return n + props.filter((p) => !req.includes(p)).length
+      }, 0)
+    expect(optional).toBeLessThanOrEqual(24)
+  })
+
+  it('project tools require sure; a missing project still means the current one', () => {
+    const tool = toolNamed(buildTools(ctx), 'openProject') as unknown as {
+      input_schema: { required: string[] }
+    }
+    expect(tool.input_schema.required).toEqual(['sure'])
+    expect(parseResponse(msg([toolUse('openProject', { sure: true })]), ctx, 'x')).toEqual({
+      kind: 'intent',
+      intent: { kind: 'openProject' }
+    })
+  })
+})

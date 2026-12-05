@@ -97,7 +97,9 @@ export function buildTools(input: AiContext): Anthropic.Messages.ToolUnion[] {
             sure: SURE
           }
         : {}
-    tools.push(tool(name, PROJECT_TOOL_TEXT[name], props, []))
+    // `sure` is required: strict tools allow at most 24 optional parameters across all tools
+    // (the API refuses the whole request otherwise), and 9 tools × 3 optional would be 27.
+    tools.push(tool(name, PROJECT_TOOL_TEXT[name], props, 'sure' in props ? ['sure'] : []))
   }
   tools.push(tool('showClaude', 'Claude 데스크톱 앱 창을 앞으로 가져온다.', {}, []))
   tools.push({ type: WEB_SEARCH_TOOL, name: 'web_search', max_uses: 2 })
