@@ -38,3 +38,21 @@ test.each([
   ['그 루야는 뭐야', false, '그 루야는 뭐야'],
   ['루야는 누구야', false, '루야는 누구야']
 ])('splitWakeWord(%s)', (t, heard, rest) => expect(splitWakeWord(t)).toEqual({ heard, rest }))
+
+test.each([
+  ['로야 서버 켜줘', true, '서버 켜줘'],
+  ['로 야, 서버 켜줘', true, '서버 켜줘'],
+  ['그 로야는', false, '그 로야는']
+])('cut wake word "로야": %s', (text, heard, rest) => {
+  expect(splitWakeWord(text)).toEqual({ heard, rest })
+})
+
+// Whisper also writes the wake word in Latin letters (PC test 2026-12-05)
+test.each([
+  ['Haru야 Addictionary 열어줘', true, 'Addictionary 열어줘'],
+  ['Haru 포트 3000번 확인해 줘', true, '포트 3000번 확인해 줘'],
+  ['haru ya, 서버 켜줘', true, '서버 켜줘'],
+  ['Haruka 열어줘', false, 'Haruka 열어줘']
+])('Latin wake word: %s', (text, heard, rest) => {
+  expect(splitWakeWord(text)).toEqual({ heard, rest })
+})

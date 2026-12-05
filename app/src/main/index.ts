@@ -55,6 +55,9 @@ import { DevServerManager, realSpawner } from './tools/devServer'
 import { checkPortTool, killPortTool, type PortContext } from './tools/ports'
 import { TaskRunner } from './tools/taskRunner'
 import { openProjectTool } from './tools/vscode'
+import { guessName } from './commands/fuzzyName'
+import { FollowUp } from './voice/followUp'
+import { buildHints } from './voice/hints'
 import { routeTranscript } from './voice/transcriptRoute'
 import {
   realVoiceProcess,
@@ -295,6 +298,19 @@ function start(): void {
       projects: byUse(projectNames(), used.projects)
     }
   }
+  // Whisper hint words: the apps and projects used most, by the names the user says.
+  const hintWords = (): string[] => {
+    const used = history.frequency()
+    const apps = [...used.apps.entries()].sort((a, b) => b[1] - a[1]).map(([name]) => name)
+    return buildHints({
+      apps: [...apps, ...Object.keys(APP_ALIASES), ...Object.keys(memory.get().appAliases)],
+      projects: byUse(projectNames(), used.projects)
+    })
+  }
+  const updateHints = (): void => {
+    const words = hintWords()
+    if (voice?.setHints(words)) console.log(`[haru] hints ${words.join(' ')}`)
+  }
   const candidates = async (text: string) => {
     const used = history.frequency()
     const m = memory.get()
@@ -366,6 +382,14 @@ function start(): void {
         const aliases = kind === 'app' ? m.appAliases : m.projectAliases
         aliases[normalizeAlias(spoken)] = target
       }),
+    guessName: async (kind, spoken) => {
+      const m = memory.get()
+      const names =
+        kind === 'app'
+          ? [...Object.keys(APP_ALIASES), ...Object.keys(m.appAliases), ...(await appNames())]
+          : [...projectNames(), ...Object.keys(m.projectAliases)]
+      return guessName(spoken, names)
+    },
     copy: (text) => clipboard.writeText(text),
     openUrl: (url) => {
       // The orchestrator only passes http(s) source links; checked again before leaving Haru.
@@ -385,6 +409,7 @@ function start(): void {
   const storeWarnings = [config, memory].map(storeWarning).filter((w) => w !== null)
   if (storeWarnings.length) notify(bubble(storeWarnings.join(' / ')))
 
+  const followUp = new FollowUp(() => voice?.followUp() ?? false)
   const onVoice = (e: VoiceEvent): void => {
     switch (e.type) {
       case 'ready':
@@ -396,14 +421,28 @@ function start(): void {
         return setState('listening')
       case 'transcript': {
         setState('idle')
-        const route = routeTranscript(e.text, e.source, (t) => phrases.match(t).length > 0)
+        const route = routeTranscript(
+          e.text,
+          e.source,
+          (t) => phrases.match(t).length > 0,
+          orch.waitingCard !== null
+        )
         if (route.kind === 'ignore') {
-          console.log(`[haru] wake ignored: ${route.reason} ${e.text}`)
+          console.log(`[haru] ${e.source} ignored: ${route.reason} ${e.text}`)
           return
         }
         orch
-          .handleTranscript(route.text, { ai: route.ai, source: e.source })
+          .handleTranscript(route.text, {
+            ai: route.ai,
+            aiOnNameMiss: route.aiOnNameMiss,
+            source: e.source
+          })
           .catch((err) => console.error('[haru]', err))
+          .finally(() => {
+            updateHints() // the most used names may have changed
+            // A card now waits for an answer: listen a few seconds more, no wake word needed
+            if (followUp.afterSpeech(orch.waitingCard)) console.log('[haru] follow-up listening')
+          })
         return
       }
       case 'wakeStatus':
@@ -425,6 +464,7 @@ function start(): void {
   }
   const voiceDir = process.env.HARU_VOICE_DIR ?? path.resolve(app.getAppPath(), '..', 'voice')
   voice = new VoiceClient(() => realVoiceProcess(voiceDir), onVoice, { wakeSettings })
+  updateHints()
 
   ipcMain.on('haru:action', (e, id: unknown) => {
     if (e.sender !== overlay?.webContents) return

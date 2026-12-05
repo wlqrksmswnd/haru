@@ -4,6 +4,10 @@ import { matchIntent } from '../../src/main/commands/matcher'
 test.each([
   ['디스코드 켜줘', { kind: 'launchApp', app: '디스코드' }],
   ['크롬 실행해줘.', { kind: 'launchApp', app: '크롬' }],
+  ['디코 열어줘', { kind: 'launchApp', app: '디코' }],
+  // Whisper wrote "하루 서버 켜줘" as "하루 서버 열어줘" in every setting (bench 2026-12-05)
+  ['하루 서버 열어줘', { kind: 'startServer', project: '하루' }],
+  ['크롬 열어', { kind: 'launchApp', app: '크롬' }],
   ['3000번 포트 쓰고 있어?', { kind: 'checkPort', port: 3000 }],
   ['삼천번 포트 확인해줘', { kind: 'checkPort', port: 3000 }],
   ['포트 5173 확인', { kind: 'checkPort', port: 5173 }],
@@ -19,6 +23,8 @@ test.each([
   ['서버 재시작해줘', { kind: 'restartServer' }],
   ['로그 보여줘', { kind: 'showLogs' }],
   ['응', { kind: 'confirm', yes: true }],
+  // Whisper often writes a short "응" as "음" (PC test 2026-12-05)
+  ['음', { kind: 'confirm', yes: true }],
   ['어 그래', { kind: 'confirm', yes: true }],
   ['아니', { kind: 'confirm', yes: false }],
   ['아니요', { kind: 'confirm', yes: false }],

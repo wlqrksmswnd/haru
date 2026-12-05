@@ -21,14 +21,16 @@ class FakeRecorder:
         self.audio = np.ones(16000, "float32") if audio is None else audio
         self.prerolls = []
         self.wakes = []  # record(wake=...) 값
+        self.followups = []  # record(followup=...) 값
         self.entered = threading.Event()
         self.release = threading.Event()
         if not block:
             self.release.set()
 
-    def record(self, preroll_frames=HOTKEY_PREROLL_FRAMES, wake=False):
+    def record(self, preroll_frames=HOTKEY_PREROLL_FRAMES, wake=False, followup=False):
         self.prerolls.append(preroll_frames)
         self.wakes.append(wake)
+        self.followups.append(followup)
         self.entered.set()
         assert self.release.wait(TIMEOUT)
         return self.audio
@@ -286,6 +288,17 @@ def test_hotkey_listen_has_hotkey_source():
     assert s.recorder.wakes == [False]
 
 
+def test_followup_listen_has_followup_source():
+    s = Server(wake=make_wake(FakeDetector()))
+    s.send({"cmd": "listen", "followup": True})
+    s.wait_type("transcript")
+    lines = s.shutdown()
+    assert lines[-1] == {"type": "transcript", "text": "서버 켜줘", "source": "followup"}
+    assert s.recorder.prerolls == [HOTKEY_PREROLL_FRAMES]
+    assert s.recorder.wakes == [False]
+    assert s.recorder.followups == [True]
+
+
 def test_listen_during_recording_is_dropped():
     rec = FakeRecorder(block=True)
     s = Server(recorder=rec)
@@ -504,3 +517,54 @@ def test_detector_reset_error_is_logged_once_and_server_keeps_going(capsys):
     assert err.count("wake detector reset error: RuntimeError: reset boom") == 1
     wake.feed(chunk_frame())  # 감지도 계속 된다(reset 실패해도 일시정지가 풀렸다)
     assert det.fed == 2
+
+
+# --- 녹음 모으기 (HARU_VOICE_CLIPS) ---
+
+
+class FakeClips:
+    def __init__(self):
+        self.saved = []
+
+    def save(self, audio, text, source, now):
+        self.saved.append((text, source, audio.size))
+        return "x.wav"
+
+
+def test_server_saves_clip_then_emits_transcript():
+    clips = FakeClips()
+    lines = run(['{"cmd":"listen"}\n', '{"cmd":"shutdown"}\n'], FakeTranscriber("서버 켜줘"), clips=clips)
+    assert clips.saved == [("서버 켜줘", "hotkey", 16000)]
+    assert {"type": "transcript", "text": "서버 켜줘", "source": "hotkey"} in lines
+
+
+def test_server_skips_clip_for_empty_audio():
+    clips = FakeClips()
+    stdin = io.StringIO('{"cmd":"listen"}\n{"cmd":"shutdown"}\n')
+    stdout = io.StringIO()
+    run_server(stdin, stdout, FakeRecorder(audio=np.zeros(0, "float32")), FakeTranscriber(""), clips=clips)
+    assert clips.saved == []
+
+
+# --- 단어 힌트 ---
+
+
+class HintTranscriber(FakeTranscriber):
+    def __init__(self, text=""):
+        super().__init__(text)
+        self.hints = None
+
+    def set_hints(self, words):
+        self.hints = words
+
+
+def test_hints_cmd_sanitizes_and_server_continues():
+    t = HintTranscriber("디코 열어줘")
+    lines = run(['{"cmd":"hints","words":[" 디코 ", 7]}\n', '{"cmd":"listen"}\n', '{"cmd":"shutdown"}\n'], t)
+    assert t.hints == ["디코"]
+    assert {"type": "transcript", "text": "디코 열어줘", "source": "hotkey"} in lines
+
+    t2 = HintTranscriber()
+    lines = run(['{"cmd":"hints","words":"nope"}\n', '{"cmd":"shutdown"}\n'], t2)
+    assert t2.hints == []
+    assert not any(l["type"] == "error" for l in lines)

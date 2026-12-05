@@ -20,7 +20,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 **작업 중 "나중에 하자"처럼 미룬 일이나 결정은 메모리가 아니라 로드맵의 해당 단계 아래에 `[추가] … (날짜)`로 적고 커밋한다.** 맞는 단계가 없으면 사용자와 상의해 단계를 정한다.
 
-현재 상태: 1~3단계를 모두 `main`에 합쳤다(2026-12-04). 2단계(호출어)의 수동 E2E 일부는 미룸(로드맵 2단계 `[추가]`). 3단계는 3-1(AI와 검색), 3-2(개발 흐름: Claude Code 알림, 빌드·테스트, 포트 주인), 3-3(말투 학습: AI가 맞힌 표현을 틀로 기억, 후보 카드, 실행 기록, 최근 본 프로젝트. 설계 `specs/2026-12-04-haru-phrase-learning-design.md`, 계획 `plans/2026-12-04-haru-phrase-learning.md`)이고, PC 확인 A(키 없이)·B(키 넣고)까지 마쳤다(결과는 로드맵 3단계 `[추가]`). 3-2의 프로젝트 한 줄 설명·테스트 실패 AI 요약은 별도 계획. 미룬 것: 음성 인식 개선(호출어 뒤 짧은 말이 씹힘, 시작 8초), 받아쓰기 학습. 그다음 후보는 Google 연결(Gmail·캘린더, 로드맵 3단계 `[추가]`).
+현재 상태: 1~3단계를 모두 `main`에 합쳤다(2026-12-04). 2단계(호출어)의 수동 E2E 일부는 미룸(로드맵 2단계 `[추가]`). 3단계는 3-1(AI와 검색), 3-2(개발 흐름: Claude Code 알림, 빌드·테스트, 포트 주인), 3-3(말투 학습: AI가 맞힌 표현을 틀로 기억, 후보 카드, 실행 기록, 최근 본 프로젝트. 설계 `specs/2026-12-04-haru-phrase-learning-design.md`, 계획 `plans/2026-12-04-haru-phrase-learning.md`)이고, PC 확인 A(키 없이)·B(키 넣고)까지 마쳤다(결과는 로드맵 3단계 `[추가]`). 3-2의 프로젝트 한 줄 설명·테스트 실패 AI 요약은 별도 계획. 음성 인식 개선(설계 `specs/2026-12-04-haru-voice-accuracy-design.md`, 계획 `plans/2026-12-04-haru-voice-accuracy.md`)도 시험용 녹음 세트 비교와 PC 확인을 마치고 `main`에 합쳤다(2026-12-05, 후속 듣기·"○○ 열어줘" 포함, 결과는 로드맵 3단계 `[추가]`). 그다음 후보는 Google 연결(Gmail·캘린더, 로드맵 3단계 `[추가]`).
 
 ## 명령어
 
@@ -41,20 +41,22 @@ npx electron-vite build   # 번들만 (npm run build = typecheck + build)
 .venv\Scripts\python -m haru_voice    # 수동 실행: {"cmd":"listen"} 한 줄 입력 후 말하기
 .venv\Scripts\python -m haru_voice.fetch_model       # 호출어 모델 받기(약 160MB, 커밋 안 함)
 .venv\Scripts\python -m haru_voice.train.live_wake   # 호출어 실시간 시험(--quiet: 오작동 시험)
+.venv\Scripts\python -m haru_voice.train.record bench # 받아쓰기 비교용 63문장 녹음(data/bench, 커밋 안 함)
+.venv\Scripts\python -m haru_voice.train.bench_asr  # 받아쓰기 설정 비교(--clips 모은 녹음, --hints "단어 …")
 ```
 
 ## 구조 (여러 파일을 읽어야 보이는 큰 그림)
 
-**두 프로세스.** Electron 앱(`app/`)이 모든 판단·실행·표시를 맡고, 녹음·음성 인식은 Python 자식 프로세스(`voice/haru_voice`, faster-whisper)가 맡는다. 둘은 stdin/stdout **JSON Lines**로 통신한다. 입력 `{"cmd":"listen"|"shutdown"}`, `{"cmd":"wake","enabled","threshold"}`, 출력 `ready{device}` / `wakeStatus{state:on|off|unavailable,reason?}` / `wake{score}` / `listening` / `transcript{text,source:hotkey|wake}` / `error{message}`. `app/src/main/voice/voiceClient.ts`가 `voice/.venv/Scripts/python.exe -m haru_voice`를 띄우고, 죽으면 재시작하며, 반복해서 죽으면 포기한다(트레이 "음성 다시 켜기"). 음성 폴더는 `HARU_VOICE_DIR` 환경 변수로 바꿀 수 있다.
+**두 프로세스.** Electron 앱(`app/`)이 모든 판단·실행·표시를 맡고, 녹음·음성 인식은 Python 자식 프로세스(`voice/haru_voice`, faster-whisper)가 맡는다. 둘은 stdin/stdout **JSON Lines**로 통신한다. 입력 `{"cmd":"listen"|"shutdown"}`(`listen`에 `"followup":true`면 후속 듣기), `{"cmd":"wake","enabled","threshold"}`, `{"cmd":"hints","words"}`(Whisper 단어 힌트, 최대 12개), 출력 `ready{device}` / `wakeStatus{state:on|off|unavailable,reason?}` / `wake{score}` / `listening` / `transcript{text,source:hotkey|wake|followup}` / `error{message}`. `app/src/main/voice/voiceClient.ts`가 `voice/.venv/Scripts/python.exe -m haru_voice`를 띄우고, 죽으면 재시작하며, 반복해서 죽으면 포기한다(트레이 "음성 다시 켜기"). 음성 폴더는 `HARU_VOICE_DIR` 환경 변수로 바꿀 수 있다.
 
-**호출어 "하루야"** (`voice/haru_voice/wake.py`, `server.py`의 `WakeLoop`): 듣지 않는 동안의 마이크 프레임을 sherpa-onnx 한국어 스트리밍 인식기(CPU 1스레드, 모델 `voice/models/ko-zipformer`)에 넣고, 받아쓴 글에 "하루야"(핫워드)가 나오면 깬다. "하루 / 야"로 끊기면 1.5초 안에 이어 붙인다. 깨면 Python이 바로 녹음해 Whisper로 받아쓰고 `transcript{source:"wake"}`를 보낸다. Electron(`voice/transcriptRoute.ts`)은 앞의 호출어를 떼고, 호출어가 안 보이면 알아듣는 명령일 때만 처리한다(확인·선택 답은 받지 않음). 모델이 없으면 `wakeStatus unavailable`이고 단축키만 쓴다. openWakeWord 학습 도구(`haru_voice.train.*`)는 대안으로 남겨 둔 것이고 실행 경로에서는 쓰지 않는다.
+**호출어 "하루야"** (`voice/haru_voice/wake.py`, `server.py`의 `WakeLoop`): 듣지 않는 동안의 마이크 프레임을 sherpa-onnx 한국어 스트리밍 인식기(CPU 1스레드, 모델 `voice/models/ko-zipformer`)에 넣고, 받아쓴 글에 "하루야"(핫워드)가 나오면 깬다. "하루 / 야"로 끊기면 1.5초 안에 이어 붙인다. 깨면 Python이 바로 녹음해 Whisper로 받아쓰고 `transcript{source:"wake"}`를 보낸다. Electron(`voice/transcriptRoute.ts`)은 앞의 호출어를 떼고, 호출어가 안 보이면 알아듣는 명령일 때만 처리한다(확인·선택 답은 받지 않음). **후속 듣기**(사용자 결정 2026-12-05): 말로 낸 명령이 답을 기다리는 카드(확인·선택)를 띄우면, 그 카드당 한 번 호출어 없이 듣는다(`voice/followUp.ts`, `Orchestrator.waitingCard`). 말 시작을 6초 기다리고(`FOLLOWUP_START_SECONDS`) 3프레임 이어진 소리부터 말로 본다. 이때는 답(응·아니·N번·잘못 알아들었어·"아니, ○○")만 받고(`ai: false`), 다른 말·침묵·카드가 이미 닫힌 뒤의 답은 조용히 버린다. 호출어가 들어 있으면 보통 명령이다. 그동안 F8을 누르면 그 녹음이 단축키 녹음이 된다(`VoiceClient.listen`). 영상 소리의 "네"가 카드를 누를 수 있는 위험은 받아들였다. 모델이 없으면 `wakeStatus unavailable`이고 단축키만 쓴다. openWakeWord 학습 도구(`haru_voice.train.*`)는 대안으로 남겨 둔 것이고 실행 경로에서는 쓰지 않는다.
 
-**마이크는 앱이 켜져 있는 동안 계속 열려 있다** (`voice/haru_voice/recorder.py`). 듣지 않는 동안 최근 0.5초만 보관하고, 듣기를 시작하면 그 직전 소리부터 녹음한다(단축키 직후 말이 잘리지 않게). 말 시작·끝 판단은 단축키 이후 프레임으로만 한다.
+**마이크는 앱이 켜져 있는 동안 계속 열려 있다** (`voice/haru_voice/recorder.py`). 듣지 않는 동안 최근 0.5초만 보관하고, 듣기를 시작하면 그 직전 소리부터 녹음한다(단축키 직후 말이 잘리지 않게). 말 시작·끝 판단은 단축키 이후 프레임으로만 한다. 호출어 녹음은 3프레임(90ms) 이어진 소리를 말 시작으로 보고, 3초 안에 시작이 없어도 모은 소리를 받아쓴다("하루야 응"을 한숨에 말하면 "응"이 깨기 전에 끝나서). `HARU_VOICE_CLIPS=<폴더>`면 받아쓴 녹음마다 wav와 `index.jsonl`을 남긴다(개발용, `clips.py`). Whisper와 호출어 모델은 동시에 올린다(`__main__.load_both`).
 
 **명령 흐름** (`app/src/main/`):
 `transcript` → `commands/matcher.ts`(규칙 기반 한국어 → `Intent`, 한글 숫자는 `koreanNumber.ts`) → `orchestrator.ts` → 도구(`tools/*`) → `ToolOutcome` → 오버레이.
-- 해석 순서: 확인·선택 답, "아니, ○○" 고치기 → 규칙 → **배운 표현**(`learn/phrases.ts`, `memory.json`의 `learnedPhrases`) → AI(`ai/claudeInterpreter.ts`) → **후보 카드**(`learn/candidates.ts`) → "아직 모르는 명령이에요". 규칙이 맞히면 배운 표현은 보지 않는다. 앱·프로젝트 `miss`면 다음 단계로 넘어간다.
-- 말투 학습(`learn/`): AI가 맞힌 명령이나 후보 카드에서 고른 명령은 받아들여졌을 때(바로 실행 성공, 또는 확인 카드에 "응"·선택) 틀로 배운다. 값(포트·앱·프로젝트 이름)이 빈칸 `{}`이 된다("{} 날려" → killPort, 키 `port|{} 날려`). 빈칸은 하나, 고정된 말 2글자 이상, 규칙이 다른 명령으로 읽는 말은 안 배움. 배운 표현이라도 확인 카드는 똑같이 뜨고, 그 카드엔 "잘못 알아들었어"(`forget`) 버튼이 붙는다. 실행 30초 안의 "잘못 알아들었어"나 맨 "아니"는 그 틀을 지운다. `ai: false`(호출어 없는 말)는 규칙과 배운 표현까지만, 후보 카드는 안 띄운다.
+- 해석 순서: 확인·선택 답, "아니, ○○" 고치기 → 규칙 → **배운 표현**(`learn/phrases.ts`, `memory.json`의 `learnedPhrases`) → AI(`ai/claudeInterpreter.ts`) → **후보 카드**(`learn/candidates.ts`) → "아직 모르는 명령이에요". 규칙이 맞히면 배운 표현은 보지 않는다. 앱·프로젝트 `miss`면 다음 단계로 넘어간다("○○ 열어줘"는 규칙이 앱 켜기로 읽고, 그런 앱이 없으면 같은 이름의 프로젝트를 먼저 열어 본다). 그 전에 호출어가 들렸거나 단축키로 들어온 말이면, 자모가 가까운 아는 이름이 하나뿐일 때 그 이름으로 한 번 더 해 본다(`commands/fuzzyName.ts`, "'크롬'으로 알아들었어요"). 매처는 문맥이 확실한 받아쓰기 오류를 먼저 고친다(`commands/mishearing.ts`: 숫자 앞 "포토"→포트, 포트·번 곁 "삼촌"→삼천, 문장 전체 "최소"→취소·"일본"→1번).
+- 말투 학습(`learn/`): AI가 맞힌 명령이나 후보 카드에서 고른 명령은 받아들여졌을 때(바로 실행 성공, 또는 확인 카드에 "응"·선택) 틀로 배운다. 값(포트·앱·프로젝트 이름)이 빈칸 `{}`이 된다("{} 날려" → killPort, 키 `port|{} 날려`). 빈칸은 하나, 고정된 말 2글자 이상, 규칙이 다른 명령으로 읽는 말은 안 배움. 배운 표현이라도 확인 카드는 똑같이 뜨고, 그 카드엔 "잘못 알아들었어"(`forget`) 버튼이 붙는다. 실행 30초 안의 "잘못 알아들었어"나 맨 "아니"는 그 틀을 지운다. `ai: false`(호출어 없는 말)는 규칙과 배운 표현까지만, 후보 카드는 안 띄운다. 단, 호출어로 깼는데 받아쓰기에서 호출어만 빠진 말을 규칙이 명령으로 읽었고 앱·프로젝트 이름만 못 찾았으면(`aiOnNameMiss`) 비슷한 이름 추측과 AI까지 해 본다("패스믹스 열어줘" → Path Mix, 별명으로 배움. 사용자 결정 2026-12-05).
 - 실행 기록(`learn/history.ts`): `%APPDATA%\Haru\history.jsonl`에 말 하나당 한 줄(누가 알아들었는지·명령·값·결과, 질문은 문장 없이). 최근 2,000줄. 후보 순서, AI에 보내는 이름 순서, "얼마나 배웠어?"(최근 7일 AI 없이 처리한 비율)에 쓴다. PC 밖으로 보내지 않는다.
 - `ToolOutcome`은 바로 보여줄 `present` 또는 확인이 필요한 `confirm`(`PendingAction`)이다. 확인 대기는 Orchestrator가 하나만 들고 있고, 30초(`CONFIRM_TTL_MS`)가 지나거나 다른 것이 화면에 뜨면 취소된다. **화면에 띄우는 것은 반드시 `orchestrator.notify()`를 거친다**(카드가 바뀌면 대기 중인 확인도 같이 버려지게).
 - 선택지 카드: `PendingAction.choices` + 버튼 id `pick:<i>` + 음성 "2번"(`Intent` `choose`).

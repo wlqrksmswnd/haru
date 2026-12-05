@@ -1,3 +1,4 @@
+import { matchCorrection } from '../ai/correction'
 import { matchIntent } from '../commands/matcher'
 import { splitWakeWord } from '../commands/wakeWord'
 import type { TranscriptSource } from './voiceClient'
@@ -5,9 +6,10 @@ import type { TranscriptSource } from './voiceClient'
 /**
  * `ai`: whether the text may go to the AI. False when a wake had no wake word in its transcript:
  * it may be video/TV speech, so it gets rules only, never an AI call (cost and odd answers).
+ * `aiOnNameMiss`: except when the rules read a command and only its app/project name missed.
  */
 export type Route =
-  | { kind: 'handle'; text: string; ai: boolean }
+  | { kind: 'handle'; text: string; ai: boolean; aiOnNameMiss?: true }
   | { kind: 'ignore'; reason: string }
 
 /**
@@ -20,12 +22,29 @@ export type Route =
 export function routeTranscript(
   text: string,
   source: TranscriptSource,
-  learned: (text: string) => boolean = () => false
+  learned: (text: string) => boolean = () => false,
+  cardWaiting = false
 ): Route {
   if (source === 'hotkey') return { kind: 'handle', text, ai: true }
   // Separate reason so an empty wake recording is not mistaken for a missed wake word in logs
   if (text.trim() === '') return { kind: 'ignore', reason: 'empty transcript' }
   const { heard, rest } = splitWakeWord(text)
+  if (!heard && source === 'followup') {
+    // The few seconds after a card that waits for an answer (user decision 2026-12-05): only an
+    // answer to that card counts. Anything else may be a video or someone else talking, and
+    // must not replace the card with a "모르는 명령" bubble.
+    if (!cardWaiting) return { kind: 'ignore', reason: 'followup, no card waiting' }
+    const t = text.trim()
+    const intent = matchIntent(t)
+    const isAnswer =
+      intent?.kind === 'confirm' ||
+      intent?.kind === 'choose' ||
+      intent?.kind === 'misheard' ||
+      matchCorrection(t) !== null
+    return isAnswer
+      ? { kind: 'handle', text: t, ai: false }
+      : { kind: 'ignore', reason: 'followup, not an answer' }
+  }
   if (!heard) {
     // Without a wake word in the transcript this may be a false wake on video/TV speech, so
     // only a real command goes through: no "모르는 명령" bubble, and never a yes/no or
@@ -40,7 +59,12 @@ export function routeTranscript(
     if (isAnswer && !(intent === null && learned(text))) {
       return { kind: 'ignore', reason: 'no wake word, not a command' }
     }
-    return { kind: 'handle', text: text.trim(), ai: false }
+    // The wake recognizer did hear "하루야" and the rules read a command, so when only its
+    // app/project name is unknown ("패스믹스" for "Path Mix") the AI may find it (user decision
+    // 2026-12-05); the alias it learns lets the rules do it next time.
+    return intent
+      ? { kind: 'handle', text: text.trim(), ai: false, aiOnNameMiss: true }
+      : { kind: 'handle', text: text.trim(), ai: false }
   }
   if (rest.trim() === '') return { kind: 'ignore', reason: 'nothing after wake word' }
   return { kind: 'handle', text: rest, ai: true }

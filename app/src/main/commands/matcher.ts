@@ -1,18 +1,22 @@
 import { parseKoreanNumber } from './koreanNumber'
+import { fixMishearing } from './mishearing'
 import type { Intent } from './types'
 
-const YES = /^(응|어|네|예|넵|그래|좋아|맞아|웅)(\s*(그래|좋아|해|해줘))?$/
+// "음": Whisper often writes a short "응" that way (PC test 2026-12-05)
+const YES = /^(응|음|어|네|예|넵|그래|좋아|맞아|웅)(\s*(그래|좋아|해|해줘))?$/
 const MISHEARD = /^(잘못\s*(알아\s*)?들었(어|어요|네|잖아)?|그거\s*아니(야|에요|라고))$/
 const LEARNING_STATS = /^(얼마나|뭐|뭘|뭐뭐)\s*배웠(어|어요|니|나)?$/
 const NO = /^(아니|아니요|아니에요|아니야|아냐|아뇨|싫어|취소|취소해|취소해줘|하지\s*마|그만|됐어)$/
 
 function normalize(text: string): string {
-  return text
-    .trim()
-    .replace(/[.?!]+$/, '')
-    .trim()
-    .replace(/\s+/g, ' ')
-    .replace(/(\d),(?=\d)/g, '$1') // Whisper writes "3,000"
+  return fixMishearing(
+    text
+      .trim()
+      .replace(/[.?!]+$/, '')
+      .trim()
+      .replace(/\s+/g, ' ')
+      .replace(/(\d),(?=\d)/g, '$1') // Whisper writes "3,000"
+  )
 }
 
 type ProjectIntentKind =
@@ -91,7 +95,8 @@ export function matchIntent(text: string): Intent | null {
     const project = server[1]
     if (/(다시\s*켜|재시작|리스타트)/.test(t)) return withProject('restartServer', project)
     if (/(꺼|종료|중지|멈)/.test(t)) return withProject('stopServer', project)
-    if (/(켜|실행|시작)/.test(t)) {
+    // "열어": Whisper writes "서버 켜줘" as "서버 열어줘" (bench 2026-12-05)
+    if (/(켜|실행|시작|열어)/.test(t)) {
       const intent = withProject('startServer', project)
       // "서버 다른 걸로 켜줘": ask again instead of using the remembered script
       return /(다른|골라|고를|바꿔)/.test(t) ? { ...intent, reselect: true } : intent
@@ -117,7 +122,8 @@ export function matchIntent(text: string): Intent | null {
 
   if (/^(클로드|claude)\s*(보여|열어|띄워)/i.test(t)) return { kind: 'showClaude' }
 
-  const app = t.match(/^(.+?)\s*(켜|실행)/)
+  // "열어줘" too: "프로젝트 열어"·"로그 열어"·"클로드 열어" were taken above.
+  const app = t.match(/^(.+?)\s*(켜|실행|열어)/)
   if (app) return { kind: 'launchApp', app: app[1] }
 
   return null

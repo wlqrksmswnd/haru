@@ -5,11 +5,13 @@
 (WAKE_PREROLL_FRAMES)만 메모리에 남기고 버린다. 듣기 시작하면 그 직전 소리부터 녹음에 넣는다
 (단축키는 0.5초, 호출어는 천천히 말한 "하루야"도 들어가게 약 2초).
 
-호출어 녹음은 두 가지가 다르다.
+호출어 녹음은 세 가지가 다르다.
 - 직전 소리를 발동 지점에서 끝나는 말 덩어리("하루야")와 그 앞 0.2초만 남긴다(trim_wake_preroll).
   그보다 앞의 다른 말("음,"이나 앞 문장 끝)이 받아쓰기 맨 앞에 붙으면 Electron이 호출어를 못 찾는다.
-- 말 시작을 5프레임(150ms) 이상 이어진 소리로만 본다. "야" 직후 숨소리·딸깍 한 번을 말로 보면
-  명령을 꺼내기도 전에 0.75초 무음으로 녹음이 끝난다.
+- 말 시작을 3프레임(90ms) 이상 이어진 소리로만 본다. "야" 직후 숨소리·딸깍 한 번을 말로 보면
+  명령을 꺼내기도 전에 0.75초 무음으로 녹음이 끝난다. 짧은 "응"은 3프레임이면 잡힌다.
+- 3초 안에 말 시작이 없어도 빈 결과 대신 모은 소리를 보낸다. "하루야 응"을 한숨에 말하면 "응"이
+  깨어나기 전에 끝나 직전 소리에만 들어 있기 때문이다. "하루야"뿐이면 Electron이 버린다.
 """
 import queue
 import sys
@@ -26,13 +28,14 @@ THRESHOLD = 0.01
 SILENCE_FRAMES = 25  # 약 0.75초
 MAX_SECONDS = 10
 START_TIMEOUT_SECONDS = 3
+FOLLOWUP_START_SECONDS = 6  # 후속 듣기: 카드를 읽고 답할 시간
 PREROLL_SECONDS = 0.5
 PREROLL_FRAMES = int(PREROLL_SECONDS * 1000) // FRAME_MS
 HOTKEY_PREROLL_FRAMES = PREROLL_FRAMES  # 0.5초: 단축키 직후 말이 잘리지 않게
 WAKE_PREROLL_FRAMES = 67  # 약 2초: 받아쓰기에 "하루야"가 들어가게 해서 Electron이 2차 확인
 WAKE_GAP_FRAMES = 5  # 다듬기: 말 덩어리 안에서 허용하는 무음(150ms). 더 길면 다른 말로 본다
 WAKE_LEAD_FRAMES = 7  # 다듬기: 말 덩어리 앞에 남기는 여유(약 0.2초)
-WAKE_MIN_VOICED_FRAMES = 5  # 호출어 녹음: 이만큼(150ms) 이어진 소리여야 말이 시작된 것으로 본다
+WAKE_MIN_VOICED_FRAMES = 3  # 호출어 녹음: 이만큼(90ms) 이어진 소리여야 말이 시작된 것으로 본다
 FRAME_WAIT_SECONDS = 1.0  # 이 시간 동안 프레임이 하나도 안 오면 마이크가 멈춘 것
 
 
@@ -138,6 +141,8 @@ def collect(
     pre: list[np.ndarray],
     next_frame: Callable[[], Optional[np.ndarray]],
     min_voiced_frames: int = 1,
+    keep_on_timeout: bool = False,
+    start_timeout: int = START_TIMEOUT_SECONDS,
 ) -> np.ndarray:
     """pre(직전 소리) + 이후 프레임을 말이 끝날 때까지 모은다.
 
@@ -145,12 +150,13 @@ def collect(
     들어 있을 수 있어서, 그걸 말로 보면 사용자가 말하기도 전에 녹음이 끝난다.
     소리(RMS >= THRESHOLD)가 min_voiced_frames 프레임 이어져야 말이 시작된 것으로 본다
     (단축키는 1, 호출어는 WAKE_MIN_VOICED_FRAMES). 말이 시작된 뒤 SILENCE_FRAMES 동안 조용하면 끝.
-    3초 안에 말이 시작되지 않으면 빈 배열. next_frame이 None이면 마이크가 멈춘 것이다.
+    start_timeout초(기본 3초) 안에 말이 시작되지 않으면 빈 배열(keep_on_timeout이면 그때까지 모은 소리).
+    next_frame이 None이면 마이크가 멈춘 것이다.
     """
     live: list[np.ndarray] = []
     rms_history: list[float] = []
     max_frames = MAX_SECONDS * 1000 // FRAME_MS
-    start_timeout_frames = START_TIMEOUT_SECONDS * 1000 // FRAME_MS
+    start_timeout_frames = start_timeout * 1000 // FRAME_MS
     started = False
     run = 0
     while len(live) < max_frames:
@@ -168,11 +174,14 @@ def collect(
         if len(live) >= start_timeout_frames and not started:
             # 진단: 마이크 소리가 기준보다 작았는지(입력 레벨 문제) 로그로 남긴다
             print(
-                f"[haru_voice] no speech start in {START_TIMEOUT_SECONDS}s "
-                f"(peak rms {max(rms_history):.4f}, threshold {THRESHOLD}, longest run {_longest_run(rms_history)} frames)",
+                f"[haru_voice] no speech start in {start_timeout}s "
+                f"(peak rms {max(rms_history):.4f}, threshold {THRESHOLD}, longest run {_longest_run(rms_history)} frames)"
+                + (", sending anyway" if keep_on_timeout else ""),
                 file=sys.stderr,
                 flush=True,
             )
+            if keep_on_timeout:
+                break
             return np.zeros(0, dtype="float32")
     return np.concatenate(pre + live).astype("float32", copy=False)
 
@@ -219,16 +228,29 @@ class Recorder:
     def set_wake_sink(self, cb: Optional[Callable[[np.ndarray], None]]) -> None:
         self._buffer.set_wake_sink(cb)
 
-    def record(self, preroll_frames: int = HOTKEY_PREROLL_FRAMES, wake: bool = False) -> np.ndarray:
-        """wake=True(호출어 녹음)면 직전 소리를 다듬고, 짧은 소리 하나로는 말이 시작되지 않게 한다."""
+    def record(
+        self, preroll_frames: int = HOTKEY_PREROLL_FRAMES, wake: bool = False, followup: bool = False
+    ) -> np.ndarray:
+        """wake=True(호출어 녹음)면 직전 소리를 다듬고, 짧은 소리 하나로는 말이 시작되지 않게 한다.
+
+        followup=True(카드 뒤 후속 듣기)면 짧은 소리로는 시작하지 않고, 말 시작을 더 오래
+        기다리며, 끝내 말이 없으면 빈 배열이다.
+        """
         if self._stream is None or not self._stream.active:
             self._open()  # 실패하면 예외 → 서버가 error 줄로 보낸다
         pre = self._buffer.begin(preroll_frames)
         if wake:
             pre = trim_wake_preroll(pre)
-        min_voiced = WAKE_MIN_VOICED_FRAMES if wake else 1
+        min_voiced = WAKE_MIN_VOICED_FRAMES if wake or followup else 1
+        timeout = FOLLOWUP_START_SECONDS if followup else START_TIMEOUT_SECONDS
         try:
-            return collect(pre, lambda: self._buffer.next(FRAME_WAIT_SECONDS), min_voiced)
+            return collect(
+                pre,
+                lambda: self._buffer.next(FRAME_WAIT_SECONDS),
+                min_voiced,
+                keep_on_timeout=wake,
+                start_timeout=timeout,
+            )
         except RuntimeError:
             self._close()  # 멈춘 스트림은 버리고 다음에 새로 연다
             raise

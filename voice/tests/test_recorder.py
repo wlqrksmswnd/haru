@@ -2,7 +2,10 @@ import numpy as np
 import pytest
 
 from haru_voice.recorder import (
+    FRAME_MS,
     FRAME_SAMPLES,
+    SILENCE_FRAMES,
+    START_TIMEOUT_SECONDS,
     HOTKEY_PREROLL_FRAMES,
     WAKE_PREROLL_FRAMES,
     WAKE_MIN_VOICED_FRAMES,
@@ -142,7 +145,7 @@ def test_wake_collect_ignores_single_click_before_paused_command():
     live = [frame(0.5)] + [frame(0.0)] * 33 + [frame(0.3)] * 10 + [frame(0.0)] * 25
     audio = collect([], feeder(live), min_voiced_frames=WAKE_MIN_VOICED_FRAMES)
     assert audio.size == len(live) * FRAME_SAMPLES  # 명령까지 들어 있다
-    assert WAKE_MIN_VOICED_FRAMES == 5
+    assert WAKE_MIN_VOICED_FRAMES == 3
 
 
 def test_hotkey_collect_still_starts_on_single_loud_frame():
@@ -151,9 +154,30 @@ def test_hotkey_collect_still_starts_on_single_loud_frame():
     assert audio.size == 26 * FRAME_SAMPLES  # 단축키는 예전 그대로: 1프레임 + 무음 25프레임에서 끝
 
 
-def test_wake_collect_only_clicks_times_out_empty():
-    live = ([frame(0.5)] + [frame(0.0)] * 4) * 40  # 짧은 소리만 반복, 말은 없음
-    assert collect([], feeder(live), min_voiced_frames=WAKE_MIN_VOICED_FRAMES).size == 0
+def test_wake_collect_only_clicks_returns_audio_on_timeout():
+    # 짧은 소리만 반복(말 시작 아님) → 3초를 다 채우고, 호출어 녹음은 그래도 소리를 돌려준다
+    live = ([frame(0.5)] + [frame(0.0)] * 4) * 40
+    audio = collect([], feeder(live), min_voiced_frames=WAKE_MIN_VOICED_FRAMES, keep_on_timeout=True)
+    assert audio.size == (START_TIMEOUT_SECONDS * 1000 // FRAME_MS) * FRAME_SAMPLES
+
+
+def test_wake_collect_timeout_returns_audio():
+    # "하루야 응"을 한숨에: "응"은 직전 소리에 있고 깨어난 뒤에는 조용
+    pre = [frame(0.3)] * 10
+    live = [frame(0.0)] * 100
+    audio = collect(pre, feeder(live), 3, keep_on_timeout=True)
+    assert audio.size == (10 + START_TIMEOUT_SECONDS * 1000 // FRAME_MS) * FRAME_SAMPLES
+
+
+def test_wake_collect_starts_on_three_frame_answer():
+    # 깨어난 뒤 짧은 "응"(4프레임) → 말 시작, 무음 SILENCE_FRAMES에서 끝
+    live = [frame(0.0)] * 5 + [frame(0.3)] * 4 + [frame(0.0)] * 30
+    audio = collect([], feeder(live), WAKE_MIN_VOICED_FRAMES, keep_on_timeout=True)
+    assert audio.size == (5 + 4 + SILENCE_FRAMES) * FRAME_SAMPLES
+
+
+def test_hotkey_collect_timeout_still_empty():
+    assert collect([], feeder([frame(0.0)] * 200)).size == 0
 
 
 def test_recorder_wake_record_trims_preroll_and_needs_voiced_run(monkeypatch):
@@ -170,7 +194,16 @@ def test_recorder_wake_record_trims_preroll_and_needs_voiced_run(monkeypatch):
     live = [frame(0.5)] + [frame(0.0)] * 33 + [frame(0.3)] * 10 + [frame(0.0)] * 25
     it = iter(live)
     monkeypatch.setattr(rec._buffer, "next", lambda timeout: next(it, None))
+    calls = []
+    real_collect = R.collect
+
+    def spy(pre, nxt, min_voiced_frames=1, keep_on_timeout=False, start_timeout=R.START_TIMEOUT_SECONDS):
+        calls.append((min_voiced_frames, keep_on_timeout))
+        return real_collect(pre, nxt, min_voiced_frames, keep_on_timeout, start_timeout)
+
+    monkeypatch.setattr(R, "collect", spy)
     audio = rec.record(preroll_frames=R.WAKE_PREROLL_FRAMES, wake=True)
+    assert calls == [(3, True)]
     assert audio.size == (30 + len(live)) * FRAME_SAMPLES
     assert audio[0] == pytest.approx(0.0) and audio[7 * FRAME_SAMPLES] == pytest.approx(0.3)
 
@@ -191,3 +224,46 @@ def test_recorder_hotkey_record_keeps_preroll_untrimmed(monkeypatch):
     monkeypatch.setattr(rec._buffer, "next", lambda timeout: next(it, None))
     audio = rec.record()
     assert audio.size == (R.HOTKEY_PREROLL_FRAMES + 30) * FRAME_SAMPLES
+
+
+def test_followup_collect_waits_longer_for_speech_start():
+    from haru_voice.recorder import FOLLOWUP_START_SECONDS
+
+    # 카드를 읽고 4초 뒤에 "응"(4프레임): 단축키(3초)라면 버려졌을 말
+    quiet = 4000 // FRAME_MS
+    live = [frame(0.0)] * quiet + [frame(0.3)] * 4 + [frame(0.0)] * 30
+    audio = collect([], feeder(live), WAKE_MIN_VOICED_FRAMES, start_timeout=FOLLOWUP_START_SECONDS)
+    assert audio.size == (quiet + 4 + SILENCE_FRAMES) * FRAME_SAMPLES
+    assert FOLLOWUP_START_SECONDS > START_TIMEOUT_SECONDS
+
+
+def test_followup_collect_silence_is_empty():
+    from haru_voice.recorder import FOLLOWUP_START_SECONDS
+
+    live = [frame(0.0)] * (FOLLOWUP_START_SECONDS * 1000 // FRAME_MS + 10)
+    assert collect([], feeder(live), WAKE_MIN_VOICED_FRAMES, start_timeout=FOLLOWUP_START_SECONDS).size == 0
+
+
+def test_recorder_followup_record_needs_voiced_run_and_waits_longer(monkeypatch):
+    from haru_voice import recorder as R
+
+    rec = R.Recorder()
+
+    class Active:
+        active = True
+
+    rec._stream = Active()
+    for f in [frame(0.2)] * 20:
+        rec._buffer.push(f)
+    it = iter([frame(0.3)] * 5 + [frame(0.0)] * 25)
+    monkeypatch.setattr(rec._buffer, "next", lambda timeout: next(it, None))
+    calls = []
+    real_collect = R.collect
+
+    def spy(pre, nxt, min_voiced_frames=1, keep_on_timeout=False, start_timeout=R.START_TIMEOUT_SECONDS):
+        calls.append((len(pre), min_voiced_frames, keep_on_timeout, start_timeout))
+        return real_collect(pre, nxt, min_voiced_frames, keep_on_timeout, start_timeout)
+
+    monkeypatch.setattr(R, "collect", spy)
+    rec.record(followup=True)
+    assert calls == [(R.HOTKEY_PREROLL_FRAMES, 3, False, R.FOLLOWUP_START_SECONDS)]

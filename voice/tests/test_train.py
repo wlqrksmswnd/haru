@@ -337,3 +337,37 @@ def test_train_weights_favor_negatives():
     w = train_weights(y)
     assert np.all(w[y == 1] == 1.0)
     assert np.all(w[y == 0] == NEG_WEIGHT) and NEG_WEIGHT > 1
+
+
+# --- 시험용 녹음 세트 (bench) ---
+
+
+def test_bench_phrases_kinds():
+    from haru_voice.train.bench_asr import bench_kind
+    from haru_voice.train.phrases import BENCH_PHRASES
+
+    assert len(BENCH_PHRASES) == 63
+    assert len(set(BENCH_PHRASES)) == 63
+    kinds = [bench_kind(p) for p in BENCH_PHRASES]
+    assert (kinds.count("short"), kinds.count("command"), kinds.count("breath")) == (14, 29, 20)
+
+
+def test_run_bench_saves_numbered_files(tmp_path):
+    from haru_voice.train import record as R
+
+    R.run_bench(data_dir=tmp_path, record=lambda s: np.zeros(1600, dtype=np.float32), ask=lambda _: "")
+    names = sorted(p.name for p in (tmp_path / "bench").iterdir())
+    assert names[0] == "001.wav" and names[-1] == "063.wav" and len(names) == 63
+    before = {p.name: p.stat().st_size for p in (tmp_path / "bench").iterdir()}
+    asked = []
+    R.run_bench(data_dir=tmp_path, record=lambda s: np.zeros(3200, dtype=np.float32), ask=asked.append, only=[5])
+    after = {p.name: p.stat().st_size for p in (tmp_path / "bench").iterdir()}
+    assert [n for n in after if after[n] != before[n]] == ["005.wav"]
+    assert len(asked) == 1
+
+
+def test_run_bench_rejects_bad_number(tmp_path):
+    from haru_voice.train import record as R
+
+    with pytest.raises(ValueError):
+        R.run_bench(data_dir=tmp_path, record=lambda s: np.zeros(1600, dtype=np.float32), ask=lambda _: "", only=[64])

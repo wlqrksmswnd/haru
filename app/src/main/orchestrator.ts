@@ -18,7 +18,7 @@ import type { Candidate } from './learn/candidates'
 
 export type HaruState = 'idle' | 'listening' | 'working'
 export type AliasKind = 'app' | 'project'
-export type SpeechSource = 'hotkey' | 'wake'
+export type SpeechSource = 'hotkey' | 'wake' | 'followup'
 
 /** Phrase learning (phase 3-3): learned templates, candidate cards and the local history. */
 export type Learning = {
@@ -48,6 +48,8 @@ export type Deps = {
   /** Without it nothing is learned or recorded. */
   learning?: Learning
   learnAlias: (kind: AliasKind, spoken: string, target: string) => void
+  /** The one known app/project name close to a misspelled one (fuzzyName.guessName), or null. */
+  guessName?: (kind: 'app' | 'project', spoken: string) => Promise<string | null>
   copy: (text: string) => void
   openUrl: (url: string) => void
   /** Brings the Claude app window to the front (a Claude Code notice was clicked). */
@@ -188,6 +190,11 @@ export class Orchestrator {
     this.scheduleAtExpiry()
   }
 
+  /** The card waiting for an answer (same object until it changes), or null. For follow-up listening. */
+  get waitingCard(): object | null {
+    return this.isFree() ? null : this.pending
+  }
+
   private isFree(): boolean {
     return !this.pending || this.now() - this.pending.at >= CONFIRM_TTL_MS
   }
@@ -214,11 +221,13 @@ export class Orchestrator {
 
   /**
    * `ai: false` for speech that may be a false wake: rules and learned phrases only, never an
-   * AI call or a candidate card. `source` is only recorded in the history.
+   * AI call or a candidate card. `aiOnNameMiss` lifts that for one case: the rules read a
+   * command and only its app/project name missed (name guess and AI may help, no card).
+   * `source` is only recorded in the history.
    */
   async handleTranscript(
     text: string,
-    opts: { ai?: boolean; source?: SpeechSource } = {}
+    opts: { ai?: boolean; aiOnNameMiss?: boolean; source?: SpeechSource } = {}
   ): Promise<void> {
     if (text.trim() === '') {
       this.notify(bubble('잘 못 들었어요'))
@@ -254,7 +263,7 @@ export class Orchestrator {
     }
     this.pending = null // a new command cancels any pending confirmation
     const allowAsk = opts.ai !== false
-    const ai = allowAsk ? this.deps.ai : undefined
+    let ai = allowAsk ? this.deps.ai : undefined
     const u: Utterance = { text, source, recorded: false }
     await this.guarded(async () => {
       let miss: ToolOutcome | null = null
@@ -263,6 +272,25 @@ export class Orchestrator {
         if (!isMiss(o)) {
           this.log(u, 'rule', resultOf(o), intent)
           return this.show(o)
+        }
+        // "패스믹스 열어줘": the rules read "열어" as an app, but it may be a project
+        if (intent.kind === 'launchApp' && /열어/.test(text)) {
+          const asProject: ExecIntent = { kind: 'openProject', project: intent.app }
+          const p = await this.run(asProject)
+          if (!isMiss(p)) {
+            this.log(u, 'rule', resultOf(p), asProject)
+            return this.show(p)
+          }
+        }
+        // Whisper may have misspelled the name: try the one close known name (never for speech
+        // without the wake word, which may be a video, unless aiOnNameMiss)
+        const nameHelp = allowAsk || opts.aiOnNameMiss === true
+        if (nameHelp) ai = this.deps.ai
+        const guessed = nameHelp ? await this.withGuessedName(intent) : null
+        if (guessed) {
+          this.log(u, 'rule', resultOf(guessed.outcome), guessed.intent)
+          // "아니, ○○" fixes a wrong guess and teaches the misheard name (as for an AI answer)
+          return this.showCorrectable(guessed.outcome, guessed.kind, guessed.spoken)
         }
         miss = o // a learned phrase or the AI may know the name the rules could not find
       }
@@ -273,6 +301,39 @@ export class Orchestrator {
       if (allowAsk && (await this.offerCandidates(u))) return
       this.showUnknown(u, miss)
     }, u)
+  }
+
+  /**
+   * Runs `intent` again with the one known name close to the app/project name that missed.
+   * Null when there is no guess or the guess misses too.
+   */
+  private async withGuessedName(
+    intent: ExecIntent
+  ): Promise<{
+    intent: ExecIntent
+    outcome: ToolOutcome
+    kind: AliasKind
+    spoken: string
+  } | null> {
+    const guess = this.deps.guessName
+    if (!guess) return null
+    let retry: ExecIntent | null = null
+    let kind: AliasKind = 'app'
+    let spoken = ''
+    let name = ''
+    if (intent.kind === 'launchApp') {
+      const g = await guess('app', intent.app)
+      if (g) [retry, spoken, name] = [{ ...intent, app: g }, intent.app, g]
+    } else if ('project' in intent && typeof intent.project === 'string') {
+      const g = await guess('project', intent.project)
+      kind = 'project'
+      if (g) [retry, spoken, name] = [{ ...intent, project: g } as ExecIntent, intent.project, g]
+    }
+    if (!retry) return null
+    const o = await this.run(retry)
+    if (isMiss(o)) return null
+    const outcome = withNote(o, `'${name}'${euro(name)} 알아들었어요`)
+    return { intent: retry, outcome, kind, spoken }
   }
 
   /** Neither rules nor anyone else understood: the miss message, or "아직 모르는 명령이에요". */

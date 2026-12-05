@@ -2,7 +2,8 @@ import { spawn } from 'node:child_process'
 import { createInterface } from 'node:readline'
 import { join } from 'node:path'
 
-export type TranscriptSource = 'hotkey' | 'wake'
+/** followup: the short listen after a card that waits for an answer (no wake word needed). */
+export type TranscriptSource = 'hotkey' | 'wake' | 'followup'
 export type WakeState = 'on' | 'off' | 'unavailable'
 export type WakeSettings = { enabled: boolean; threshold: number }
 
@@ -42,7 +43,7 @@ function parseEvent(line: string): VoiceEvent | null {
       return { type: 'listening' }
     case 'transcript':
       return typeof o.text === 'string'
-        ? { type: 'transcript', text: o.text, source: o.source === 'wake' ? 'wake' : 'hotkey' }
+        ? { type: 'transcript', text: o.text, source: o.source === 'wake' || o.source === 'followup' ? o.source : 'hotkey' }
         : null
     case 'wake':
       return typeof o.score === 'number' && Number.isFinite(o.score)
@@ -69,7 +70,11 @@ export class VoiceClient {
   private givenUp = false
   /** A recording is under way (listen sent, or wake heard) and its transcript/error has not come back yet. */
   private busy = false
+  /** The recording under way is a follow-up; a hotkey press makes it a hotkey one ('takenOver'). */
+  private following: 'no' | 'yes' | 'takenOver' = 'no'
   private wake: WakeState = 'off'
+  /** Last hint words given; sent on every ready so a restarted process gets them too. */
+  private hints: string[] | null = null
 
   constructor(
     private readonly start: () => ProcLike,
@@ -97,12 +102,44 @@ export class VoiceClient {
     if (this.ready) this.sendWake(s)
   }
 
-  /** Starts one recording. False (and nothing sent) when not ready or already recording. */
+  /**
+   * Whisper hint words. Sent now if ready, else on the next ready (and again after a restart).
+   * Returns false, sending nothing, when the list is the same as last time.
+   */
+  setHints(words: string[]): boolean {
+    if (this.hints && JSON.stringify(this.hints) === JSON.stringify(words)) return false
+    this.hints = [...words]
+    if (this.ready) this.sendHints()
+    return true
+  }
+
+  /**
+   * Starts one recording. False (and nothing sent) when not ready or already recording, except
+   * during a follow-up: that recording becomes this hotkey one (its transcript says hotkey).
+   */
   listen(): boolean {
+    if (this.following === 'yes') {
+      this.following = 'takenOver'
+      return true
+    }
     if (!this.ready || !this.proc || this.busy) return false
     this.busy = true
     this.proc.write('{"cmd":"listen"}\n')
     return true
+  }
+
+  /** Starts a follow-up recording (an answer to a card, no wake word). Refused like listen(). */
+  followUp(): boolean {
+    if (!this.ready || !this.proc || this.busy) return false
+    this.busy = true
+    this.following = 'yes'
+    this.proc.write('{"cmd":"listen","followup":true}\n')
+    return true
+  }
+
+  /** A follow-up recording is under way and no hotkey took it over. */
+  get isFollowingUp(): boolean {
+    return this.following === 'yes'
   }
 
   /** Manual restart (tray): forget recent crashes and start a fresh process. */
@@ -121,6 +158,7 @@ export class VoiceClient {
     this.disposed = true
     this.ready = false
     this.busy = false
+    this.following = 'no'
     const p = this.proc
     this.proc = null
     if (!p) return
@@ -132,6 +170,10 @@ export class VoiceClient {
     p.kill()
   }
 
+  private sendHints(): void {
+    if (this.hints) this.proc?.write(`${JSON.stringify({ cmd: 'hints', words: this.hints })}\n`)
+  }
+
   private sendWake(s: WakeSettings): void {
     this.proc?.write(`${JSON.stringify({ cmd: 'wake', enabled: s.enabled, threshold: s.threshold })}\n`)
   }
@@ -141,6 +183,7 @@ export class VoiceClient {
     this.proc = p
     this.ready = false
     this.busy = false
+    this.following = 'no'
     this.wake = 'off'
     p.onLine((line) => {
       if (this.proc !== p) return
@@ -150,11 +193,19 @@ export class VoiceClient {
         this.ready = true
         const w = this.opts.wakeSettings?.()
         if (w) this.sendWake(w)
+        this.sendHints()
       }
       if (ev.type === 'wake' || ev.type === 'listening') this.busy = true
-      if (ev.type === 'transcript' || ev.type === 'error') this.busy = false
+      let out = ev
+      if (ev.type === 'transcript' || ev.type === 'error') {
+        if (ev.type === 'transcript' && this.following === 'takenOver') {
+          out = { ...ev, source: 'hotkey' }
+        }
+        this.busy = false
+        this.following = 'no'
+      }
       if (ev.type === 'wakeStatus') this.wake = ev.state
-      this.onEvent(ev)
+      this.onEvent(out)
     })
     p.onExit(() => {
       if (this.proc !== p || this.disposed) return
@@ -168,6 +219,7 @@ export class VoiceClient {
     this.lastCrashAt = now
     this.ready = false
     this.busy = false
+    this.following = 'no'
     this.wake = 'off'
     this.proc = null
     if (recent) {

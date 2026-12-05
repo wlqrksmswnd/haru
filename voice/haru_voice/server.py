@@ -19,6 +19,7 @@ from typing import Callable, Optional, Protocol, TextIO
 import numpy as np
 
 from .recorder import HOTKEY_PREROLL_FRAMES, WAKE_PREROLL_FRAMES
+from .transcriber import clean_hints
 from .wake import SAMPLE_RATE, Rechunker, WakeDetector, WakeGate, save_clip
 
 WAKE_QUEUE_FRAMES = 100  # 감지 스레드가 밀리면 오래된 프레임부터 버린다
@@ -27,13 +28,21 @@ DEFAULT_UNAVAILABLE_REASON = "wake word model not loaded"
 
 
 class Recorder(Protocol):
-    def record(self, preroll_frames: int = HOTKEY_PREROLL_FRAMES, wake: bool = False) -> np.ndarray: ...
+    def record(
+        self, preroll_frames: int = HOTKEY_PREROLL_FRAMES, wake: bool = False, followup: bool = False
+    ) -> np.ndarray: ...
 
 
 class Transcriber(Protocol):
     device: str
 
     def transcribe(self, audio: np.ndarray) -> str: ...
+
+    def set_hints(self, words: list[str]) -> None: ...
+
+
+class ClipSink(Protocol):
+    def save(self, audio: np.ndarray, text: str, source: str, now: float) -> Optional[str]: ...
 
 
 def _log(msg: str) -> None:
@@ -253,9 +262,11 @@ def _read_stdin(stdin: TextIO, jobs: "queue.Queue[tuple]", out: _Output) -> None
             if cmd == "listen":
                 # 녹음 중(단축키·호출어 무관)이면 버린다. 읽는 순간에 판단한다.
                 if out.try_begin_recording():
-                    jobs.put(("listen", None))
+                    jobs.put(("listen", msg.get("followup") is True))
             elif cmd == "wake":
                 jobs.put(("wake_cmd", msg))
+            elif cmd == "hints":
+                jobs.put(("hints", msg.get("words")))  # 녹음 중이면 다음 녹음부터
             else:
                 jobs.put(("emit", {"type": "error", "message": f"unknown cmd: {cmd}"}))
     except Exception as e:
@@ -274,6 +285,7 @@ def run_server(
     transcriber: Transcriber,
     wake: Optional[WakeLoop] = None,
     wake_unavailable_reason: Optional[str] = None,
+    clips: Optional["ClipSink"] = None,
 ) -> None:
     out = _Output(stdout)
     jobs: queue.Queue[tuple] = queue.Queue()
@@ -297,10 +309,15 @@ def run_server(
         try:
             out.emit({"type": "listening"})
             try:
-                text = transcriber.transcribe(recorder.record(preroll_frames=preroll_frames, wake=source == "wake"))
+                audio = recorder.record(
+                    preroll_frames=preroll_frames, wake=source == "wake", followup=source == "followup"
+                )
+                text = transcriber.transcribe(audio)
             except Exception as e:  # 서버는 계속 살아 있어야 한다
                 out.emit({"type": "error", "message": str(e)}, end_recording=True)
                 return
+            if clips is not None and audio.size > 0:
+                clips.save(audio, text, source, time.time())  # 실패해도 예외 없음
             out.emit({"type": "transcript", "text": text, "source": source}, end_recording=True)
         finally:
             if wake is not None:
@@ -327,12 +344,15 @@ def run_server(
             if kind == "shutdown":
                 return
             if kind == "listen":
-                record("hotkey", HOTKEY_PREROLL_FRAMES)
+                # followup: Electron이 확인 카드를 띄운 뒤 호출어 없이 잠깐 듣는 녹음
+                record("followup" if arg else "hotkey", HOTKEY_PREROLL_FRAMES)
             elif kind == "wake":
                 out.emit({"type": "wake", "score": float(arg)})
                 record("wake", WAKE_PREROLL_FRAMES)
             elif kind == "wake_cmd":
                 apply_wake_cmd(arg)
+            elif kind == "hints":
+                transcriber.set_hints(clean_hints(arg))
             elif kind == "emit":
                 out.emit(arg)
     finally:
