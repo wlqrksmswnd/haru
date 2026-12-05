@@ -472,3 +472,84 @@ describe('API schema limits', () => {
     })
   })
 })
+
+describe('Google tools (2026-12-05)', () => {
+  const g: AiContext = { ...ctx, google: { today: '2026-12-05 토요일' } }
+  type T = {
+    name?: string
+    strict?: boolean
+    input_schema?: { properties?: Record<string, unknown>; required?: string[] }
+  }
+  const names = (c: AiContext) => (buildTools(c) as T[]).map((t) => t.name)
+
+  it('only when Google is connected, before web search', () => {
+    expect(names(ctx)).not.toContain('addEvent')
+    const n = names(g)
+    expect(n.slice(-4)).toEqual(['addEvent', 'showSchedule', 'showMail', 'web_search'])
+  })
+
+  it('adds no optional parameter: still 18 across all tools', () => {
+    const many: AiContext = { apps: ['Discord'], projects: ['a', 'b'], descriptions: { a: '설명' }, google: g.google }
+    const optional = (buildTools(many) as T[])
+      .filter((t) => t.strict)
+      .reduce((n, t) => {
+        const props = Object.keys(t.input_schema?.properties ?? {})
+        const req = t.input_schema?.required ?? []
+        return n + props.filter((p) => !req.includes(p)).length
+      }, 0)
+    expect(optional).toBe(18)
+  })
+
+  const parse = (input: Record<string, unknown>, name = 'addEvent') =>
+    parseResponse(msg([toolUse(name, input)], 'tool_use'), g, '말')
+
+  it('addEvent with a checked date and time', () => {
+    expect(parse({ title: '치과', date: '2026-12-18', time: '14:00' })).toEqual({
+      kind: 'intent',
+      intent: { kind: 'addEvent', event: { title: '치과', date: '2026-12-18', time: '14:00' } }
+    })
+    expect(parse({ title: ' 보고서 마감 ', date: '2026-12-10', time: '' })).toEqual({
+      kind: 'intent',
+      intent: { kind: 'addEvent', event: { title: '보고서 마감', date: '2026-12-10', time: '' } }
+    })
+  })
+
+  it.each([
+    [{ title: '치과', date: '2026-02-30', time: '' }],
+    [{ title: '치과', date: '2026-12-18', time: '25:00' }],
+    [{ title: '', date: '2026-12-18', time: '' }],
+    [{ title: '치과', date: '2028-01-01', time: '' }],
+    [{ title: '치과', date: '2025-12-01', time: '' }],
+    [{ title: '치과', date: '12/18', time: '' }]
+  ])('a bad addEvent is never run: %j', (input) => {
+    expect(parse(input)).toEqual({ kind: 'unknown' })
+  })
+
+  it('addEvent without Google in the context is unknown', () => {
+    const r = parseResponse(
+      msg([toolUse('addEvent', { title: '치과', date: '2026-12-18', time: '' })], 'tool_use'),
+      ctx,
+      '말'
+    )
+    expect(r).toEqual({ kind: 'unknown' })
+  })
+
+  it('showSchedule and showMail', () => {
+    expect(parse({ day: 'tomorrow' }, 'showSchedule')).toEqual({
+      kind: 'intent',
+      intent: { kind: 'showSchedule', day: 'tomorrow' }
+    })
+    expect(parse({ day: 'yesterday' }, 'showSchedule')).toEqual({ kind: 'unknown' })
+    expect(parse({}, 'showMail')).toEqual({ kind: 'intent', intent: { kind: 'showMail' } })
+  })
+
+  it('tells the model today’s date in the user message', async () => {
+    const { client, calls } = fakeClient(msg([text('모르겠음')]))
+    await createClaudeInterpreter(() => client).interpret('금요일 치과 잡아줘', g)
+    const messages = calls[0].body.messages as { content: string }[]
+    expect(messages[0].content).toBe('(오늘: 2026-12-05 토요일)\n금요일 치과 잡아줘')
+    const { client: c2, calls: calls2 } = fakeClient(msg([text('모르겠음')]))
+    await createClaudeInterpreter(() => c2).interpret('크롬 켜줘', ctx)
+    expect((calls2[0].body.messages as { content: string }[])[0].content).toBe('크롬 켜줘')
+  })
+})

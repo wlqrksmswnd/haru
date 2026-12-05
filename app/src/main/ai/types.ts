@@ -12,6 +12,8 @@ export type AiContext = {
   projects: string[]
   /** Project name → one-line description (only those that have one). */
   descriptions?: Record<string, string>
+  /** Google is connected: the event/mail tools are offered. today: "2026-12-05 토요일" */
+  google?: { today: string }
 }
 
 export type AiSource = { host: string; url: string }

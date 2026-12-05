@@ -102,6 +102,31 @@ export function buildTools(input: AiContext): Anthropic.Messages.ToolUnion[] {
     tools.push(tool(name, PROJECT_TOOL_TEXT[name], props, 'sure' in props ? ['sure'] : []))
   }
   tools.push(tool('showClaude', 'Claude 데스크톱 앱 창을 앞으로 가져온다.', {}, []))
+  if (input.google) {
+    // Every property required: strict tools allow only 24 optional ones across all tools.
+    tools.push(
+      tool(
+        'addEvent',
+        'Google 캘린더에 일정을 저장한다(사용자에게 확인을 받는다).',
+        {
+          title: {
+            type: 'string',
+            description: '일정 제목. 날짜·시각·"일정 잡아줘" 같은 말은 뺀다.'
+          },
+          date: { type: 'string', description: 'YYYY-MM-DD. 사용자 메시지 첫 줄의 오늘 날짜 기준.' },
+          time: { type: 'string', description: 'HH:MM(24시간). 시각을 말하지 않았으면 빈 문자열.' }
+        },
+        ['title', 'date', 'time']
+      ),
+      tool(
+        'showSchedule',
+        '오늘이나 내일의 Google 캘린더 일정을 보여 준다.',
+        { day: { type: 'string', enum: ['today', 'tomorrow'] } },
+        ['day']
+      ),
+      tool('showMail', 'Gmail 기본 탭의 안 읽은 메일을 보여 준다.', {}, [])
+    )
+  }
   tools.push({ type: WEB_SEARCH_TOOL, name: 'web_search', max_uses: 2 })
   return tools
 }
@@ -116,9 +141,23 @@ export function systemPrompt(): string {
     '5) 답에 실행할 명령어가 있으면 백틱(`…`)으로 감싼다.',
     // PC check: a spoken command once went to web search and came back as an answer card.
     '6) 하루가 할 수 있는 일을 시키는 말이면 웹 검색하지 말고 도구를 호출한다.',
-    `7) 프로젝트 이름 대신 하는 일로 말하면 설명 목록에서 가장 맞는 것을 고르고 sure를 false로 한다. 맞는 것이 없으면 "${UNKNOWN_REPLY}".`
+    `7) 프로젝트 이름 대신 하는 일로 말하면 설명 목록에서 가장 맞는 것을 고르고 sure를 false로 한다. 맞는 것이 없으면 "${UNKNOWN_REPLY}".`,
+    '8) 일정을 넣으라는 말이면 addEvent를 쓴다. 날짜는 메시지 첫 줄의 오늘 날짜를 기준으로 계산한다.'
   ].join('\n')
 }
+
+const DAY_MS = 86_400_000
+/** A real YYYY-MM-DD within a year of today. */
+function isEventDate(v: unknown, today: string): v is string {
+  if (typeof v !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(v)) return false
+  const [y, m, d] = v.split('-').map(Number)
+  const date = new Date(Date.UTC(y, m - 1, d))
+  if (date.getUTCMonth() !== m - 1 || date.getUTCDate() !== d) return false
+  const t = Date.parse(`${today.slice(0, 10)}T00:00:00Z`)
+  return Number.isFinite(t) && Math.abs(date.getTime() - t) <= 366 * DAY_MS
+}
+const isEventTime = (v: unknown): v is string =>
+  v === '' || (typeof v === 'string' && /^([01]\d|2[0-3]):[0-5]\d$/.test(v))
 
 const isPort = (v: unknown): v is number =>
   typeof v === 'number' && Number.isInteger(v) && v >= 1 && v <= 65535
@@ -144,6 +183,18 @@ function toIntent(block: Anthropic.Messages.ToolUseBlock, ctx: AiContext): AiRes
       return { kind: 'intent', intent: { kind: block.name, port: input.port } }
     case 'showClaude':
       return { kind: 'intent', intent: { kind: 'showClaude' } }
+    case 'addEvent': {
+      const title = typeof input.title === 'string' ? input.title.trim().slice(0, 60) : ''
+      if (!ctx.google || title === '') return unknown
+      if (!isEventDate(input.date, ctx.google.today) || !isEventTime(input.time)) return unknown
+      const event = { title, date: input.date, time: input.time }
+      return { kind: 'intent', intent: { kind: 'addEvent', event } }
+    }
+    case 'showSchedule':
+      if (!ctx.google || (input.day !== 'today' && input.day !== 'tomorrow')) return unknown
+      return { kind: 'intent', intent: { kind: 'showSchedule', day: input.day } }
+    case 'showMail':
+      return ctx.google ? { kind: 'intent', intent: { kind: 'showMail' } } : unknown
     default: {
       if (!(PROJECT_TOOLS as readonly string[]).includes(block.name)) return unknown
       const kind = block.name as ProjectTool
@@ -233,7 +284,9 @@ export function createClaudeInterpreter(make: () => Pick<Anthropic, 'messages'>)
       const system: Anthropic.Messages.TextBlockParam[] = [
         { type: 'text', text: systemPrompt(), cache_control: { type: 'ephemeral', ttl: '1h' } }
       ]
-      const messages: Anthropic.MessageParam[] = [{ role: 'user', content: text }]
+      // The date goes in the user turn, not the system prompt, so the cached prefix stays valid.
+      const content = ctx.google ? `(오늘: ${ctx.google.today})\n${text}` : text
+      const messages: Anthropic.MessageParam[] = [{ role: 'user', content }]
       try {
         for (let attempt = 0; attempt < 2; attempt++) {
           const started = Date.now()
