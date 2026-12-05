@@ -39,7 +39,8 @@ class FakeChild implements ChildLike {
 function setup(
   parts: Part[],
   approved: string[] = [],
-  execResult: Parameters<typeof fakeExec>[0] = {}
+  execResult: Parameters<typeof fakeExec>[0] = {},
+  summarize?: (lines: string[]) => Promise<string | null>
 ) {
   const children: FakeChild[] = []
   const spawned: { cmd: string; cwd: string; env?: Record<string, string> }[] = []
@@ -60,7 +61,8 @@ function setup(
     memory,
     (p) => notes.push(p),
     () => parts,
-    (fn, ms) => void timers.push({ fn, ms })
+    (fn, ms) => void timers.push({ fn, ms }),
+    summarize
   )
   return { runner, children, spawned, exec, mem, notes, timers }
 }
@@ -364,4 +366,47 @@ test('a timeout whose kill fails says so and keeps tracking the run', async () =
   children[0].exit(1)
   expect(notes).toHaveLength(2)
   expect(notes[1].kind).toBe('card')
+})
+
+test('a failure gets the AI summary as the first row, from the failed part only', async () => {
+  const got: string[][] = []
+  const summarize = async (lines: string[]): Promise<string | null> => {
+    got.push(lines)
+    return 'foo 테스트에서 값이 다름'
+  }
+  const { runner, children, notes } = setup([app, voice], ['app> npm run test'], {}, summarize)
+  void confirmOf(runner.run(project, 'test')).choices![2]()
+  children[0].emit('ok line', '      Tests  3 passed (3)')
+  children[0].exit(0)
+  children[1].emit('FAILED tests/test_x.py::test_foo', '1 failed in 0.1s')
+  children[1].exit(1)
+  await vi.waitFor(() => expect(notes).toHaveLength(1))
+  expect(got).toEqual([['FAILED tests/test_x.py::test_foo', '1 failed in 0.1s']])
+  const card = notes[0]
+  if (card.kind !== 'card') throw new Error('expected card')
+  expect(card.rows![0]).toEqual({ label: 'AI', value: 'foo 테스트에서 값이 다름' })
+  expect(card.rows![1]).toEqual({ label: 'app', value: '통과 (3개)' })
+})
+
+test('no AI row when the summary is null or fails', async () => {
+  for (const summarize of [async () => null, () => Promise.reject(new Error('x'))]) {
+    const { runner, children, notes } = setup([app], ['app> npm run test'], {}, summarize)
+    runner.run(project, 'test')
+    children[0].emit(' FAIL  tests/a.test.ts > adds', '      Tests  1 failed (1)')
+    children[0].exit(1)
+    await vi.waitFor(() => expect(notes).toHaveLength(1))
+    const card = notes[0]
+    if (card.kind !== 'card') throw new Error('expected card')
+    expect(card.rows!.some((r) => r.label === 'AI')).toBe(false)
+    expect(card.rows![0]).toEqual({ label: 'app', value: '실패 1개' })
+  }
+})
+
+test('a pass does not ask for a summary', () => {
+  const summarize = vi.fn(async () => 'x')
+  const { runner, children, notes } = setup([app], ['app> npm run test'], {}, summarize)
+  runner.run(project, 'test')
+  children[0].exit(0)
+  expect(notes).toHaveLength(1)
+  expect(summarize).not.toHaveBeenCalled()
 })

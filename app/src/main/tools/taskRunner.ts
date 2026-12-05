@@ -46,7 +46,8 @@ export function taskCommand(part: Part, kind: TaskKind): string | null {
 
 type Target = { part: Part; cmd: string }
 const keyOf = (t: Target): string => `${t.part.label}> ${t.cmd}`
-type PartResult = TaskResult & { label: string; startFailed?: true }
+/** `lines`: what the part printed, for the AI failure summary. */
+type PartResult = TaskResult & { label: string; lines: string[]; startFailed?: true }
 
 /** One build/test run of a project: its parts one after another. */
 /** `currentExited`: the current part's process has ended (also while Haru was stopping it). */
@@ -64,7 +65,9 @@ export class TaskRunner {
     private readonly notify: (p: Presentation) => void,
     private readonly findPartsFn: (p: Project) => Part[] = findParts,
     private readonly schedule: (fn: () => void, ms: number) => void = (fn, ms) =>
-      void setTimeout(fn, ms)
+      void setTimeout(fn, ms),
+    /** One-line AI summary of a failure's output; null (or a rejection) means none. */
+    private readonly summarize?: (lines: string[]) => Promise<string | null>
   ) {}
 
   /**
@@ -212,7 +215,15 @@ export class TaskRunner {
     const finish = (): void => {
       if (!isCurrent()) return
       this.running.delete(project.path)
-      this.notify(this.summary(project, kind, results))
+      const failed = results.filter((r) => !r.ok && !r.startFailed)
+      if (failed.length === 0 || !this.summarize) {
+        this.notify(this.summary(project, kind, results))
+        return
+      }
+      // The result is told even if a new run of the project starts while the AI answers.
+      void this.summarize(failed.flatMap((r) => r.lines))
+        .catch(() => null)
+        .then((ai) => this.notify(this.summary(project, kind, results, ai)))
     }
     const next = (i: number): void => {
       if (!isCurrent()) return
@@ -221,7 +232,7 @@ export class TaskRunner {
       push(`> ${t.part.label}: ${t.cmd}`)
       const child = this.spawnFn(UTF8_CONSOLE + t.cmd, t.part.dir, TASK_ENV)
       if (child.pid === undefined) {
-        results.push({ label: t.part.label, ok: false, failures: [], startFailed: true })
+        results.push({ label: t.part.label, ok: false, failures: [], lines: [], startFailed: true })
         return next(i + 1)
       }
       run.current = child
@@ -236,7 +247,7 @@ export class TaskRunner {
         if (run.current === child) run.currentExited = true
         if (!isCurrent()) return // stopped or timed out: already told
         const r = kind === 'test' ? readTestResult(lines, code) : readBuildResult(lines, code)
-        results.push({ ...r, label: t.part.label })
+        results.push({ ...r, label: t.part.label, lines })
         next(i + 1)
       })
     }
@@ -268,7 +279,12 @@ export class TaskRunner {
     return kind === 'test' ? `${labels} 테스트 돌리는 중이에요` : `${labels} 빌드하는 중이에요`
   }
 
-  private summary(project: Project, kind: TaskKind, results: PartResult[]): Presentation {
+  private summary(
+    project: Project,
+    kind: TaskKind,
+    results: PartResult[],
+    ai: string | null = null
+  ): Presentation {
     const word = WORD[kind]
     const passWord = kind === 'test' ? '통과' : '성공'
     const count = (r: PartResult): string => (r.count !== undefined ? ` (${r.count}개)` : '')
@@ -289,7 +305,12 @@ export class TaskRunner {
     return {
       kind: 'card',
       title: `${project.name} ${word} 실패`,
-      rows: [...rows, ...failures.map((value) => ({ label: '', value })), LOG_HINT],
+      rows: [
+        ...(ai ? [{ label: 'AI', value: ai }] : []),
+        ...rows,
+        ...failures.map((value) => ({ label: '', value })),
+        LOG_HINT
+      ],
       holdMs: HOLD_MS
     }
   }

@@ -1,0 +1,70 @@
+import Anthropic from '@anthropic-ai/sdk'
+import { AI_TIMEOUT_MS, MODEL } from './claudeInterpreter'
+
+/** One short call: system text + user text → one block of text, or null. Never throws. */
+export type AskText = (system: string, user: string, maxTokens: number) => Promise<string | null>
+
+/** `onNoKey` runs on every call that finds no usable key (no client, 401, no credentials). */
+export function createAskText(
+  make: () => Pick<Anthropic, 'messages'>,
+  onNoKey?: () => void
+): AskText {
+  let client: Pick<Anthropic, 'messages'> | null = null
+  return async (system, user, maxTokens) => {
+    try {
+      client ??= make()
+    } catch {
+      onNoKey?.()
+      return null
+    }
+    try {
+      const msg = await client.messages.create(
+        {
+          model: MODEL,
+          max_tokens: maxTokens,
+          output_config: { effort: 'low' },
+          system,
+          messages: [{ role: 'user', content: user }]
+        },
+        { timeout: AI_TIMEOUT_MS, maxRetries: 0 }
+      )
+      if (msg.stop_reason === 'refusal') return null
+      const text = msg.content
+        .filter((b): b is Anthropic.Messages.TextBlock => b.type === 'text')
+        .map((b) => b.text)
+        .join('')
+        .trim()
+      return text === '' ? null : text
+    } catch (e) {
+      if (e instanceof Anthropic.AuthenticationError || e instanceof Anthropic.CredentialsError) {
+        onNoKey?.()
+      } else {
+        console.error('[haru] ai one-shot failed:', e instanceof Error ? e.message : e)
+      }
+      return null
+    }
+  }
+}
+
+const QUOTES = /^["'“”‘’]+|["'“”‘’]+$/g
+
+/** The first non-empty line, without surrounding quotes, cut to `max` characters; null if none. */
+export function firstLine(text: string, max: number): string | null {
+  for (const raw of text.split(/\r?\n/)) {
+    const line = raw.trim().replace(QUOTES, '').trim()
+    if (line !== '') return [...line].slice(0, max).join('')
+  }
+  return null
+}
+
+const FAILURE_SYSTEM =
+  "개발자가 돌린 테스트·빌드가 실패했다. 아래 에러 줄을 보고 무엇이 왜 실패했는지 한국어 한 줄(40자 안팎)로만 말한다. 추측이면 '~인 듯'으로 끝낸다."
+const FAILURE_MAX_LINES = 40
+const FAILURE_MAX_CHARS = 3000
+
+/** Only the error lines go out: the last 40 lines (where runners print errors and totals). */
+export async function summarizeFailure(ask: AskText, lines: string[]): Promise<string | null> {
+  const user = lines.slice(-FAILURE_MAX_LINES).join('\n').slice(-FAILURE_MAX_CHARS)
+  const answer = await ask(FAILURE_SYSTEM, user, 150)
+  return answer === null ? null : firstLine(answer, 80)
+}

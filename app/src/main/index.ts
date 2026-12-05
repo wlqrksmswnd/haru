@@ -18,6 +18,7 @@ import { electronApp, optimizer } from '@electron-toolkit/utils'
 import Anthropic from '@anthropic-ai/sdk'
 import icon from '../../resources/icon.png?asset'
 import { createClaudeInterpreter } from './ai/claudeInterpreter'
+import { createAskText, summarizeFailure } from './ai/oneShot'
 import type { AiContext } from './ai/types'
 import { matchIntent } from './commands/matcher'
 import { HOLD_MS, isActionId, type Presentation } from './commands/types'
@@ -279,6 +280,8 @@ function start(): void {
   // SDK default credentials (ANTHROPIC_API_KEY, or an `ant auth login` profile). Never stored
   // by Haru. A constructor that finds no key throws, which the interpreter reports as noKey.
   const interpreter = createClaudeInterpreter(() => new Anthropic())
+  // Short one-off calls (failure summaries). Only the error lines are sent.
+  const askText = createAskText(() => new Anthropic())
   // Phrase learning: templates in memory.json, the history next to it (this PC only).
   const phrases = new PhraseBook(memory)
   const history = new HistoryLog(path.join(app.getPath('userData'), 'history.jsonl'))
@@ -343,7 +346,15 @@ function start(): void {
     projects: listProjects(config.get().projectRoots)
   })
   // Results come unasked, possibly while a confirm card waits: they wait for it (notifyWhenFree).
-  const taskRunner = new TaskRunner(realSpawner, exec, memory, notifyWhenFree)
+  const taskRunner = new TaskRunner(
+    realSpawner,
+    exec,
+    memory,
+    notifyWhenFree,
+    undefined,
+    undefined,
+    (lines) => summarizeFailure(askText, lines)
+  )
   tasks = taskRunner
   const orch = new Orchestrator({
     match: matchIntent,
