@@ -43,6 +43,17 @@ export type Memory = {
   learnedPhrases: Record<string, LearnedPhrase>
   /** projectPath -> one-line description and the README/package.json mtime it was made from. */
   projectDescriptions: Record<string, { text: string | null; mtime: number }>
+  /**
+   * Google, when connected (the token itself is in google-token.bin, encrypted): the account,
+   * mail ids already looked at (null until the first check), reminders already shown
+   * (key -> when) and the last day the to-do digest was shown.
+   */
+  google: {
+    email: string
+    seenMail: string[] | null
+    firedReminders: Record<string, number>
+    todoDigestDate: string | null
+  } | null
 }
 
 export const DEFAULT_MEMORY: Memory = {
@@ -53,7 +64,8 @@ export const DEFAULT_MEMORY: Memory = {
   projectAliases: {},
   claudeNotify: null,
   learnedPhrases: {},
-  projectDescriptions: {}
+  projectDescriptions: {},
+  google: null
 }
 
 export class JsonStore<T extends object> {
