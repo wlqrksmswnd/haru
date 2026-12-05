@@ -155,4 +155,9 @@ describe('describeProject', () => {
     expect(sent).toContain('섞기')
     expect(sent).not.toMatch(/[A-Za-z]:\\/)
   })
+
+  it('a failed AI call → undefined (try again next start), not null', async () => {
+    const src = { readme: ['Path Mix'], mtime: 1 }
+    expect(await describeProject(async () => null, src)).toBeUndefined()
+  })
 })

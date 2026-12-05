@@ -64,6 +64,18 @@ test('a null description is saved and not asked again', async () => {
   expect(g.asked).toEqual([])
 })
 
+test('a failed description (undefined) is not saved, and the next project still goes', async () => {
+  const f = fakes({ [a.path]: 1, [b.path]: 2 })
+  const describe = async (src: ProjectSource) =>
+    src.readme[0] === a.path ? undefined : f.describe(src)
+  expect(await refreshDescriptions([a, b], memory, describe, f.read)).toBe(1)
+  expect(memory.get().projectDescriptions[a.path]).toBeUndefined()
+  expect(memory.get().projectDescriptions[b.path]).toEqual({ text: `${b.path} 설명`, mtime: 2 })
+  const g = fakes({ [a.path]: 1, [b.path]: 2 })
+  await refreshDescriptions([a, b], memory, g.describe, g.read)
+  expect(g.asked).toEqual([a.path]) // retried on the next start
+})
+
 test('no key after the first call: nothing saved, nothing more asked', async () => {
   const f = fakes({ [a.path]: 1, [b.path]: 2 }, () => null)
   let missing = false

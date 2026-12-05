@@ -73,8 +73,15 @@ export async function summarizeFailure(ask: AskText, lines: string[]): Promise<s
 const DESCRIBE_SYSTEM =
   "개발자의 프로젝트 README 앞부분과 package.json 정보를 보고, 이 프로젝트가 무엇인지 한국어 한 줄(25자 안팎, 명사로 끝남, 예: '유튜브 플레이리스트 섞는 웹앱')로만 답한다."
 
-/** Without README text the package description is used as is (no AI). Paths are never sent. */
-export async function describeProject(ask: AskText, src: ProjectSource): Promise<string | null> {
+/**
+ * Without README text the package description is used as is (no AI); null = nothing to say.
+ * undefined = the AI call failed (network, timeout, no key): not saved, tried again next start.
+ * Paths are never sent.
+ */
+export async function describeProject(
+  ask: AskText,
+  src: ProjectSource
+): Promise<string | null | undefined> {
   if (src.readme.length === 0) return src.description ?? null
   const user = [
     'README:',
@@ -83,5 +90,5 @@ export async function describeProject(ask: AskText, src: ProjectSource): Promise
     ...(src.description ? [`package.json description: ${src.description}`] : [])
   ].join('\n')
   const answer = await ask(DESCRIBE_SYSTEM, user, 100)
-  return answer === null ? null : firstLine(answer, 60)
+  return answer === null ? undefined : firstLine(answer, 60)
 }

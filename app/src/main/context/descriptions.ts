@@ -5,13 +5,14 @@ import type { JsonStore, Memory } from '../store/jsonStore'
 /**
  * Describes the projects that are new or whose README / package.json changed since (by mtime),
  * one after another, saving each. Stops quietly once `keyMissing()` says there is no key; the
- * project being described then is not saved, so the next start tries again. Returns how many
- * were saved.
+ * project being described then is not saved, so the next start tries again. `describe` gives
+ * undefined when its AI call failed: that project is not saved either (retried next start).
+ * Returns how many were saved.
  */
 export async function refreshDescriptions(
   projects: Project[],
   memory: JsonStore<Memory>,
-  describe: (src: ProjectSource) => Promise<string | null>,
+  describe: (src: ProjectSource) => Promise<string | null | undefined>,
   read: (dir: string) => ProjectSource = readProjectSource,
   keyMissing: () => boolean = () => false
 ): Promise<number> {
@@ -23,6 +24,7 @@ export async function refreshDescriptions(
     if (known && known.mtime === src.mtime) continue
     const text = await describe(src)
     if (keyMissing()) break
+    if (text === undefined) continue
     memory.update((m) => {
       m.projectDescriptions[p.path] = { text, mtime: src.mtime }
     })
