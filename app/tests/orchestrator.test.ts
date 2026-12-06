@@ -1793,3 +1793,35 @@ test('notifyWhenFree: a priority notice replaces a plain waiting one', async () 
   runTimers()
   expect(presented.slice(1)).toEqual([bubble('취소했어요'), code])
 })
+
+test('markGame remembers the program in front', async () => {
+  const mark = vi.fn((game: boolean) => (game ? 'hades' : 'tool'))
+  const { presented, orch } = setup({ games: { mark, mode: vi.fn() } }, { kind: 'markGame', game: true })
+  await orch.handleTranscript('이것도 게임이야')
+  expect(mark).toHaveBeenCalledWith(true)
+  expect(presented[0]).toEqual(bubble('게임으로 기억할게요: hades'))
+})
+
+test('markGame false, and an unknown window', async () => {
+  const mark = vi.fn((): string | null => 'tool')
+  const { presented, orch, deps } = setup({ games: { mark, mode: vi.fn() } }, { kind: 'markGame', game: false })
+  await orch.handleTranscript('이건 게임 아니야')
+  expect(presented[0]).toEqual(bubble('게임이 아닌 걸로 기억할게요: tool'))
+  mark.mockReturnValueOnce(null)
+  await orch.handleTranscript('이건 게임 아니야')
+  expect(presented[1]).toEqual(bubble('어떤 프로그램인지 모르겠어요'))
+  expect(deps.match).toHaveBeenCalledTimes(2)
+})
+
+test('gameMode by voice goes to the same switch as the menu', async () => {
+  const mode = vi.fn()
+  const { orch } = setup({ games: { mark: vi.fn(() => null), mode } }, { kind: 'gameMode', on: true })
+  await orch.handleTranscript('게임 모드 켜줘')
+  expect(mode).toHaveBeenCalledWith(true)
+})
+
+test('game phrases without games deps say so', async () => {
+  const { presented, orch } = setup({}, { kind: 'markGame', game: true })
+  await orch.handleTranscript('이것도 게임이야')
+  expect(presented[0]).toEqual(bubble('게임 모드를 쓸 수 없어요'))
+})

@@ -6,6 +6,9 @@ import {
   DEFAULT_CONFIG,
   DEFAULT_MEMORY,
   clampThreshold,
+  clampOpacity,
+  clampSize,
+  migrateHotkeys,
   JsonStore,
   type Config
 } from '../../src/main/store/jsonStore'
@@ -29,7 +32,8 @@ test('returns defaults for missing file', () => {
     claudeNotify: null,
     learnedPhrases: {},
     projectDescriptions: {},
-    google: null
+    google: null,
+    games: { include: [], exclude: [] }
   })
 })
 
@@ -97,7 +101,8 @@ test('update persists immediately, creating parent dir, and reloads', () => {
     claudeNotify: null,
     learnedPhrases: {},
     projectDescriptions: {},
-    google: null
+    google: null,
+    games: { include: [], exclude: [] }
   })
   expect(fs.existsSync(f + '.tmp')).toBe(false)
 })
@@ -121,7 +126,10 @@ test('loaded values are merged over defaults so new keys get defaults', () => {
 
 test('DEFAULT_CONFIG basics', () => {
   const c = DEFAULT_CONFIG('C:/Users/me')
-  expect(c.hotkey).toBe('F8')
+  expect(c.hotkey).toBe('F7')
+  expect(c.hideHotkey).toBe('F8')
+  expect(c.characterSize).toBe(140)
+  expect(c.characterOpacity).toBe(1)
   expect(Array.isArray(c.shortcutDirs)).toBe(true)
 })
 
@@ -156,4 +164,35 @@ test('memory defaults include learnedPhrases (old file without the key)', () => 
   const m = new JsonStore(f, DEFAULT_MEMORY).get()
   expect(m.learnedPhrases).toEqual({})
   expect(m.appAliases).toEqual({ 디코: 'Discord' })
+})
+
+test('migrateHotkeys: the old default F8 listen key moves to F7 (F8 now hides Haru)', () => {
+  const c = { ...DEFAULT_CONFIG('C:/Users/me'), hotkey: 'F8' }
+  migrateHotkeys(c)
+  expect(c.hotkey).toBe('F7')
+  const custom = { ...DEFAULT_CONFIG('C:/Users/me'), hotkey: 'Alt+H' }
+  migrateHotkeys(custom)
+  expect(custom.hotkey).toBe('Alt+H')
+  const otherHide = { ...DEFAULT_CONFIG('C:/Users/me'), hotkey: 'F8', hideHotkey: 'F9' }
+  migrateHotkeys(otherHide)
+  expect(otherHide.hotkey).toBe('F8')
+})
+
+test('old config.json without the new keys gets them', () => {
+  const f = path.join(dir, 'c.json')
+  fs.writeFileSync(f, JSON.stringify({ hotkey: 'F8' }))
+  const c: Config = new JsonStore(f, DEFAULT_CONFIG('C:/Users/me')).get()
+  expect(c.hideHotkey).toBe('F8')
+  expect(c.characterSize).toBe(140)
+})
+
+test('clampSize and clampOpacity', () => {
+  expect(clampSize('x')).toBe(140)
+  expect(clampSize(10)).toBe(80)
+  expect(clampSize(999)).toBe(240)
+  expect(clampSize(180)).toBe(180)
+  expect(clampOpacity(undefined)).toBe(1)
+  expect(clampOpacity(0)).toBe(0.2)
+  expect(clampOpacity(0.6)).toBe(0.6)
+  expect(clampOpacity(3)).toBe(1)
 })

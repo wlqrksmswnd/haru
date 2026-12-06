@@ -1,5 +1,5 @@
 import type { ActionId, Presentation } from '../main/commands/types'
-import type { Side } from '../main/overlay'
+import type { Look, Side } from '../main/overlay'
 
 declare global {
   interface Window {
@@ -9,7 +9,13 @@ declare global {
       onCharacter(cb: (url: string) => void): void
       /** Which way panels open from the character; changes after the character is dragged. */
       onSide(cb: (s: Side) => void): void
+      /** Character size (px), opacity (0.2..1) and game-mode grey. */
+      onLook(cb: (l: Look) => void): void
       drag(phase: 'start' | 'end'): void
+      /** Right-click on the character: the main process pops up the menu. */
+      menu(): void
+      /** Whether a bubble, card or log is on screen (a hidden Haru hides again once none is). */
+      panels(open: boolean): void
       action(id: ActionId): void
       setInteractive(on: boolean): void
     }

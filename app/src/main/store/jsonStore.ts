@@ -4,7 +4,14 @@ import { defaultShortcutDirs } from '../tools/apps'
 import type { LearnedPhrase } from '../learn/phrases'
 
 export type Config = {
+  /** Listen (talk to Haru). */
   hotkey: string
+  /** Hide/show Haru. */
+  hideHotkey: string
+  /** Character image size in px (menu: 100/140/180). */
+  characterSize: number
+  /** Character opacity 0.2..1 (bubbles and cards stay opaque). */
+  characterOpacity: number
   projectRoots: string[]
   characterImage: string | null
   shortcutDirs: string[]
@@ -13,13 +20,29 @@ export type Config = {
 }
 
 export const DEFAULT_CONFIG = (home: string): Config => ({
-  hotkey: 'F8',
+  hotkey: 'F7',
+  hideHotkey: 'F8',
+  characterSize: 140,
+  characterOpacity: 1,
   projectRoots: [path.join(home, 'Desktop')],
   characterImage: null,
   shortcutDirs: defaultShortcutDirs(),
   wakeWordEnabled: true,
   wakeThreshold: 0.5
 })
+
+/**
+ * Until stage 4 F8 was the listen key; now F8 hides Haru. An old config that still listens on
+ * F8 (with F8 also the hide key) moves listening to F7.
+ */
+export function migrateHotkeys(c: Config): void {
+  if (c.hotkey === 'F8' && c.hideHotkey === 'F8') c.hotkey = 'F7'
+}
+
+const clampNum = (n: unknown, lo: number, hi: number, dflt: number): number =>
+  typeof n !== 'number' || !Number.isFinite(n) ? dflt : Math.min(hi, Math.max(lo, n))
+export const clampSize = (n: unknown): number => Math.round(clampNum(n, 80, 240, 140))
+export const clampOpacity = (n: unknown): number => clampNum(n, 0.2, 1, 1)
 
 /** Wake word threshold: non-finite or non-number falls back to 0.5, otherwise clamped to 0.05..0.95. */
 export function clampThreshold(n: unknown): number {
@@ -56,6 +79,8 @@ export type Memory = {
     firedReminders: Record<string, number>
     todoDigestDate: string | null
   } | null
+  /** Programs the user said are (include) or are not (exclude) games: exe names, lowercase. */
+  games: { include: string[]; exclude: string[] }
 }
 
 export const DEFAULT_MEMORY: Memory = {
@@ -67,7 +92,8 @@ export const DEFAULT_MEMORY: Memory = {
   claudeNotify: null,
   learnedPhrases: {},
   projectDescriptions: {},
-  google: null
+  google: null,
+  games: { include: [], exclude: [] }
 }
 
 export class JsonStore<T extends object> {

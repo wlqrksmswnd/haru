@@ -9,6 +9,7 @@ import {
   net,
   protocol,
   safeStorage,
+  screen,
   shell,
   Tray
 } from 'electron'
@@ -17,7 +18,7 @@ import http from 'node:http'
 import type { AddressInfo } from 'node:net'
 import path from 'node:path'
 import { pathToFileURL } from 'node:url'
-import { electronApp, optimizer } from '@electron-toolkit/utils'
+import { electronApp, is, optimizer } from '@electron-toolkit/utils'
 import Anthropic from '@anthropic-ai/sdk'
 import icon from '../../resources/icon.png?asset'
 import { createClaudeInterpreter } from './ai/claudeInterpreter'
@@ -38,7 +39,11 @@ import {
 } from './claude/hookSettings'
 import { newToken, startNotifyServer, type NotifyServer } from './claude/notifyServer'
 import { isClaudeInFront, showClaudeTool } from './claude/window'
-import { foreground } from './context/foreground'
+import { foreground, frontWindow, type FrontProgram } from './context/foreground'
+import { exeName, isGame } from './game/detect'
+import { readGameBarList } from './game/gameBar'
+import { GameMode, type Change, type GameSeen } from './game/gameMode'
+import { menuTemplate, trayTemplate, type MenuActions, type MenuState, type TrayItems } from './menu'
 import { registerHotkey } from './hotkey'
 import { listProjects, normalizeAlias, resolveProject } from './context/projects'
 import { RecentProjects, SAMPLE_MS } from './context/recentProjects'
@@ -46,13 +51,17 @@ import { buildCandidates } from './learn/candidates'
 import { HistoryLog } from './learn/history'
 import { PhraseBook } from './learn/phrases'
 import { Orchestrator, type HaruState } from './orchestrator'
+import type { Look } from './overlay'
 import { createOverlayWindow, initialLayout, OverlayMover } from './overlayWindow'
 import { realExec } from './shell'
 import {
   DEFAULT_CONFIG,
   DEFAULT_MEMORY,
+  clampOpacity,
+  clampSize,
   clampThreshold,
   JsonStore,
+  migrateHotkeys,
   type Config,
   type Memory
 } from './store/jsonStore'
@@ -71,8 +80,7 @@ import {
   realVoiceProcess,
   VoiceClient,
   type VoiceEvent,
-  type WakeSettings,
-  type WakeState
+  type WakeSettings
 } from './voice/voiceClient'
 
 // The renderer may be served from http://localhost in dev, where file:// images are blocked,
@@ -94,7 +102,16 @@ let notifyServer: NotifyServer | null = null
 let google: GoogleService | null = null
 /** The front-window sampling for "recently viewed project"; stopped on quit. */
 let recentTimer: NodeJS.Timeout | null = null
+/** Re-reads the Game Bar's game list every 30 minutes; stopped on quit. */
+let gameBarTimer: NodeJS.Timeout | null = null
+const GAME_BAR_REFRESH_MS = 30 * 60_000
 let quitting = false
+/**
+ * Hidden by the menu or the hide hotkey (not saved: Haru always starts visible). While hidden a
+ * notice shows the overlay (`revealed`) and it hides again once the renderer has no panel open.
+ */
+let hidden = false
+let revealed = false
 
 const bubble = (text: string): Presentation => ({ kind: 'bubble', text })
 
@@ -142,7 +159,13 @@ function send(channel: string, payload: unknown): void {
   else wc.send(channel, payload)
 }
 /** Raw channel; only the orchestrator calls it (as deps.present). Everything else uses notify. */
-const present = (p: Presentation): void => send('haru:present', p)
+const present = (p: Presentation): void => {
+  if (hidden && overlay && !overlay.isDestroyed() && !overlay.isVisible()) {
+    revealed = true
+    overlay.showInactive()
+  }
+  send('haru:present', p)
+}
 /** Everything shown goes through the orchestrator so a replaced confirm card is also cancelled. */
 const notify = (p: Presentation): void => (orchestrator ? orchestrator.notify(p) : present(p))
 const setState = (s: HaruState): void => send('haru:state', s)
@@ -191,6 +214,8 @@ function start(): void {
   // Write defaults on first run so the user can edit them. A file that failed to parse has
   // already been moved to config.json.bad-<time>; if that move failed, update() writes nothing.
   config.update(() => {})
+  // Stage 4: listening moved from F8 to F7, and F8 now hides Haru (settings design 5.7).
+  config.update(migrateHotkeys)
   // Never throws: a throw in the voice line handler would swallow the `ready` event.
   const wakeSettings = (): WakeSettings => {
     try {
@@ -207,7 +232,9 @@ function start(): void {
       voice.retry()
       notify(bubble('음성 인식을 다시 켜는 중이에요'))
       setState('idle')
+      refreshTray()
     },
+    voiceGaveUp: () => voice?.hasGivenUp ?? false,
     wakeEnabled: () => wakeSettings().enabled,
     wakeState: () => voice?.wakeState ?? 'off',
     onToggleWake: (on) => {
@@ -230,7 +257,8 @@ function start(): void {
     onGoogleConnect: () => void google?.connect(),
     onGoogleDisconnect: () => void google?.disconnect()
   }
-  const refreshTray = (): void => tray?.setContextMenu(buildTrayMenu(trayItems))
+  const refreshTray = (): void =>
+    tray?.setContextMenu(buildTrayMenu({ tray: trayItems, state: menuState(), actions: menuActions }))
   const memory = new JsonStore<Memory>(path.join(userData, 'memory.json'), DEFAULT_MEMORY)
 
   // ── Google (Gmail, Calendar): the user's own OAuth client, the token encrypted with DPAPI. ──
@@ -336,7 +364,7 @@ function start(): void {
       })
       .catch((e) => console.error('[haru] Claude Code notice endpoint failed to start:', e))
   }
-  tray = createTray(trayItems)
+  tray = createTray()
 
   protocol.handle(CHARACTER_SCHEME, () => {
     const file = config.get().characterImage
@@ -344,7 +372,8 @@ function start(): void {
     return net.fetch(pathToFileURL(file).toString())
   })
 
-  const layout = initialLayout(memory.get().characterPos)
+  const charSize = (): number => clampSize(config.get().characterSize)
+  const layout = initialLayout(memory.get().characterPos, charSize())
   const win = createOverlayWindow(layout)
   overlay = win
   sendCharacter(config)
@@ -355,7 +384,8 @@ function start(): void {
     (pos) =>
       memory.update((m) => {
         m.characterPos = pos
-      })
+      }),
+    charSize()
   )
   send('haru:side', mover.side)
   ipcMain.on('haru:drag', (e, phase: unknown) => {
@@ -363,6 +393,118 @@ function start(): void {
     if (phase === 'start') mover.start()
     else if (phase === 'end') mover.end()
   })
+
+  // ── Game mode and overlay controls (stage 4) ──
+  const gameMode = new GameMode()
+  let gameBar = new Set<string>()
+  /** Set when game mode ends: "다시 듣고 있어요" once the voice process is ready again. */
+  let announceReady = false
+  const look = (): Look => ({
+    size: charSize(),
+    opacity: clampOpacity(config.get().characterOpacity),
+    resting: gameMode.on
+  })
+  const sendLook = (): void => send('haru:look', look())
+  sendLook()
+  const applyGame = (change: Change): void => {
+    if (change === null) return
+    if (change === 'on') {
+      announceReady = false
+      voice?.pause() // the Python process ends: VRAM, RAM and the microphone are given back
+      setState('idle')
+      notify(bubble('게임 모드: 쉬는 중이에요'))
+    } else {
+      announceReady = true
+      voice?.resume()
+      notify(bubble('게임 모드를 껐어요. 곧 다시 들을게요'))
+    }
+    sendLook()
+    refreshTray()
+  }
+  const setHidden = (h: boolean): void => {
+    hidden = h
+    revealed = false
+    if (win.isDestroyed()) return
+    if (h) win.hide()
+    else win.showInactive()
+    refreshTray()
+  }
+  ipcMain.on('haru:panels', (e, open: unknown) => {
+    if (e.sender !== win.webContents) return
+    if (open === false && hidden && revealed) {
+      revealed = false
+      win.hide()
+    }
+  })
+  const menuState = (): MenuState => ({
+    gameMode: gameMode.on,
+    hidden,
+    size: charSize(),
+    opacity: clampOpacity(config.get().characterOpacity)
+  })
+  const menuActions: MenuActions = {
+    gameMode: (on) => applyGame(gameMode.manual(on)),
+    hide: setHidden,
+    size: (px) => {
+      config.update((c) => {
+        c.characterSize = px
+      })
+      mover.resize(charSize())
+      sendLook()
+      refreshTray()
+    },
+    opacity: (o) => {
+      config.update((c) => {
+        c.characterOpacity = o
+      })
+      sendLook()
+      refreshTray()
+    },
+    restart: () => {
+      if (is.dev) return notify(bubble('개발 중에는 터미널에서 다시 켜 주세요'))
+      app.relaunch()
+      app.quit()
+    },
+    quit: () => app.quit()
+  }
+  refreshTray()
+  ipcMain.on('haru:menu', (e) => {
+    if (e.sender !== win.webContents) return
+    Menu.buildFromTemplate(menuTemplate(menuState(), menuActions)).popup({ window: win })
+  })
+  /** The program in front at the last sample, for "이것도 게임이야". */
+  let lastFront: FrontProgram | null = null
+  const gameSeen = (p: FrontProgram | null): GameSeen | null => {
+    if (!p) return null
+    // get-windows gives screen pixels; Electron's displays are in DIP (scaled monitors).
+    const bounds = screen.screenToDipRect(null, p.bounds)
+    const display = screen.getDisplayMatching(bounds).bounds
+    const m = memory.get().games
+    const lists = { include: m.include, exclude: m.exclude, gameBar }
+    return isGame({ path: p.path, pid: p.pid, bounds, display }, lists)
+      ? { pid: p.pid, exe: exeName(p.path) }
+      : null
+  }
+  const refreshGameBar = (): void => {
+    void readGameBarList(realExec).then((s) => {
+      gameBar = s
+      console.log(`[haru] game bar list: ${s.size}`)
+    })
+  }
+  refreshGameBar()
+  gameBarTimer = setInterval(refreshGameBar, GAME_BAR_REFRESH_MS)
+  const markGame = (game: boolean): string | null => {
+    if (!lastFront) return null
+    const exe = exeName(lastFront.path)
+    if (!exe) return null
+    memory.update((m) => {
+      const [add, drop] = game ? [m.games.include, m.games.exclude] : [m.games.exclude, m.games.include]
+      if (!add.includes(exe)) add.push(exe)
+      const i = drop.indexOf(exe)
+      if (i >= 0) drop.splice(i, 1)
+    })
+    return exe
+  }
 
   const exec = realExec
   // SDK default credentials (ANTHROPIC_API_KEY, or an `ant auth login` profile). Never stored
@@ -434,11 +576,16 @@ function start(): void {
   }
   // "서버 켜줘" with no name: the project the user has been looking at in VS Code lately.
   const recent = new RecentProjects()
+  // Game mode rides on the same 5-second sampling (no PowerShell: get-windows).
   const sampleFront = (): void => {
     recentTimer = null
-    void foreground()
-      .then((fg) => recent.sample(fg, Date.now()))
-      .catch(() => {})
+    void frontWindow()
+      .then((fw) => {
+        recent.sample(fw.info, Date.now())
+        lastFront = fw.program
+        applyGame(gameMode.sample(gameSeen(fw.program), isAlive))
+      })
+      .catch((e) => console.error('[haru] front window sample failed:', e))
       .finally(() => {
         // Chained, not setInterval: a slow PowerShell start must not stack calls.
         if (!quitting) recentTimer = setTimeout(sampleFront, SAMPLE_MS)
@@ -515,6 +662,7 @@ function start(): void {
     openUrl: openWebUrl,
     showClaude: () => showClaudeTool(exec),
     google: google.tools,
+    games: { mark: markGame, mode: (on) => menuActions.gameMode(on) },
     present,
     setState
   })
@@ -529,6 +677,10 @@ function start(): void {
     switch (e.type) {
       case 'ready':
         console.log(`[haru] voice ready (${e.device})`)
+        if (announceReady) {
+          announceReady = false
+          notify(bubble('다시 듣고 있어요'))
+        }
         return
       case 'listening':
         return setState('listening')
@@ -572,6 +724,7 @@ function start(): void {
         refreshTray() // wake state went back to 'off'
         return setState('idle')
       case 'gaveUp':
+        announceReady = false
         notify(bubble(VOICE_GAVE_UP))
         refreshTray() // wake state went back to 'off'
         return setState('idle')
@@ -591,16 +744,32 @@ function start(): void {
   })
 
   // Last, so a bad hotkey in config.json can never keep the rest of the app from starting.
-  const hotkey = config.get().hotkey
-  const registered = registerHotkey(globalShortcut.register.bind(globalShortcut), hotkey, () => {
+  const register = globalShortcut.register.bind(globalShortcut)
+  const failed: string[] = []
+  const { hotkey, hideHotkey } = config.get()
+  const listenOk = registerHotkey(register, hotkey, () => {
+    if (gameMode.on) return notify(bubble('게임 모드라 쉬는 중이에요'))
     if (voice?.hasGivenUp) return notify(bubble(VOICE_GAVE_UP))
     if (!voice?.isReady) return notify(bubble('준비 중이에요'))
     if (!voice.listen()) return notify(bubble('듣고 있어요'))
     setState('listening')
   })
-  if (!registered) {
-    console.error(`[haru] failed to register hotkey: ${hotkey}`)
-    notify(bubble(`단축키를 등록하지 못했어요: ${hotkey}`))
+  if (!listenOk) failed.push(`듣기 ${hotkey}`)
+  const hideOk = registerHotkey(register, hideHotkey, () => setHidden(!hidden))
+  if (!hideOk) failed.push(`숨기기 ${hideHotkey}`)
+  if (failed.length) {
+    console.error(`[haru] failed to register hotkeys: ${failed.join(', ')}`)
+    notify(bubble(`단축키를 등록하지 못했어요: ${failed.join(', ')}`))
+  }
+}
+
+/** Whether a process still runs (EPERM: it does, but belongs to someone else). */
+function isAlive(pid: number): boolean {
+  try {
+    process.kill(pid, 0)
+    return true
+  } catch (e) {
+    return (e as NodeJS.ErrnoException).code === 'EPERM'
   }
 }
 
@@ -614,70 +783,20 @@ function storeWarning(store: JsonStore<object>): string | null {
 }
 
 /** Tray with 종료 always; the other items only once startup got far enough to use them. */
-function createTray(items?: TrayItems): Tray {
+function createTray(): Tray {
   const t = new Tray(icon)
   t.setToolTip('Haru')
-  t.setContextMenu(buildTrayMenu(items))
+  t.setContextMenu(buildTrayMenu())
   return t
 }
 
-type TrayItems = {
-  onChangeCharacter: () => void
-  onRetryVoice: () => void
-  wakeEnabled: () => boolean
-  wakeState: () => WakeState
-  onToggleWake: (on: boolean) => void
-  /** Whether Haru's hooks are in ~/.claude/settings.json (read from the file each time). */
-  claudeNotifyEnabled: () => boolean
-  onToggleClaudeNotify: (on: boolean) => void
-  googleState: () => 'disconnected' | 'connected' | 'expired'
-  googleEmail: () => string | null
-  onGoogleConnect: () => void
-  onGoogleDisconnect: () => void
-}
+type TrayMenu = { tray: TrayItems; state: MenuState; actions: MenuActions }
 
-function googleMenuItem(items: TrayItems): Electron.MenuItemConstructorOptions {
-  const state = items.googleState()
-  if (state === 'connected') {
-    const email = items.googleEmail()
-    return {
-      label: `Google 연결 끊기${email ? ` (${email})` : ''}`,
-      click: items.onGoogleDisconnect
-    }
-  }
-  return {
-    label: state === 'expired' ? 'Google 다시 연결' : 'Google 연결',
-    click: items.onGoogleConnect
-  }
-}
-
-/** Rebuilt on wakeStatus so the wake checkbox follows the voice service. */
-function buildTrayMenu(items?: TrayItems): Menu {
-  const unavailable = items?.wakeState() === 'unavailable'
-  return Menu.buildFromTemplate([
-    ...(items
-      ? [
-          { label: '캐릭터 이미지 바꾸기', click: items.onChangeCharacter },
-          { label: '음성 다시 켜기', click: items.onRetryVoice },
-          {
-            type: 'checkbox' as const,
-            label: unavailable ? '호출어 (모델 없음)' : '호출어 듣기',
-            enabled: !unavailable,
-            checked: items.wakeEnabled(),
-            click: (item: Electron.MenuItem) => items.onToggleWake(item.checked)
-          },
-          {
-            type: 'checkbox' as const,
-            label: 'Claude Code 알림',
-            checked: items.claudeNotifyEnabled(),
-            click: (item: Electron.MenuItem) => items.onToggleClaudeNotify(item.checked)
-          },
-          googleMenuItem(items),
-          { type: 'separator' as const }
-        ]
-      : []),
-    { label: '종료', click: () => app.quit() }
-  ])
+/** Rebuilt on every change (wake status, game mode, size, …) so the checkboxes follow. */
+function buildTrayMenu(m?: TrayMenu): Menu {
+  return Menu.buildFromTemplate(
+    m ? trayTemplate(m.tray, m.state, m.actions) : [{ label: '종료', click: () => app.quit() }]
+  )
 }
 
 // A second copy would fight over the hotkey and start a second Python/Whisper process.
@@ -710,6 +829,7 @@ app.on('before-quit', (e) => {
   cleanup = 'running'
   quitting = true
   if (recentTimer) clearTimeout(recentTimer)
+  if (gameBarTimer) clearInterval(gameBarTimer)
   google?.stop()
   // A hung taskkill must not keep Haru from quitting.
   let timer: NodeJS.Timeout | undefined

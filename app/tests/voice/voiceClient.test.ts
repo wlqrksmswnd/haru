@@ -367,3 +367,48 @@ test('hotkey during a wake recording is still refused', () => {
   expect(client.listen()).toBe(false)
   expect(client.isFollowingUp).toBe(false)
 })
+
+test('pause shuts the process down (no restart, no crash event); resume starts a fresh one', () => {
+  const { procs, events, client } = setup(undefined, () => ({ enabled: true, threshold: 0.5 }))
+  procs[0].emit('{"type":"ready","device":"cuda"}')
+  client.setHints(['Haru'])
+  client.pause()
+  expect(client.isPaused).toBe(true)
+  expect(procs[0].written).toContain('{"cmd":"shutdown"}\n')
+  expect(procs[0].killed).toBe(true)
+  expect(client.isReady).toBe(false)
+  expect(client.listen()).toBe(false)
+  procs[0].exit(0)
+  expect(procs).toHaveLength(1)
+  expect(events.some((e) => e.type === 'crashed' || e.type === 'gaveUp')).toBe(false)
+  client.pause() // twice is harmless
+  client.resume()
+  expect(client.isPaused).toBe(false)
+  expect(procs).toHaveLength(2)
+  procs[1].emit('{"type":"ready","device":"cuda"}')
+  expect(procs[1].written).toEqual([
+    '{"cmd":"wake","enabled":true,"threshold":0.5}\n',
+    '{"cmd":"hints","words":["Haru"]}\n'
+  ])
+  client.resume() // already running: no second process
+  expect(procs).toHaveLength(2)
+})
+
+test('resume after giving up starts again like retry', () => {
+  const { procs, client, clock } = setup()
+  procs[0].exit(1)
+  clock.t += 1000
+  procs[1].exit(1)
+  expect(client.hasGivenUp).toBe(true)
+  client.pause()
+  client.resume()
+  expect(client.hasGivenUp).toBe(false)
+  expect(procs).toHaveLength(3)
+})
+
+test('retry while paused does nothing (game mode keeps the model unloaded)', () => {
+  const { procs, client } = setup()
+  client.pause()
+  client.retry()
+  expect(procs).toHaveLength(1)
+})

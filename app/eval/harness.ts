@@ -43,6 +43,8 @@ export type Action =
   | { do: ProjectDo; project: string }
   | { do: 'checkPort' | 'killPort'; port: number }
   | { do: 'showClaude' | 'showMail' }
+  | { do: 'markGame'; game: boolean }
+  | { do: 'gameMode'; on: boolean }
   | { do: 'showSchedule'; day: 'today' | 'tomorrow' }
   /** time: checked only when given ("" for an all-day event) */
   | { do: 'addEvent'; date: string; time?: string }
@@ -237,6 +239,15 @@ export async function runCase(
     showClaude: async () => {
       actions.push({ do: 'showClaude' })
       return say('Claude 창')
+    },
+    games: {
+      mark: (game) => {
+        actions.push({ do: 'markGame', game })
+        return 'hades'
+      },
+      mode: (on) => {
+        actions.push({ do: 'gameMode', on })
+      }
     },
     google: {
       // Like the real one: a "일정을 저장할까요?" card first, saved on yes.

@@ -42,6 +42,15 @@ for (const el of [character, bubble, card, logPanel]) {
   el.addEventListener('mouseleave', syncInteractive)
 }
 
+/** Tells the main process when the last panel closes (a hidden Haru hides again then). */
+let panelsOpen = false
+function reportPanels(): void {
+  const open = !bubble.hidden || !card.hidden || !logPanel.hidden
+  if (open === panelsOpen) return
+  panelsOpen = open
+  window.haru.panels(open)
+}
+
 function clear(): void {
   window.clearTimeout(hideTimer)
   bubble.hidden = true
@@ -54,6 +63,7 @@ function clear(): void {
   logPanel.hidden = true
   logBody.replaceChildren()
   syncInteractive()
+  reportPanels()
 }
 
 function el<K extends keyof HTMLElementTagNameMap>(
@@ -159,11 +169,25 @@ window.haru.onPresent((p) => {
   } else {
     showCard(p)
   }
+  reportPanels()
 })
 
 window.haru.onState((s) => {
   character.classList.remove('idle', 'listening', 'working')
   character.classList.add(s)
+})
+
+window.haru.onLook((l) => {
+  const root = document.documentElement.style
+  root.setProperty('--char-size', `${l.size}px`)
+  root.setProperty('--char-opacity', String(l.opacity))
+  character.classList.toggle('resting', l.resting)
+})
+
+// Right-click: the same menu as the tray (the main process pops it up).
+character.addEventListener('contextmenu', (e) => {
+  e.preventDefault()
+  window.haru.menu()
 })
 
 window.haru.onCharacter((url) => {

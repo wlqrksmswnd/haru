@@ -26,6 +26,10 @@ export type Intent =
   | { kind: 'misheard' }
   /** "얼마나 배웠어": how many phrases are learned, how often no AI was needed */
   | { kind: 'learningStats' }
+  /** "이것도 게임이야" / "이건 게임 아니야": remember the program in front (stage 4) */
+  | { kind: 'markGame'; game: boolean }
+  /** "게임 모드 켜줘/꺼줘": same as the menu item */
+  | { kind: 'gameMode'; on: boolean }
 export type CardRow = { label: string; value: string }
 /**
  * Card buttons: yes/no, `pick:<i>` for the i-th (0-based) choice, and on an AI answer card

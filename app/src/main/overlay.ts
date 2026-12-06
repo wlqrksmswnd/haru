@@ -5,10 +5,13 @@ export type Point = { x: number; y: number }
 export const WIDTH = 700
 export const HEIGHT = 440
 const MARGIN = 12
-/** The character image is CHAR_SIZE square, CHAR_INSET from the window's near corner. */
+/**
+ * The character image is `size` square (CHAR_SIZE by default, config `characterSize`),
+ * CHAR_INSET from the window's near corner. The window stays WIDTH x HEIGHT for every size.
+ */
 export const CHAR_SIZE = 140
 export const CHAR_INSET = 8
-const CHAR_BOX = CHAR_SIZE + CHAR_INSET
+const box = (size: number): number => size + CHAR_INSET
 
 /**
  * Which way the bubble/card/log open from the character. Normally left and up; near the
@@ -16,6 +19,8 @@ const CHAR_BOX = CHAR_SIZE + CHAR_INSET
  */
 export type Side = { h: 'left' | 'right'; v: 'up' | 'down' }
 export type OverlayLayout = { bounds: Rect; side: Side; character: Point }
+/** How the character looks (main → renderer, `haru:look`). resting: game mode, grey. */
+export type Look = { size: number; opacity: number; resting: boolean }
 
 /** Bottom-right corner of the work area (taskbar excluded), with a small margin. */
 export function overlayBounds(workArea: Rect): { x: number; y: number; width: 700; height: 440 } {
@@ -28,16 +33,16 @@ export function overlayBounds(workArea: Rect): { x: number; y: number; width: 70
 }
 
 /** Default top-left of the character: the bottom-right corner, as overlayBounds places it. */
-export function defaultCharacterPos(workArea: Rect): Point {
+export function defaultCharacterPos(workArea: Rect, size = CHAR_SIZE): Point {
   const b = overlayBounds(workArea)
-  return { x: b.x + WIDTH - CHAR_BOX, y: b.y + HEIGHT - CHAR_BOX }
+  return { x: b.x + WIDTH - box(size), y: b.y + HEIGHT - box(size) }
 }
 
 /** Top-left of the character on screen for a window at `bounds` laid out with `side`. */
-export function characterPos(bounds: Point, side: Side): Point {
+export function characterPos(bounds: Point, side: Side, size = CHAR_SIZE): Point {
   return {
-    x: side.h === 'left' ? bounds.x + WIDTH - CHAR_BOX : bounds.x + CHAR_INSET,
-    y: side.v === 'up' ? bounds.y + HEIGHT - CHAR_BOX : bounds.y + CHAR_INSET
+    x: side.h === 'left' ? bounds.x + WIDTH - box(size) : bounds.x + CHAR_INSET,
+    y: side.v === 'up' ? bounds.y + HEIGHT - box(size) : bounds.y + CHAR_INSET
   }
 }
 
@@ -47,10 +52,11 @@ const clamp = (v: number, lo: number, hi: number): number => Math.min(Math.max(v
  * Window placement for a character whose top-left is `pos`: the character is kept fully
  * inside the work area, and panels open towards whichever side has room.
  */
-export function overlayLayout(pos: Point, workArea: Rect): OverlayLayout {
+export function overlayLayout(pos: Point, workArea: Rect, size = CHAR_SIZE): OverlayLayout {
+  const CHAR_BOX = box(size)
   const character = {
-    x: Math.round(clamp(pos.x, workArea.x, workArea.x + workArea.width - CHAR_SIZE)),
-    y: Math.round(clamp(pos.y, workArea.y, workArea.y + workArea.height - CHAR_SIZE))
+    x: Math.round(clamp(pos.x, workArea.x, workArea.x + workArea.width - size)),
+    y: Math.round(clamp(pos.y, workArea.y, workArea.y + workArea.height - size))
   }
   const roomLeft = character.x - workArea.x
   const roomAbove = character.y - workArea.y

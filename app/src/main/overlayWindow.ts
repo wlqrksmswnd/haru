@@ -12,16 +12,17 @@ import {
 } from './overlay'
 
 /** Layout for a saved character position, or the default corner if there is none. */
-export function initialLayout(saved: Point | null): OverlayLayout {
+export function initialLayout(saved: Point | null, size = CHAR_SIZE): OverlayLayout {
   if (saved && Number.isFinite(saved.x) && Number.isFinite(saved.y)) {
-    return overlayLayout(saved, workAreaAt(saved))
+    return overlayLayout(saved, workAreaAt(saved, size), size)
   }
-  return overlayLayout(defaultCharacterPos(screen.getPrimaryDisplay().workArea), screen.getPrimaryDisplay().workArea)
+  const work = screen.getPrimaryDisplay().workArea
+  return overlayLayout(defaultCharacterPos(work, size), work, size)
 }
 
 /** Work area of the display the character's centre is on (or nearest to). */
-function workAreaAt(pos: Point): Electron.Rectangle {
-  const centre = { x: Math.round(pos.x + CHAR_SIZE / 2), y: Math.round(pos.y + CHAR_SIZE / 2) }
+function workAreaAt(pos: Point, size: number): Electron.Rectangle {
+  const centre = { x: Math.round(pos.x + size / 2), y: Math.round(pos.y + size / 2) }
   return screen.getDisplayNearestPoint(centre).workArea
 }
 
@@ -74,11 +75,21 @@ export class OverlayMover {
     private readonly win: BrowserWindow,
     private layout: OverlayLayout,
     private readonly onSide: (side: Side) => void,
-    private readonly onSettled: (character: Point) => void
+    private readonly onSettled: (character: Point) => void,
+    private size = CHAR_SIZE
   ) {}
 
   get side(): Side {
     return this.layout.side
+  }
+
+  /**
+   * A new character size: the character keeps its top-left (pulled back inside the work area
+   * if it no longer fits) and the panels are re-aimed.
+   */
+  resize(size: number): void {
+    this.size = size
+    this.settle(this.layout.character)
   }
 
   start(): void {
@@ -101,8 +112,12 @@ export class OverlayMover {
     this.timer = null
     if (this.win.isDestroyed()) return
     const [x, y] = this.win.getPosition()
-    const pos = characterPos({ x, y }, this.layout.side)
-    this.layout = overlayLayout(pos, workAreaAt(pos))
+    this.settle(characterPos({ x, y }, this.layout.side, this.size))
+  }
+
+  private settle(pos: Point): void {
+    if (this.timer || this.win.isDestroyed()) return
+    this.layout = overlayLayout(pos, workAreaAt(pos, this.size), this.size)
     this.win.setBounds(this.layout.bounds)
     this.onSide(this.layout.side)
     this.onSettled(this.layout.character)

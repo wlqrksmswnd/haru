@@ -1,3 +1,12 @@
+:root {
+  /* 캐릭터 크기와 불투명도: 메뉴에서 바꾸면 메인이 haru:look으로 보낸다 */
+  --char-size: 140px;
+  --char-opacity: 1;
+  /* 캐릭터 옆(카드·로그)과 위(말풍선)의 자리 */
+  --beside: calc(var(--char-size) + 16px);
+  --above: calc(var(--char-size) + 24px);
+}
+
 html,
 body {
   margin: 0;
@@ -15,11 +24,20 @@ body {
   position: absolute;
   right: 8px;
   bottom: 8px;
-  width: 140px;
-  height: 140px;
+  width: var(--char-size);
+  height: var(--char-size);
   object-fit: contain;
   border-radius: 50%;
-  transition: filter 0.2s;
+  opacity: var(--char-opacity);
+  transition:
+    filter 0.2s,
+    opacity 0.2s;
+}
+
+/* 게임 모드: 회색으로 쉬는 중 */
+.character.resting {
+  filter: grayscale(1);
+  opacity: calc(var(--char-opacity) * 0.5);
 }
 
 .character.listening {
@@ -43,7 +61,7 @@ body {
 .bubble {
   position: absolute;
   right: 8px;
-  bottom: 164px;
+  bottom: var(--above);
   max-width: 300px;
   padding: 8px 12px;
   border-radius: 14px;
@@ -62,7 +80,7 @@ body {
 .bubble::after {
   content: '';
   position: absolute;
-  right: 60px;
+  right: calc(var(--char-size) / 2 - 10px);
   bottom: -10px;
   border: 8px solid transparent;
   border-top-color: #f6a5c4;
@@ -71,7 +89,7 @@ body {
 
 .card {
   position: absolute;
-  right: 156px;
+  right: var(--beside);
   bottom: 8px;
   width: 212px;
   max-height: 416px;
@@ -133,9 +151,9 @@ body {
 /* ── 로그 패널: 캐릭터 왼쪽에 붙은 큰 말풍선 ── */
 .logpanel {
   position: absolute;
-  right: 156px;
+  right: var(--beside);
   bottom: 8px;
-  width: 528px;
+  width: calc(100% - var(--beside) - 16px);
   height: 416px;
   display: flex;
   flex-direction: column;
@@ -151,7 +169,7 @@ body {
   content: '';
   position: absolute;
   right: -10px;
-  bottom: 56px;
+  bottom: calc(var(--char-size) / 2 - 14px);
   border: 8px solid transparent;
   border-left-color: #f6a5c4;
   border-right: 0;
@@ -278,13 +296,13 @@ body.open-right .bubble {
 
 body.open-right .bubble::after {
   right: auto;
-  left: 60px;
+  left: calc(var(--char-size) / 2 - 10px);
 }
 
 body.open-right .card,
 body.open-right .logpanel {
   right: auto;
-  left: 156px;
+  left: var(--beside);
 }
 
 body.open-right .logpanel::after {
@@ -303,7 +321,7 @@ body.open-down .logpanel {
 
 body.open-down .bubble {
   bottom: auto;
-  top: 164px;
+  top: var(--above);
 }
 
 body.open-down .bubble::after {
@@ -315,5 +333,5 @@ body.open-down .bubble::after {
 
 body.open-down .logpanel::after {
   bottom: auto;
-  top: 56px;
+  top: calc(var(--char-size) / 2 - 14px);
 }

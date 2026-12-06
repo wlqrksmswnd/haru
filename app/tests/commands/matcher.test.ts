@@ -95,6 +95,17 @@ test.each([
   expect(matchIntent(text)).toEqual(intent)
 })
 
+test.each([
+  ['이것도 게임이야', { kind: 'markGame', game: true }],
+  ['이거 게임이야.', { kind: 'markGame', game: true }],
+  ['이건 게임 아니야', { kind: 'markGame', game: false }],
+  ['이거 게임 아니야', { kind: 'markGame', game: false }],
+  ['게임 모드 켜줘', { kind: 'gameMode', on: true }],
+  ['게임모드 꺼줘', { kind: 'gameMode', on: false }]
+])('game phrases: %s', (text, intent) => {
+  expect(matchIntent(text)).toEqual(intent)
+})
+
 test('아니 still confirm no; 서버 켜줘 still startServer', () => {
   expect(matchIntent('아니')).toEqual({ kind: 'confirm', yes: false })
   expect(matchIntent('서버 켜줘')).toEqual({ kind: 'startServer' })

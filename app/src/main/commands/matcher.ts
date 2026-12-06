@@ -7,6 +7,9 @@ import { isMailQuery, parseAddEvent, parseScheduleQuery } from '../google/datePa
 const YES = /^(응|음|어|네|예|넵|그래|좋아|맞아|웅)(\s*(그래|좋아|해|해줘))?$/
 const MISHEARD = /^(잘못\s*(알아\s*)?들었(어|어요|네|잖아)?|그거\s*아니(야|에요|라고))$/
 const LEARNING_STATS = /^(얼마나|뭐|뭘|뭐뭐)\s*배웠(어|어요|니|나)?$/
+const IS_GAME = /^(이것도|이거|이건|이것은|얘도|얘)\s*게임(이야|이에요|이다|임|이라고)?$/
+const NOT_GAME = /^(이거|이건|이것은|얘는|얘)\s*게임\s*(아니야|아니에요|아냐|아님|아니라고)$/
+const GAME_MODE = /^게임\s*모드\s*(켜|꺼|시작|끝|종료|그만)/
 const NO = /^(아니|아니요|아니에요|아니야|아냐|아뇨|싫어|취소|취소해|취소해줘|하지\s*마|그만|됐어)$/
 
 function normalize(text: string): string {
@@ -83,6 +86,10 @@ export function matchIntent(text: string, now: Date = new Date()): Intent | null
   if (NO.test(t)) return { kind: 'confirm', yes: false }
   if (MISHEARD.test(t)) return { kind: 'misheard' }
   if (LEARNING_STATS.test(t)) return { kind: 'learningStats' }
+  if (IS_GAME.test(t)) return { kind: 'markGame', game: true }
+  if (NOT_GAME.test(t)) return { kind: 'markGame', game: false }
+  const gameMode = t.match(GAME_MODE)
+  if (gameMode) return { kind: 'gameMode', on: /켜|시작/.test(gameMode[1]) }
 
   const choice = matchChoice(t)
   if (choice) return choice

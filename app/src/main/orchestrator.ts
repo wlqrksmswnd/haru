@@ -57,6 +57,11 @@ export type Deps = {
   showClaude: () => Promise<ToolOutcome>
   /** Gmail and Calendar; without it those commands say how to connect. */
   google?: GoogleTools
+  /**
+   * Game mode (stage 4). mark: remember the program in front as a game or not, returning its
+   * exe name (null when nothing is known about the window in front). mode: the menu's switch.
+   */
+  games?: { mark: (game: boolean) => string | null; mode: (on: boolean) => void }
   present: (p: Presentation) => void
   setState: (s: HaruState) => void
   now?: () => number
@@ -290,6 +295,7 @@ export class Orchestrator {
     }
     if (intent?.kind === 'misheard') return this.forgetLast(source)
     if (intent?.kind === 'learningStats') return this.showStats()
+    if (intent?.kind === 'markGame' || intent?.kind === 'gameMode') return this.game(intent, source)
     const correction = matchCorrection(text)
     if (correction && this.pending) {
       // A confirm card is waiting: "아니, …" is a no before it is anything else.
@@ -676,6 +682,32 @@ export class Orchestrator {
   private freshLearned(ttl = CORRECTION_TTL_MS): LastLearned | null {
     const l = this.lastLearned
     return l && this.now() - l.at < ttl ? l : null
+  }
+
+  /** Game phrases: not learned, not sent to the AI, not recorded with a sentence. */
+  private game(
+    intent: Extract<Intent, { kind: 'markGame' | 'gameMode' }>,
+    source: SpeechSource
+  ): void {
+    const g = this.deps.games
+    const l = this.deps.learning
+    const record = (result: HistoryResult): void => {
+      if (l) this.safely(() => l.record({ text: null, source, by: 'rule', kind: intent.kind, result }))
+    }
+    if (!g) {
+      record('miss')
+      return this.notify(bubble('게임 모드를 쓸 수 없어요'))
+    }
+    if (intent.kind === 'gameMode') {
+      record('ok')
+      return this.safely(() => g.mode(intent.on))
+    }
+    const exe = this.safely(() => g.mark(intent.game))
+    record(exe ? 'ok' : 'miss')
+    if (!exe) return this.notify(bubble('어떤 프로그램인지 모르겠어요'))
+    this.notify(
+      bubble(intent.game ? `게임으로 기억할게요: ${exe}` : `게임이 아닌 걸로 기억할게요: ${exe}`)
+    )
   }
 
   private showStats(): void {

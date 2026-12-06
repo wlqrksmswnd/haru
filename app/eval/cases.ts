@@ -91,6 +91,8 @@ export const CASES: Case[] = [
   // ── Claude Code
   { text: '클로드 보여줘', expect: { do: 'showClaude' }, layer: 'rule' },
   { text: '클로드 창 띄워줘', expect: { do: 'showClaude' }, layer: 'ai' },
+  { text: '이것도 게임이야', expect: { do: 'markGame', game: true }, layer: 'rule' },
+  { text: '게임 모드 켜줘', expect: { do: 'gameMode', on: true }, layer: 'rule' },
 
   // ── Google (연결됨)
   { text: '오늘 일정 알려줘', expect: { do: 'showSchedule', day: 'today' }, layer: 'rule' },

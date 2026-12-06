@@ -68,6 +68,8 @@ export class VoiceClient {
   private disposed = false
   private lastCrashAt: number | null = null
   private givenUp = false
+  /** Stopped on purpose (game mode): no process, nothing restarts until resume(). */
+  private paused = false
   /** A recording is under way (listen sent, or wake heard) and its transcript/error has not come back yet. */
   private busy = false
   /** The recording under way is a follow-up; a hotkey press makes it a hotkey one ('takenOver'). */
@@ -142,9 +144,31 @@ export class VoiceClient {
     return this.following === 'yes'
   }
 
+  get isPaused(): boolean {
+    return this.paused
+  }
+
+  /**
+   * Game mode: shut the voice process down so its models leave GPU memory and the mic is let
+   * go. Its exit is no crash. resume() starts a fresh process (models load again, ~5 s).
+   */
+  pause(): void {
+    if (this.disposed || this.paused) return
+    this.paused = true
+    this.stopProc()
+  }
+
+  resume(): void {
+    if (this.disposed || !this.paused) return
+    this.paused = false
+    this.lastCrashAt = null
+    this.givenUp = false
+    this.spawnProc()
+  }
+
   /** Manual restart (tray): forget recent crashes and start a fresh process. */
   retry(): void {
-    if (this.disposed) return
+    if (this.disposed || this.paused) return
     const old = this.proc
     this.proc = null // its exit and lines are ignored from here on
     old?.kill()
@@ -156,9 +180,15 @@ export class VoiceClient {
   dispose(): void {
     if (this.disposed) return
     this.disposed = true
+    this.stopProc()
+  }
+
+  /** Asks the process to shut down and kills it; its exit is ignored from here on. */
+  private stopProc(): void {
     this.ready = false
     this.busy = false
     this.following = 'no'
+    this.wake = 'off'
     const p = this.proc
     this.proc = null
     if (!p) return
