@@ -71,3 +71,13 @@ describe('isMailQuery', () => {
     expect(isMailQuery(text)).toBe(false)
   )
 })
+
+describe('parseScheduleQuery: summaries (stage 3.5-4 routines)', () => {
+  it('"일정 요약해줘" is today, "내일 일정 정리해줘" tomorrow; a bare word is not', () => {
+    expect(parseScheduleQuery('일정 요약해줘')).toBe('today')
+    expect(parseScheduleQuery('오늘 일정 정리해줘')).toBe('today')
+    expect(parseScheduleQuery('내일 일정 정리해줘')).toBe('tomorrow')
+    expect(parseScheduleQuery('일정')).toBe(null)
+    expect(parseScheduleQuery('일정 추가해줘')).toBe(null)
+  })
+})

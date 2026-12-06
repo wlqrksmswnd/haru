@@ -27,6 +27,8 @@ import type { DockerTools } from './tools/docker'
 import type { FileTools } from './tools/files'
 import { siteFor } from './commands/sites'
 import type { TimerBook, TimerEntry } from './routine/timers'
+import type { Routine, RoutineBook } from './routine/routines'
+import { routineLabel } from './routine/routineParse'
 
 export type HaruState = 'idle' | 'listening' | 'working'
 export type AliasKind = 'app' | 'project'
@@ -109,6 +111,8 @@ export type Deps = {
   games?: { mark: (game: boolean) => string | null; mode: (on: boolean) => void }
   /** Reminders and timers (stage 3.5-4); without it those sentences say they can't. */
   timers?: Pick<TimerBook, 'add' | 'list' | 'cancel' | 'due'>
+  /** Routines (stage 3.5-4); without it those sentences say they can't. */
+  routines?: Pick<RoutineBook, 'add' | 'list' | 'remove' | 'due'>
   present: (p: Presentation) => void
   setState: (s: HaruState) => void
   now?: () => number
@@ -171,7 +175,10 @@ const NOT_EXEC = new Set<string>([
   'showMacros',
   'forgetMacro',
   'calc',
-  'clipboard'
+  'clipboard',
+  'defineRoutine',
+  'showRoutines',
+  'forgetRoutine'
 ])
 const isExec = (i: Intent): i is ExecIntent => !NOT_EXEC.has(i.kind)
 
@@ -308,6 +315,12 @@ function spanText(ms: number): string {
   if (h > 0) return m ? `${h}시간 ${m}분` : `${h}시간`
   if (m > 0) return sec ? `${m}분 ${sec}초` : `${m}분`
   return `${sec}초`
+}
+
+/** "포트 끄기, 일정 저장" when some steps ask first (they cannot run unattended), else null. */
+function confirmSteps(intents: ExecIntent[]): string | null {
+  const asks = intents.filter(isConfirmStep)
+  return asks.length ? [...new Set(asks.map(confirmStepLabel))].join(', ') : null
 }
 
 const isMiss = (o: ToolOutcome): boolean => 'present' in o && o.miss === true
@@ -472,6 +485,10 @@ export class Orchestrator {
     if (intent?.kind === 'defineMacro') return this.guarded(() => this.defineMacro(intent.name, intent.steps, opts.ai !== false, source))
     if (intent?.kind === 'showMacros') return this.showMacros()
     if (intent?.kind === 'forgetMacro') return this.forgetMacro(intent.name)
+    if (intent?.kind === 'defineRoutine')
+      return this.guarded(() => this.defineRoutine(intent, opts.ai !== false, source))
+    if (intent?.kind === 'showRoutines') return this.showRoutines()
+    if (intent?.kind === 'forgetRoutine') return this.forgetRoutine(intent.index)
     // A macro's name, before the rules (which would read "집중 모드 켜줘" as an app). Only when the
     // rules read nothing else: a macro named "서버" must not take over "서버 켜줘".
     const macro = this.deps.macros ? this.safely(() => this.deps.macros!.find(text)) : null
@@ -946,34 +963,12 @@ export class Orchestrator {
     if (this.deps.match(name)) {
       return this.notify(bubble(`'${name}'${name.endsWith('켜') ? '는' : eun(name)} 다른 명령과 겹쳐서 이름으로 쓸 수 없어요`))
     }
-    const intents: ExecIntent[] = []
-    // AI calls for steps go into the history like any other ("AI 얼마나 썼어?")
-    const u: Utterance = { text: name, source, recorded: false }
-    const keep = (): void => {
-      const l = this.deps.learning
-      if (!u.ai || !l) return
-      this.safely(() => l.record({ text: name, source: u.source, by: 'ai', kind: 'defineMacro', result: 'ok', ai: u.ai }))
+    const intents = await this.readSteps(name, 'defineMacro', steps, allowAi, source)
+    if (typeof intents === 'string') {
+      return this.notify(bubble(`'${intents}'${eul(intents)} 알아듣지 못해서 묶음을 만들지 않았어요`))
     }
-    for (const step of steps) {
-      const read = this.deps.match(step)
-      let intent: ExecIntent | null = read && isExec(read) ? read : null
-      const ai = this.deps.ai
-      if (!intent && allowAi && ai) {
-        const r = await this.interpret(ai, u, step, await ai.context())
-        if (r.kind === 'intent') intent = r.intent
-      }
-      if (!intent) {
-        keep()
-        return this.notify(bubble(`'${step}'${eul(step)} 알아듣지 못해서 묶음을 만들지 않았어요`))
-      }
-      intents.push(intent)
-    }
-    keep()
-    const asks = intents.filter(isConfirmStep)
-    if (asks.length > 0) {
-      const what = [...new Set(asks.map(confirmStepLabel))].join(', ')
-      return this.notify(bubble(`확인이 필요한 명령(${what})은 묶을 수 없어요`))
-    }
+    const asks = confirmSteps(intents)
+    if (asks) return this.notify(bubble(`확인이 필요한 명령(${asks})은 묶을 수 없어요`))
     const prompt: Presentation = {
       kind: 'card',
       title: `'${name}'${euro(name)} 이렇게 할까요?`,
@@ -993,8 +988,52 @@ export class Orchestrator {
   /** Runs every step in order; one that misses or asks first does not stop the rest. */
   private async runMacro(macro: Macro, source: SpeechSource): Promise<void> {
     this.pending = null
+    const rows = await this.runSteps(macro.steps)
+    const l = this.deps.learning
+    if (l) this.safely(() => l.record({ text: macro.name, source, by: 'rule', kind: 'macro', result: 'ok' }))
+    this.notify({ kind: 'card', title: `'${macro.name}' 실행했어요`, rows })
+  }
+
+  /**
+   * Reads each step sentence by the rules, then the AI (when allowed). The commands, or the
+   * first step neither could read. AI calls go into the history like any other.
+   */
+  private async readSteps(
+    name: string,
+    kind: 'defineMacro' | 'defineRoutine',
+    steps: string[],
+    allowAi: boolean,
+    source: SpeechSource
+  ): Promise<ExecIntent[] | string> {
+    const intents: ExecIntent[] = []
+    const u: Utterance = { text: name, source, recorded: false }
+    const keep = (): void => {
+      const l = this.deps.learning
+      if (!u.ai || !l) return
+      this.safely(() => l.record({ text: name, source: u.source, by: 'ai', kind, result: 'ok', ai: u.ai }))
+    }
+    for (const step of steps) {
+      const read = this.deps.match(step)
+      let intent: ExecIntent | null = read && isExec(read) ? read : null
+      const ai = this.deps.ai
+      if (!intent && allowAi && ai) {
+        const r = await this.interpret(ai, u, step, await ai.context())
+        if (r.kind === 'intent') intent = r.intent
+      }
+      if (!intent) {
+        keep()
+        return step
+      }
+      intents.push(intent)
+    }
+    keep()
+    return intents
+  }
+
+  /** Runs every step in order; one that misses or asks first does not stop the rest. */
+  private async runSteps(steps: ExecIntent[]): Promise<CardRow[]> {
     const rows: CardRow[] = []
-    for (const [n, step] of macro.steps.entries()) {
+    for (const [n, step] of steps.entries()) {
       let result: string
       try {
         const o = await this.run(step)
@@ -1004,9 +1043,72 @@ export class Orchestrator {
       }
       rows.push({ label: `${n + 1}`, value: `${stepLabel(step)} — ${result}` })
     }
+    return rows
+  }
+
+  /** "평일 8시마다 일정 요약해줘": a card of the steps; saved on yes (like a macro). */
+  private async defineRoutine(
+    r: Extract<Intent, { kind: 'defineRoutine' }>,
+    allowAi: boolean,
+    source: SpeechSource
+  ): Promise<void> {
+    this.pending = null
+    const book = this.deps.routines
+    if (!book) return this.notify(bubble('루틴을 만들 수 없어요'))
+    const label = routineLabel(r.days, r.time)
+    const intents = await this.readSteps(label, 'defineRoutine', r.steps, allowAi, source)
+    if (typeof intents === 'string') {
+      return this.notify(bubble(`'${intents}'${eul(intents)} 알아듣지 못해서 루틴을 만들지 않았어요`))
+    }
+    const asks = confirmSteps(intents)
+    if (asks) return this.notify(bubble(`확인이 필요한 명령(${asks})은 루틴에 넣을 수 없어요`))
+    const prompt: Presentation = {
+      kind: 'card',
+      title: `${label}마다 이렇게 할까요?`,
+      rows: intents.map((i, n) => ({ label: `${n + 1}`, value: stepLabel(i) })),
+      actions: [
+        { id: 'yes', label: '만들기' },
+        { id: 'no', label: '취소' }
+      ]
+    }
+    const run = async (): Promise<Presentation> => {
+      const saved = book.add({ days: r.days, time: r.time, steps: intents, label })
+      return bubble(saved === 'full' ? '루틴이 20개라 더 만들 수 없어요' : `${label} 루틴을 만들었어요`)
+    }
+    this.show({ confirm: { prompt, run } })
+  }
+
+  private showRoutines(): void {
+    const list = this.deps.routines ? (this.safely(() => this.deps.routines!.list()) ?? []) : []
+    if (list.length === 0) return this.notify(bubble('만든 루틴이 없어요'))
+    this.notify({
+      kind: 'card',
+      title: `루틴 ${list.length}개`,
+      rows: list.map((r, i) => ({ label: `${i + 1}번`, value: `${r.label} · ${r.steps.map(stepLabel).join(', ')}` })),
+      holdMs: ANSWER_HOLD_MS,
+      dismiss: true
+    })
+  }
+
+  private forgetRoutine(index: number): void {
+    const gone = this.deps.routines ? this.safely(() => this.deps.routines!.remove(index)) : null
+    this.notify(bubble(gone ? `${gone.label} 루틴을 지웠어요` : `${index}번 루틴은 없어요`))
+  }
+
+  /** Called every second (Scheduler): routines whose time has come run now, no AI. */
+  async checkRoutines(): Promise<void> {
+    const book = this.deps.routines
+    if (!book) return
+    const due = this.safely(() => book.due(new Date(this.now()))) ?? []
+    for (const r of due) await this.runRoutine(r)
+  }
+
+  /** Runs a routine's steps; the result is one card, shown when no card waits for an answer. */
+  async runRoutine(r: Routine): Promise<void> {
+    const rows = await this.runSteps(r.steps)
     const l = this.deps.learning
-    if (l) this.safely(() => l.record({ text: macro.name, source, by: 'rule', kind: 'macro', result: 'ok' }))
-    this.notify({ kind: 'card', title: `'${macro.name}' 실행했어요`, rows })
+    if (l) this.safely(() => l.record({ text: null, source: 'hotkey', by: 'rule', kind: 'routine', result: 'ok' }))
+    this.notifyWhenFree({ kind: 'card', title: `'${r.label}' 루틴 실행했어요`, rows, holdMs: HOLD_MS })
   }
 
   private showMacros(): void {

@@ -172,12 +172,14 @@ export function parseAddEvent(
   return { event: { title: title.slice(0, 60), date: fmt(date), time } }
 }
 
-/** "오늘 일정 알려줘" → today; "내일 스케줄" → tomorrow. */
+/** "오늘 일정 알려줘" → today; "내일 스케줄" → tomorrow; "일정 요약해줘" → today. */
 export function parseScheduleQuery(text: string): 'today' | 'tomorrow' | null {
   const t = normalize(text)
   if (ADD_VERB.test(t)) return null
-  const m = t.match(/^(오늘|내일)\s*(일정|스케줄)(\s*(알려|뭐|있|보여|확인|말해).*)?$/)
-  return m ? (m[1] === '오늘' ? 'today' : 'tomorrow') : null
+  // "일정 요약해줘" (a routine's step) is today; a bare "일정" is not a question
+  const m = t.match(/^(?:(오늘|내일)\s*)?(일정|스케줄)(\s*(알려|뭐|있|보여|확인|말해|요약|정리).*)?$/)
+  if (!m || (!m[1] && !m[3])) return null
+  return m[1] === '내일' ? 'tomorrow' : 'today'
 }
 
 /** "메일 온 거 있어?", "안 읽은 메일 보여줘". Not "메일 앱 켜줘" (an app). */

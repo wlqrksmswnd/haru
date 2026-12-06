@@ -55,6 +55,7 @@ import { MacroBook } from './learn/macros'
 import { Orchestrator, type HaruState } from './orchestrator'
 import { TimerBook } from './routine/timers'
 import { Scheduler } from './routine/scheduler'
+import { RoutineBook } from './routine/routines'
 import type { Look } from './overlay'
 import { createOverlayWindow, initialLayout, OverlayMover } from './overlayWindow'
 import { realExec } from './shell'
@@ -603,6 +604,13 @@ function start(): void {
     },
     Date.now
   )
+  const routineBook = new RoutineBook(
+    {
+      get: () => memory.get().routines ?? [],
+      set: (r) => memory.update((m) => void (m.routines = r))
+    },
+    Date.now
+  )
   let shortcutNames: { names: string[]; at: number } | null = null
   const appNames = async (): Promise<string[]> => {
     if (!shortcutNames || Date.now() - shortcutNames.at >= SHORTCUT_NAMES_TTL_MS) {
@@ -813,6 +821,7 @@ function start(): void {
       }
     },
     timers: timerBook,
+    routines: routineBook,
     present,
     setState
   })
@@ -823,7 +832,7 @@ function start(): void {
       const h = setInterval(fn, ms)
       return () => clearInterval(h)
     },
-    tasks: [() => orch.checkTimers()]
+    tasks: [() => orch.checkTimers(), () => void orch.checkRoutines().catch((e) => console.error('[haru] routine', e))]
   })
   scheduler.start()
   google.start()

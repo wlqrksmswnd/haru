@@ -1,7 +1,8 @@
 import { parseKoreanNumber } from './koreanNumber'
 import { fixMishearing } from './mishearing'
 import type { Intent } from './types'
-import { parseMacroDefinition } from './macroParse'
+import { parseMacroDefinition, splitSteps } from './macroParse'
+import { parseRoutine } from '../routine/routineParse'
 import { isMailQuery, parseAddEvent, parseScheduleQuery } from '../google/dateParse'
 import { parseArrange, parseCloseApp } from './windowParse'
 import { parseMedia, parseVolume } from './mediaParse'
@@ -16,6 +17,9 @@ const YES = /^(응|음|어|네|예|넵|그래|좋아|맞아|웅)(\s*(그래|좋�
 const SHOW_TIMERS = /^(타이머|알림|알람|리마인더)\s*(목록)?\s*(뭐|있|보여|확인|알려)/
 /** "타이머 취소해줘", "2번 알림 취소해줘". */
 const CANCEL_TIMER = /^(?:(\S+?)\s*번\s*)?(타이머|알림|알람|리마인더)\s*(을|를)?\s*(취소|지워|없애|삭제)/
+/** "루틴 보여줘", "1번 루틴 지워줘" (stage 3.5-4). */
+const SHOW_ROUTINES = /^루틴\s*(목록)?\s*(뭐|있|보여|확인|알려)/
+const FORGET_ROUTINE = /^(\S+?)\s*번\s*루틴\s*(을|를)?\s*(지워|삭제|없애|취소|그만)/
 const MISHEARD = /^(잘못\s*(알아\s*)?들었(어|어요|네|잖아)?|그거\s*아니(야|에요|라고))$/
 const LEARNING_STATS = /^(얼마나|뭐|뭘|뭐뭐)\s*배웠(어|어요|니|나)?$/
 const IS_GAME = /^(이것도|이거|이건|이것은|얘도|얘)\s*게임(이야|이에요|이다|임|이라고)?$/
@@ -155,6 +159,15 @@ export function matchIntent(text: string, now: Date = new Date()): Intent | null
   if (forgetMacro) return { kind: 'forgetMacro', name: forgetMacro.replace(/^['"‘“]|['"’”]$/g, '') }
   const macro = parseMacroDefinition(t)
   if (macro) return { kind: 'defineMacro', ...macro }
+  // Routines: a step body like a macro's, so before every command rule
+  const routine = parseRoutine(t)
+  if (routine) return { kind: 'defineRoutine', days: routine.days, time: routine.time, steps: splitSteps(routine.body) }
+  if (SHOW_ROUTINES.test(t)) return { kind: 'showRoutines' }
+  const forgetRoutine = t.match(FORGET_ROUTINE)
+  if (forgetRoutine) {
+    const n = parseKoreanNumber(forgetRoutine[1])
+    if (n !== null && n > 0) return { kind: 'forgetRoutine', index: n }
+  }
   const rule = matchRule(t)
   if (rule) return rule
 

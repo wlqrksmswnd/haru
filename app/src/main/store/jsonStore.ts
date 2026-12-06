@@ -5,6 +5,7 @@ import type { LearnedPhrase } from '../learn/phrases'
 import type { RuleEntry } from '../learn/rules'
 import type { Macro } from '../learn/macros'
 import type { TimerEntry } from '../routine/timers'
+import type { Routine } from '../routine/routines'
 
 export type Config = {
   /** Listen (talk to Haru). */
@@ -97,6 +98,8 @@ export type Memory = {
   games: { include: string[]; exclude: string[] }
   /** Reminders and timers (stage 3.5-4), kept across a restart. */
   timers: TimerEntry[]
+  /** Routines: commands on chosen days at a time (stage 3.5-4). */
+  routines: Routine[]
 }
 
 export const DEFAULT_MEMORY: Memory = {
@@ -112,7 +115,8 @@ export const DEFAULT_MEMORY: Memory = {
   macros: {},
   google: null,
   games: { include: [], exclude: [] },
-  timers: []
+  timers: [],
+  routines: []
 }
 
 export class JsonStore<T extends object> {

@@ -20,6 +20,9 @@ export type ExecIntent = Exclude<
       | 'gameMode'
       | 'calc'
       | 'clipboard'
+      | 'defineRoutine'
+      | 'showRoutines'
+      | 'forgetRoutine'
   }
 >
 

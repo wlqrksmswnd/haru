@@ -86,6 +86,10 @@ export type Intent =
   | { kind: 'cancelTimer'; index: number | null }
   /** "10분 뒤에 서버 켜줘": a command for later, which Haru does not run (now or later). */
   | { kind: 'laterCommand' }
+  /** "평일 8시마다 일정 요약해줘": days 0 (Sunday)…6, time HH:MM, step sentences. */
+  | { kind: 'defineRoutine'; days: number[]; time: string; steps: string[] }
+  | { kind: 'showRoutines' }
+  | { kind: 'forgetRoutine'; index: number }
 export type CardRow = { label: string; value: string }
 /**
  * Card buttons: yes/no, `pick:<i>` for the i-th (0-based) choice, and on an AI answer card
