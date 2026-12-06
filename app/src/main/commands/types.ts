@@ -94,6 +94,9 @@ export type Intent =
   | { kind: 'moveEvent'; words: string[]; date: string | null; time: string | null }
   /** "치과 일정 지워줘" */
   | { kind: 'deleteEvent'; words: string[] }
+  /** "할 일에 우유 사기 추가해줘" (Google Tasks) */
+  | { kind: 'addTask'; title: string }
+  | { kind: 'showTasks' }
   /** null: all; a number: the Nth. */
   | { kind: 'stopWatch'; index: number | null }
   /** "평일 8시마다 일정 요약해줘": days 0 (Sunday)…6, time HH:MM, step sentences. */

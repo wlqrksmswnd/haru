@@ -140,6 +140,8 @@ function valueOf(intent: ExecIntent): { slot: SlotKind; value: string | number }
     case 'deleteEvent':
     case 'showSchedule':
     case 'showMail':
+    case 'addTask':
+    case 'showTasks':
     case 'arrangeWindows':
     case 'volume':
     case 'media':

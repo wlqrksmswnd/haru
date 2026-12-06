@@ -338,3 +338,9 @@ test('moving and deleting calendar events (stage 3.5-4)', () => {
   expect(matchIntent('회의 모드 묶음 지워줘')).toEqual({ kind: 'forgetMacro', name: '회의 모드' })
   expect(matchIntent('크롬 왼쪽으로 옮겨줘')?.kind).not.toBe('moveEvent')
 })
+
+test('Google Tasks (stage 3.5-4)', () => {
+  expect(matchIntent('할 일에 우유 사기 추가해줘')).toEqual({ kind: 'addTask', title: '우유 사기' })
+  expect(matchIntent('할 일 보여줘')).toEqual({ kind: 'showTasks' })
+  expect(matchIntent('내일 3시 회의 일정 추가해줘')).toMatchObject({ kind: 'addEvent' })
+})

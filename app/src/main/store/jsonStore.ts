@@ -93,6 +93,8 @@ export type Memory = {
     mailSince: number | null
     firedReminders: Record<string, number>
     todoDigestDate: string | null
+    /** What the user granted at sign-in (Google Tasks is optional). */
+    scopes?: string[]
   } | null
   /** Programs the user said are (include) or are not (exclude) games: exe names, lowercase. */
   games: { include: string[]; exclude: string[] }

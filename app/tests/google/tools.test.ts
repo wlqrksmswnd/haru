@@ -6,9 +6,11 @@ import type { GoogleState } from '../../src/main/google/client'
 import type { Gmail } from '../../src/main/google/gmail'
 import { GMAIL_INBOX, Notices } from '../../src/main/google/notices'
 import { createGoogleTools, NOT_CONNECTED } from '../../src/main/google/tools'
+import type { TaskItem } from '../../src/main/google/tasks'
 
 const now = new Date(2026, 11, 5, 10, 0)
-function setup(state: GoogleState = 'connected', events: CalEvent[] = [], safeMode = true) {
+function setup(state: GoogleState = 'connected', events: CalEvent[] = [], safeMode = true, tasksGranted = true) {
+  const tasks = { list: vi.fn(async () => [] as TaskItem[]), add: vi.fn(async () => {}) }
   const calendar: Calendar = {
     list: vi.fn(async () => events),
     insert: vi.fn(async () => {}),
@@ -35,9 +37,11 @@ function setup(state: GoogleState = 'connected', events: CalEvent[] = [], safeMo
     saveAttachments: vi.fn(async () => ({ saved: [] as string[], skipped: 0 })),
     reveal: vi.fn(),
     afterInsert: vi.fn(),
-    safeMode: () => safeMode
+    safeMode: () => safeMode,
+    tasks,
+    tasksGranted: () => tasksGranted
   }
-  return { tools: createGoogleTools(deps), deps, calendar, gmail, notices }
+  return { tools: createGoogleTools(deps), deps, calendar, gmail, notices, tasks }
 }
 const present = (o: ToolOutcome | null): Presentation => {
   if (!o || !('present' in o)) throw new Error('not a presentation')
@@ -264,5 +268,53 @@ describe('moving and deleting events (stage 3.5-4)', () => {
     expect(s.calendar.remove).toHaveBeenCalledWith('d1')
     const off = setup('connected', [dentist], false)
     expect(present(await off.tools.deleteEvent(['치과']))).toEqual({ kind: 'bubble', text: '치과 일정을 지웠어요' })
+  })
+})
+
+describe('Google Tasks (stage 3.5-4)', () => {
+  const NO_TASKS = "할 일 권한이 없어요. 트레이에서 Google을 다시 연결하고 '할 일' 항목도 체크해 주세요"
+
+  it('addTask asks, then adds', async () => {
+    const s = setup()
+    const o = await s.tools.addTask('우유 사기')
+    if (!('confirm' in o)) throw new Error('no confirm')
+    expect(o.confirm.prompt).toEqual({
+      kind: 'card',
+      title: '할 일에 넣을까요?',
+      rows: [{ label: '', value: '우유 사기' }],
+      actions: [
+        { id: 'yes', label: '넣기' },
+        { id: 'no', label: '취소' }
+      ]
+    })
+    expect(await o.confirm.run()).toEqual({ present: { kind: 'bubble', text: '할 일에 넣었어요' } })
+    expect(s.tasks.add).toHaveBeenCalledWith('우유 사기')
+  })
+
+  it('showTasks: a card, or none left', async () => {
+    const s = setup()
+    expect(present(await s.tools.showTasks())).toEqual({ kind: 'bubble', text: '남은 할 일이 없어요' })
+    s.tasks.list.mockResolvedValue([
+      { id: 't1', title: '우유 사기', due: '2026-12-08' },
+      { id: 't2', title: '보고서', due: null }
+    ])
+    expect(present(await s.tools.showTasks())).toMatchObject({
+      kind: 'card',
+      title: '할 일 2개',
+      rows: [
+        { label: '12/8', value: '우유 사기' },
+        { label: '', value: '보고서' }
+      ]
+    })
+  })
+
+  it('no permission (not granted, or a 403): says how to grant it, and stays connected', async () => {
+    const s = setup('connected', [], true, false)
+    expect(present(await s.tools.addTask('우유 사기'))).toEqual({ kind: 'bubble', text: NO_TASKS })
+    expect(present(await s.tools.showTasks())).toEqual({ kind: 'bubble', text: NO_TASKS })
+    const f = setup()
+    f.tasks.list.mockRejectedValue(new Error('google api 403'))
+    expect(present(await f.tools.showTasks())).toEqual({ kind: 'bubble', text: NO_TASKS })
+    expect(present(await setup('disconnected').tools.showTasks())).toEqual({ kind: 'bubble', text: NOT_CONNECTED })
   })
 })

@@ -18,6 +18,7 @@ export function isConfirmStep(i: ExecIntent): boolean {
     i.kind === 'addEvent' ||
     i.kind === 'moveEvent' ||
     i.kind === 'deleteEvent' ||
+    i.kind === 'addTask' ||
     (i.kind === 'docker' && i.op === 'stop')
   )
 }
@@ -27,6 +28,7 @@ export function confirmStepLabel(i: ExecIntent): string {
   if (i.kind === 'docker') return '컨테이너 끄기'
   if (i.kind === 'moveEvent') return '일정 옮기기'
   if (i.kind === 'deleteEvent') return '일정 지우기'
+  if (i.kind === 'addTask') return '할 일 넣기'
   return '일정 저장'
 }
 /** Words after the name that only say "do it": "집중 모드 켜줘", "집중 모드를 시작해". */
@@ -72,6 +74,10 @@ export function stepLabel(i: ExecIntent): string {
       return 'Claude 창 보기'
     case 'showMail':
       return '메일 보기'
+    case 'addTask':
+      return `할 일 넣기: ${i.title}`
+    case 'showTasks':
+      return '할 일 보기'
     case 'showSchedule':
       return i.day === 'today' ? '오늘 일정 보기' : '내일 일정 보기'
     case 'addEvent':

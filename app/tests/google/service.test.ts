@@ -193,6 +193,21 @@ describe('GoogleService', () => {
     expect(s.timers).toHaveLength(0)
   })
 
+  it('Tasks is optional: connected without it; granted scopes are kept (stage 3.5-4)', async () => {
+    const both = 'https://www.googleapis.com/auth/gmail.readonly https://www.googleapis.com/auth/calendar.events'
+    for (const scope of [both, `${both} https://www.googleapis.com/auth/tasks`]) {
+      const s = setup({ scope })
+      const done = s.svc.connect()
+      await flush()
+      const auth = new URL(s.opened[0])
+      expect(auth.searchParams.get('scope')).toContain('https://www.googleapis.com/auth/tasks')
+      s.redirect(`?state=${auth.searchParams.get('state')}&code=c0de`)
+      await done
+      expect(s.svc.state).toBe('connected')
+      expect(s.mem()?.scopes).toEqual(scope.split(' '))
+    }
+  })
+
   it('a saved token starts the watchers', () => {
     const s = setup({
       token: 'rt',

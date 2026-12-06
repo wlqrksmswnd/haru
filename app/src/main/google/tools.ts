@@ -3,6 +3,7 @@ import { pickId, type CardRow, type Presentation, type ToolOutcome } from '../co
 import { CALENDAR_URL, classifyEvent, type CalEvent, type Calendar, type NewEvent } from './calendar'
 import { matchEvents } from './eventEdit'
 import { askOrRun } from '../safety/policy'
+import type { Tasks } from './tasks'
 import type { GoogleState } from './client'
 import { PRIMARY_QUERY, type Gmail } from './gmail'
 import { GMAIL_INBOX, type Notices } from './notices'
@@ -18,6 +19,9 @@ export type GoogleTools = {
   /** "치과 일정 4시로 옮겨줘": date YYYY-MM-DD and time HH:MM, either may be null (kept). */
   moveEvent(words: string[], date: string | null, time: string | null): Promise<ToolOutcome>
   deleteEvent(words: string[]): Promise<ToolOutcome>
+  /** Google Tasks, when the permission was granted. */
+  addTask(title: string): Promise<ToolOutcome>
+  showTasks(): Promise<ToolOutcome>
   /** A `google:<n>` click; null when there is nothing to show (a link was opened). */
   action(n: number): Promise<ToolOutcome | null>
 }
@@ -38,12 +42,18 @@ export type GoogleToolDeps = {
   afterInsert(): void
   /** Safe mode (config): moving and deleting ask first while it is on. */
   safeMode: () => boolean
+  tasks: Tasks
+  /** The Tasks permission was granted at sign-in. */
+  tasksGranted: () => boolean
 }
 
 const say = (text: string): ToolOutcome => ({ present: { kind: 'bubble', text } })
 /** Events looked for when moving or deleting: from today, this many days. */
 const EDIT_DAYS = 30
 const EDIT_CHOICES_MAX = 5
+export const NO_TASKS = "할 일 권한이 없어요. 트레이에서 Google을 다시 연결하고 '할 일' 항목도 체크해 주세요"
+/** A 403: the permission was not granted (the connection itself is fine). */
+const isForbidden = (e: unknown): boolean => e instanceof Error && e.message.includes('403')
 const DAYS = '일월화수목금토'
 const KIND_NAME = { meeting: '회의', deadline: '마감', todo: '할 일' } as const
 const pad = (n: number): string => String(n).padStart(2, '0')
@@ -284,6 +294,57 @@ export function createGoogleTools(d: GoogleToolDeps): GoogleTools {
           return say(`${e.title} 일정을 지웠어요`)
         })
       })
+    },
+
+    async addTask(title) {
+      const no = blocked()
+      if (no) return no
+      if (!d.tasksGranted()) return say(NO_TASKS)
+      const prompt: Presentation = {
+        kind: 'card',
+        title: '할 일에 넣을까요?',
+        rows: [{ label: '', value: title }],
+        actions: [
+          { id: 'yes', label: '넣기' },
+          { id: 'no', label: '취소' }
+        ]
+      }
+      const run = async (): Promise<ToolOutcome> => {
+        try {
+          await d.tasks.add(title)
+        } catch (err) {
+          if (isForbidden(err)) return say(NO_TASKS)
+          console.error('[haru] tasks add failed:', err instanceof Error ? err.message : err)
+          return say('할 일에 넣지 못했어요')
+        }
+        return say('할 일에 넣었어요')
+      }
+      return { confirm: { prompt, run } }
+    },
+
+    async showTasks() {
+      const no = blocked()
+      if (no) return no
+      if (!d.tasksGranted()) return say(NO_TASKS)
+      let items
+      try {
+        items = await d.tasks.list()
+      } catch (err) {
+        if (isForbidden(err)) return say(NO_TASKS)
+        return say('할 일을 읽지 못했어요')
+      }
+      if (items.length === 0) return say('남은 할 일이 없어요')
+      return {
+        present: {
+          kind: 'card',
+          title: `할 일 ${items.length}개`,
+          rows: items.map((t) => {
+            const [, m, day] = t.due ? t.due.split('-').map(Number) : []
+            return { label: t.due ? `${m}/${day}` : '', value: t.title }
+          }),
+          dismiss: true
+        }
+      }
     },
 
     async action(n) {

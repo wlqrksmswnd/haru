@@ -10,6 +10,8 @@ export const SCOPES = [
   'https://www.googleapis.com/auth/gmail.readonly',
   'https://www.googleapis.com/auth/calendar.events'
 ]
+/** Asked for, but not needed to connect: Google Tasks (stage 3.5-4). */
+export const OPTIONAL_SCOPES = ['https://www.googleapis.com/auth/tasks']
 const AUTH_URL = 'https://accounts.google.com/o/oauth2/v2/auth'
 const TOKEN_URL = 'https://oauth2.googleapis.com/token'
 const REVOKE_URL = 'https://oauth2.googleapis.com/revoke'
@@ -54,7 +56,7 @@ export function authUrl(
     client_id: c.clientId,
     response_type: 'code',
     redirect_uri: redirectUri,
-    scope: SCOPES.join(' '),
+    scope: [...SCOPES, ...OPTIONAL_SCOPES].join(' '),
     code_challenge: challenge,
     code_challenge_method: 'S256',
     access_type: 'offline',

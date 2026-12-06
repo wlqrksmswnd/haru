@@ -3,6 +3,7 @@ import { describe, expect, it, vi } from 'vitest'
 import {
   GoogleAuthError,
   SCOPES,
+  OPTIONAL_SCOPES,
   authUrl,
   exchangeCode,
   parseClientFile,
@@ -54,7 +55,7 @@ describe('authUrl', () => {
     expect(q.get('client_id')).toBe(client.clientId)
     expect(q.get('response_type')).toBe('code')
     expect(q.get('redirect_uri')).toBe('http://127.0.0.1:5000')
-    expect(q.get('scope')).toBe(SCOPES.join(' '))
+    expect(q.get('scope')).toBe([...SCOPES, ...OPTIONAL_SCOPES].join(' '))
     expect(q.get('code_challenge')).toBe('chal')
     expect(q.get('code_challenge_method')).toBe('S256')
     expect(q.get('access_type')).toBe('offline')
