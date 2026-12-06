@@ -237,4 +237,4 @@ git commit -m "feat(safety): classify commands (read/ask/block) and askOrRun for
 
 ## 기록
 
-(실행하면서 채운다)
+- **구현 (2026-12-06, `feat/safety`):** Task 1~5 커밋. 테스트 1078개, 타입 검사, 빌드 통과. AI 해석은 바꾸지 않아 평가는 돌리지 않음. 띄우는 명령이 막히면 `guardSpawner`가 던지고, 그 오류는 서버·빌드 도구를 거쳐 오케스트레이터의 "문제가 생겼어요"로 보인다(사용자가 승인한 npm 스크립트라 실제로는 드묾).

@@ -83,9 +83,11 @@ npm run eval         # AI 평가 세트를 실제 키로(ANTHROPIC_API_KEY, 약 
 
 **OS 호출은 모두 주입 가능한 `Exec`/`Spawner`를 거친다** (`shell.ts`). 단위 테스트는 가짜 exec로 돌고 실제 PowerShell을 부르지 않는다. 새 도구도 이 방식을 따른다.
 
+**안전** (`app/src/main/safety/`, 3.5단계 1번, 계획 `plans/2026-12-06-haru-safety.md`): `policy.ts` `classifyCommand(file, args)`가 명령을 read / ask / block으로 나눈다. 셸(`powershell -Command`, `cmd /c`)이면 `;`·`&&`·`|` 등으로 나눈 각 명령의 **첫 낱말**로 판정해서 `-Format`이나 따옴표 안의 낱말은 읽기로 남는다. block은 포맷·디스크·종료·재시작·`bcdedit`과 **휴지통을 거치지 않는 지우기 전부**(`Remove-Item`·`del`·`rm`·`rd` 등), ask는 프로세스 종료(`taskkill` 포함)·파일 바꾸기·레지스트리·서비스. `index.ts`가 도구에 넘기는 `exec`·`spawner`를 `guard.ts`의 `guardExec`·`guardSpawner`로 감싸서 block은 실행하지 않고(code 126, "막힌 명령이라 실행하지 않았어요"), ask와 띄운 명령은 모두 `%APPDATA%\Haructions.jsonl`(`ActionLog`, 최근 2,000줄, 트레이 "실행 기록 열기")에 정확한 명령으로 남긴다. read(5초마다 도는 조회)는 기록하지 않고, 기록이 실패해도 명령은 실행된다. 새 기능이 "먼저 묻기"가 필요하면 `askOrRun(risk, config.safeMode, prompt, run)`으로 확인 카드를 만든다(안전 모드를 끄면 바로 실행). 3단계까지의 확인 카드는 이걸 거치지 않고 그대로다. 지우기는 `recycle.ts`(Electron `shell.trashItem`)로만.
+
 **오버레이** (`overlay.ts`, `overlayWindow.ts`, `renderer/`): 투명·항상 위·**포커스를 받지 않는**(`focusable: false`, `showInactive()`) 700×440 창이다. 평소에는 클릭이 통과하고, 캐릭터·카드·로그 패널 위에서만 렌더러가 `haru:interactive`로 마우스를 받는다. 캐릭터를 드래그하면 메인이 커서를 따라 창을 옮기고, 놓으면 `overlayLayout()`이 캐릭터를 작업 영역 안에 두고 패널이 열릴 방향(`Side`: 왼쪽/오른쪽, 위/아래)을 정한다. 위치는 `memory.json`의 `characterPos`에 저장한다. 표시 종류는 `Presentation`의 `bubble`(5초) / `card`(10초, 버튼이 있으면 30초) / `log`(마우스를 올려 두면 안 닫힘)이고, 새 표시가 이전 것을 바꾼다. 렌더러 ↔ 메인 IPC 채널은 `haru:*`이며 preload(`src/preload/index.ts`, 타입은 `index.d.ts`)에 모여 있다.
 
-**저장소**: `%APPDATA%\Haru\config.json`(사용자 설정: 단축키, 프로젝트 폴더, 캐릭터 이미지, 바로가기 폴더)과 `memory.json`(하루가 쌓는 것: 마지막 프로젝트, 승인한 스크립트, 캐릭터 위치, 별명, Claude Code 알림 토큰·포트, 프로젝트 한 줄 설명 `projectDescriptions`, 배운 표현 `learnedPhrases`, 기억 `rules`, 묶음 `macros`). `store/jsonStore.ts`가 기본값 위에 파일 값을 덮어 읽어서 새 키는 자동으로 기본값을 갖는다. 깨진 파일은 `.bad-<시각>`으로 옮겨 두고 기본값으로 시작한다.
+**저장소**: `%APPDATA%\Haru\config.json`(사용자 설정: 단축키, 프로젝트 폴더, 캐릭터 이미지, 바로가기 폴더, 안전 모드 `safeMode` 기본 true)과 `memory.json`(하루가 쌓는 것: 마지막 프로젝트, 승인한 스크립트, 캐릭터 위치, 별명, Claude Code 알림 토큰·포트, 프로젝트 한 줄 설명 `projectDescriptions`, 배운 표현 `learnedPhrases`, 기억 `rules`, 묶음 `macros`). `store/jsonStore.ts`가 기본값 위에 파일 값을 덮어 읽어서 새 키는 자동으로 기본값을 갖는다. 깨진 파일은 `.bad-<시각>`으로 옮겨 두고 기본값으로 시작한다.
 
 ## 작업 시 주의
 
