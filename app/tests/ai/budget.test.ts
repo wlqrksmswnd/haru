@@ -49,3 +49,10 @@ test('strict tools stay within 24 optional parameters with every tool on', () =>
     }, 0)
   expect(optional).toBeLessThanOrEqual(24)
 })
+
+// PC eval 2026-12-07: "레디스 좀 꺼 줘 도커에 있는 거" sent 21 strict tools and the API refused
+// the whole request ("Too many strict tools (21). The maximum … is 20").
+test('at most 20 strict tools with every tool on', () => {
+  const strict = (buildTools(bigContext(), undefined, ALL) as { strict?: boolean }[]).filter((t) => t.strict)
+  expect(strict.length).toBeLessThanOrEqual(20)
+})

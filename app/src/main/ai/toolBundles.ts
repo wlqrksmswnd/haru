@@ -28,12 +28,15 @@ const MAX_PLACEMENTS = 6
 
 const NAME_TEXT = '사용자가 말한 이름 그대로(예: "크롬", "슬랙").'
 
-/** Every property required: strict tools allow only 24 optional ones across all tools. */
+/**
+ * Not strict: the API takes at most 20 strict tools and the base set has 16 (PC eval 2026-12-07,
+ * window + docker made 21 and the whole request failed). bundleIntent checks every value instead.
+ * Every property is still required, so the model fills them all.
+ */
 function tool(name: string, description: string, properties: Record<string, unknown>): Anthropic.Messages.Tool {
   return {
     name,
     description,
-    strict: true,
     input_schema: { type: 'object', properties, required: Object.keys(properties), additionalProperties: false }
   }
 }
