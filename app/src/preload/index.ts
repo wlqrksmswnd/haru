@@ -2,6 +2,7 @@ import { contextBridge, ipcRenderer } from 'electron'
 import type { ActionId, Presentation } from '../main/commands/types'
 import type { HaruState } from '../main/orchestrator'
 import type { Look, Side } from '../main/overlay'
+import type { Heard } from '../main/voice/heard'
 
 const haru = {
   onPresent: (cb: (p: Presentation) => void): void => {
@@ -18,6 +19,9 @@ const haru = {
   },
   onLook: (cb: (l: Look) => void): void => {
     ipcRenderer.on('haru:look', (_e, l: Look) => cb(l))
+  },
+  onHeard: (cb: (h: Heard | null) => void): void => {
+    ipcRenderer.on('haru:heard', (_e, h: Heard | null) => cb(h))
   },
   drag: (phase: 'start' | 'end'): void => ipcRenderer.send('haru:drag', phase),
   menu: (): void => ipcRenderer.send('haru:menu'),

@@ -10,6 +10,8 @@ export type WakeSettings = { enabled: boolean; threshold: number }
 export type VoiceEvent =
   | { type: 'ready'; device: string }
   | { type: 'listening' }
+  /** Text read so far while recording (sherpa, may be wrong); only between listening and transcript. */
+  | { type: 'partial'; text: string }
   | { type: 'transcript'; text: string; source: TranscriptSource }
   | { type: 'wake'; score: number }
   | { type: 'wakeStatus'; state: WakeState; reason?: string }
@@ -41,6 +43,8 @@ function parseEvent(line: string): VoiceEvent | null {
       return typeof o.device === 'string' ? { type: 'ready', device: o.device } : null
     case 'listening':
       return { type: 'listening' }
+    case 'partial':
+      return typeof o.text === 'string' ? { type: 'partial', text: o.text } : null
     case 'transcript':
       return typeof o.text === 'string'
         ? { type: 'transcript', text: o.text, source: o.source === 'wake' || o.source === 'followup' ? o.source : 'hotkey' }

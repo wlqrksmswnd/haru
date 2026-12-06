@@ -2,6 +2,7 @@ import io
 import json
 import queue
 import threading
+import time
 import wave
 
 import numpy as np
@@ -568,3 +569,94 @@ def test_hints_cmd_sanitizes_and_server_continues():
     lines = run(['{"cmd":"hints","words":"nope"}\n', '{"cmd":"shutdown"}\n'], t2)
     assert t2.hints == []
     assert not any(l["type"] == "error" for l in lines)
+
+
+# --- 녹음 중 실시간 글 (partial) ---
+
+
+class FrameRecorder(FakeRecorder):
+    """record()가 on_frame으로 프레임 3개를 넘긴다."""
+
+    def __init__(self):
+        super().__init__()
+        self.on_frames = []
+
+    def record(self, preroll_frames=HOTKEY_PREROLL_FRAMES, wake=False, followup=False, on_frame=None):
+        self.on_frames.append(on_frame)
+        if on_frame is not None:
+            for _ in range(3):
+                on_frame(np.zeros(480, "float32"))
+        return super().record(preroll_frames, wake, followup)
+
+
+class ScriptReader:
+    def __init__(self, texts):
+        self.texts = list(texts)
+        self.fed = threading.Event()
+
+    def feed(self, f):
+        t = self.texts.pop(0) if self.texts else None
+        if not self.texts:
+            self.fed.set()
+        return t
+
+    def close(self):
+        pass
+
+
+def test_partial_lines_come_between_listening_and_transcript():
+    reader = ScriptReader(["하", "하루", None])
+
+    class WaitingRecorder(FrameRecorder):
+        def record(self, *a, **kw):
+            audio = super().record(*a, **kw)
+            assert reader.fed.wait(TIMEOUT)  # 녹음이 끝나기 전에 펌프가 세 프레임을 다 읽음
+            time.sleep(0.05)
+            return audio
+
+    s = Server(recorder=WaitingRecorder(), partial_factory=lambda: reader)
+    s.send({"cmd": "listen"})
+    s.wait_type("transcript")
+    s.shutdown()
+    kinds = [(l["type"], l.get("text")) for l in s.stdout.lines if l["type"] in ("listening", "partial", "transcript")]
+    assert kinds == [("listening", None), ("partial", "하"), ("partial", "하루"), ("transcript", "서버 켜줘")]
+
+
+def test_a_partial_late_from_the_reader_is_dropped_after_transcript():
+    release = threading.Event()
+
+    class LateReader(ScriptReader):
+        def feed(self, f):
+            release.wait(TIMEOUT)  # 녹음이 끝난 뒤에야 글이 나옴
+            return "늦은 글"
+
+    s = Server(recorder=FrameRecorder(), partial_factory=lambda: LateReader([]))
+    s.send({"cmd": "listen"})
+    s.wait_type("transcript")
+    release.set()
+    time.sleep(0.2)
+    s.shutdown()
+    assert not any(l["type"] == "partial" for l in s.stdout.lines)
+
+
+def test_no_partial_factory_is_as_before():
+    rec = FrameRecorder()
+    s = Server(recorder=rec)
+    s.send({"cmd": "listen"})
+    s.wait_type("transcript")
+    s.shutdown()
+    assert rec.on_frames == [None]
+    assert not any(l["type"] == "partial" for l in s.stdout.lines)
+
+
+def test_wake_feed_while_not_listening_makes_no_partial():
+    made = []
+    wake = make_wake(FakeDetector(score=0.0))
+    wake.set_enabled(True)
+    s = Server(wake=wake, partial_factory=lambda: made.append(1) or ScriptReader(["x"]))
+    s.wait_type("wakeStatus")
+    for _ in range(5):
+        wake.feed(chunk_frame())
+    s.shutdown()
+    assert made == []
+    assert not any(l["type"] == "partial" for l in s.stdout.lines)

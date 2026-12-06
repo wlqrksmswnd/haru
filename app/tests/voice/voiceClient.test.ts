@@ -412,3 +412,24 @@ test('retry while paused does nothing (game mode keeps the model unloaded)', () 
   client.retry()
   expect(procs).toHaveLength(1)
 })
+
+test('partial lines become partial events; a non-string text is ignored', () => {
+  const { procs, events } = setup()
+  const p = procs[0]
+  p.emit('{"type":"partial","text":"하루"}')
+  p.emit('{"type":"partial","text":3}')
+  p.emit('{"type":"partial"}')
+  expect(events).toEqual([{ type: 'partial', text: '하루' }])
+})
+
+test('partial does not change busy: listen() still works after a stray partial', () => {
+  const { procs, client } = setup()
+  const p = procs[0]
+  p.emit('{"type":"ready","device":"cpu"}')
+  p.emit('{"type":"partial","text":"하루"}')
+  expect(client.listen()).toBe(true)
+  p.emit('{"type":"partial","text":"하루 서버"}')
+  expect(client.listen()).toBe(false)
+  p.emit('{"type":"transcript","text":"하루 서버 켜줘"}')
+  expect(client.listen()).toBe(true)
+})
