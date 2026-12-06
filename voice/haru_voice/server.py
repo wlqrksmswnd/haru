@@ -18,6 +18,7 @@ from typing import Callable, Optional, Protocol, TextIO
 
 import numpy as np
 
+from .partial import PartialPump, PartialReader
 from .recorder import HOTKEY_PREROLL_FRAMES, WAKE_PREROLL_FRAMES
 from .transcriber import clean_hints
 from .wake import SAMPLE_RATE, Rechunker, WakeDetector, WakeGate, save_clip
@@ -29,7 +30,11 @@ DEFAULT_UNAVAILABLE_REASON = "wake word model not loaded"
 
 class Recorder(Protocol):
     def record(
-        self, preroll_frames: int = HOTKEY_PREROLL_FRAMES, wake: bool = False, followup: bool = False
+        self,
+        preroll_frames: int = HOTKEY_PREROLL_FRAMES,
+        wake: bool = False,
+        followup: bool = False,
+        on_frame: Optional[Callable[[np.ndarray], None]] = None,
     ) -> np.ndarray: ...
 
 
@@ -56,6 +61,10 @@ class WakeLoop:
     불릴 때까지 프레임을 버린다. False면(이미 녹음 중) 계속 감지한다.
     테스트는 start() 없이 feed()를 직접 불러 동기적으로 돌린다.
     """
+
+    @property
+    def detector(self) -> WakeDetector:
+        return self._detector
 
     def __init__(
         self,
@@ -286,7 +295,9 @@ def run_server(
     wake: Optional[WakeLoop] = None,
     wake_unavailable_reason: Optional[str] = None,
     clips: Optional["ClipSink"] = None,
+    partial_factory: Optional[Callable[[], PartialReader]] = None,
 ) -> None:
+    """partial_factory(호출어 모델이 있을 때): 녹음하는 동안 실시간 글을 partial 줄로 보낸다."""
     out = _Output(stdout)
     jobs: queue.Queue[tuple] = queue.Queue()
 
@@ -308,10 +319,21 @@ def run_server(
             wake.pause()
         try:
             out.emit({"type": "listening"})
+            # 실시간 글은 녹음하는 동안만: 받아쓰기 전에 펌프를 멈춰 transcript 뒤에 partial이 없게 한다
+            pump = (
+                PartialPump(partial_factory, lambda t: out.emit({"type": "partial", "text": t}))
+                if partial_factory is not None
+                else None
+            )
             try:
-                audio = recorder.record(
-                    preroll_frames=preroll_frames, wake=source == "wake", followup=source == "followup"
-                )
+                kw = {"on_frame": pump.push} if pump is not None else {}
+                try:
+                    audio = recorder.record(
+                        preroll_frames=preroll_frames, wake=source == "wake", followup=source == "followup", **kw
+                    )
+                finally:
+                    if pump is not None:
+                        pump.stop()
                 text = transcriber.transcribe(audio)
             except Exception as e:  # 서버는 계속 살아 있어야 한다
                 out.emit({"type": "error", "message": str(e)}, end_recording=True)

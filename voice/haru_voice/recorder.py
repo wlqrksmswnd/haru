@@ -143,6 +143,7 @@ def collect(
     min_voiced_frames: int = 1,
     keep_on_timeout: bool = False,
     start_timeout: int = START_TIMEOUT_SECONDS,
+    on_frame: Optional[Callable[[np.ndarray], None]] = None,
 ) -> np.ndarray:
     """pre(직전 소리) + 이후 프레임을 말이 끝날 때까지 모은다.
 
@@ -152,7 +153,20 @@ def collect(
     (단축키는 1, 호출어는 WAKE_MIN_VOICED_FRAMES). 말이 시작된 뒤 SILENCE_FRAMES 동안 조용하면 끝.
     start_timeout초(기본 3초) 안에 말이 시작되지 않으면 빈 배열(keep_on_timeout이면 그때까지 모은 소리).
     next_frame이 None이면 마이크가 멈춘 것이다.
+    on_frame(실시간 글)은 직전 소리와 이후 프레임마다 한 번씩 부른다. 실패해도 녹음은 계속한다.
     """
+    def tap(f: np.ndarray) -> None:
+        nonlocal on_frame
+        if on_frame is None:
+            return
+        try:
+            on_frame(f)
+        except Exception as e:
+            print(f"[haru_voice] on_frame failed, partial text off: {e}", file=sys.stderr, flush=True)
+            on_frame = None
+
+    for f in pre:
+        tap(f)
     live: list[np.ndarray] = []
     rms_history: list[float] = []
     max_frames = MAX_SECONDS * 1000 // FRAME_MS
@@ -164,6 +178,7 @@ def collect(
         if frame is None:
             raise RuntimeError("마이크 입력이 멈췄어요")
         live.append(frame)
+        tap(frame)
         r = rms(frame)
         rms_history.append(r)
         run = run + 1 if r >= THRESHOLD else 0
@@ -229,7 +244,11 @@ class Recorder:
         self._buffer.set_wake_sink(cb)
 
     def record(
-        self, preroll_frames: int = HOTKEY_PREROLL_FRAMES, wake: bool = False, followup: bool = False
+        self,
+        preroll_frames: int = HOTKEY_PREROLL_FRAMES,
+        wake: bool = False,
+        followup: bool = False,
+        on_frame: Optional[Callable[[np.ndarray], None]] = None,
     ) -> np.ndarray:
         """wake=True(호출어 녹음)면 직전 소리를 다듬고, 짧은 소리 하나로는 말이 시작되지 않게 한다.
 
@@ -250,6 +269,7 @@ class Recorder:
                 min_voiced,
                 keep_on_timeout=wake,
                 start_timeout=timeout,
+                **({"on_frame": on_frame} if on_frame is not None else {}),
             )
         except RuntimeError:
             self._close()  # 멈춘 스트림은 버리고 다음에 새로 연다

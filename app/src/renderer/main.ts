@@ -1,6 +1,7 @@
 import defaultCharacter from './default-character.svg'
 import { CONFIRM_TTL_MS, type Presentation } from '../main/commands/types'
 import { lineLevel, splitUrls } from './logLine'
+import { HeardLine, fitTail } from './heardLine'
 
 const BUBBLE_MS = 5_000
 const CARD_MS = 10_000
@@ -15,6 +16,7 @@ const logTitle = document.getElementById('log-title') as HTMLHeadingElement
 const logMeta = document.getElementById('log-meta') as HTMLSpanElement
 const logBody = document.getElementById('log-body') as HTMLDivElement
 const logClose = document.getElementById('log-close') as HTMLButtonElement
+const heardEl = document.getElementById('heard') as HTMLDivElement
 
 let hideTimer: number | undefined
 /** Whether the bubble on screen takes clicks (held notices and clickable ones). */
@@ -23,6 +25,49 @@ let interactive = false
 let dragging = false
 
 character.src = defaultCharacter
+
+/** "들은 말": what Haru heard, between the character and the result (never takes clicks). */
+const HEARD_MAX_CHARS = 40
+const heardLine = new HeardLine(() => Date.now())
+let heardTimer: number | undefined
+function renderHeard(): void {
+  window.clearTimeout(heardTimer)
+  const v = heardLine.view()
+  heardEl.hidden = v === null
+  heardEl.classList.toggle('live', v?.mode === 'live')
+  placeHeard()
+  heardEl.textContent = ''
+  if (v) {
+    // One line: as much of the end as fits
+    const prefix = v.mode === 'final' ? '들은 말: ' : ''
+    for (let max = HEARD_MAX_CHARS; max >= 4; max--) {
+      heardEl.textContent = prefix + fitTail(v.text, max)
+      if (heardEl.scrollWidth <= heardEl.clientWidth) break
+    }
+  }
+  // The bubble moves out of the line's way
+  document.documentElement.style.setProperty('--heard-h', v ? `${heardEl.offsetHeight + 6}px` : '0px')
+  const next = heardLine.nextCheckMs()
+  if (next !== null) heardTimer = window.setTimeout(renderHeard, next)
+}
+/** Above an open card or log (it sits beside the character); otherwise just above the character. */
+function placeHeard(): void {
+  const panel = !card.hidden ? card : !logPanel.hidden ? logPanel : null
+  const s = heardEl.style
+  heardEl.classList.toggle('over-panel', panel !== null)
+  s.left = s.right = s.top = s.bottom = s.width = ''
+  if (!panel) return
+  const r = panel.getBoundingClientRect()
+  s.left = `${r.left}px`
+  s.width = `${r.width}px`
+  if (document.body.classList.contains('open-down')) s.top = `${Math.min(r.bottom + 6, window.innerHeight - 26)}px`
+  else s.bottom = `${Math.min(window.innerHeight - r.top + 6, window.innerHeight - 26)}px`
+  s.right = 'auto'
+}
+window.haru.onHeard((h) => {
+  heardLine.heard(h)
+  renderHeard()
+})
 
 /** The window ignores the mouse except while the pointer is over the character or an open card. */
 function syncInteractive(): void {
@@ -63,6 +108,8 @@ function clear(report = true): void {
   card.onclick = null
   logPanel.hidden = true
   logBody.replaceChildren()
+  heardLine.closed()
+  renderHeard()
   syncInteractive()
   if (report) reportPanels()
 }
@@ -170,12 +217,16 @@ window.haru.onPresent((p) => {
   } else {
     showCard(p)
   }
+  heardLine.presented()
+  renderHeard()
   reportPanels()
 })
 
 window.haru.onState((s) => {
   character.classList.remove('idle', 'listening', 'working')
   character.classList.add(s)
+  heardLine.working(s === 'working')
+  renderHeard()
 })
 
 window.haru.onLook((l) => {
