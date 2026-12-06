@@ -129,22 +129,31 @@ describe('find', () => {
 })
 
 describe('find by name when the index has nothing (this PC indexes no user folders)', () => {
-  type Entry = { name: string; isDir: boolean; mtime: number }
+  type Entry = { name: string; isDir: boolean }
   const tree: Record<string, Entry[]> = {
     'C:\\Users\\me\\Documents': [
-      { name: '도쿄 여행 메모.txt', isDir: false, mtime: 2 },
-      { name: 'node_modules', isDir: true, mtime: 1 },
-      { name: '여행', isDir: true, mtime: 1 }
+      { name: '도쿄 여행 메모.txt', isDir: false },
+      { name: '도쿄 여행.txt', isDir: false },
+      { name: 'node_modules', isDir: true },
+      { name: '여행', isDir: true }
     ],
-    'C:\\Users\\me\\Documents\\여행': [{ name: '도쿄.jpg', isDir: false, mtime: 3 }],
-    'C:\\Users\\me\\Documents\\node_modules': [{ name: '도쿄.js', isDir: false, mtime: 9 }]
+    'C:\\Users\\me\\Documents\\여행': [{ name: '도쿄.jpg', isDir: false }],
+    'C:\\Users\\me\\Documents\\node_modules': [{ name: '도쿄.js', isDir: false }]
+  }
+  const times: Record<string, number> = {
+    'C:\\Users\\me\\Documents\\도쿄 여행 메모.txt': 2,
+    'C:\\Users\\me\\Documents\\도쿄 여행.txt': 1,
+    'C:\\Users\\me\\Documents\\여행\\도쿄.jpg': 3
   }
   const readDir = vi.fn(async (d: string) => tree[d] ?? [])
-  const walk = { readDir, walkRoots: [DOCS] }
+  const mtime = vi.fn(async (p: string) => times[p] ?? 0)
+  const walk = { readDir, mtime, walkRoots: [DOCS] }
 
-  test('names that hold every word, newest first, skipping node_modules', async () => {
-    const c = card(await setup([{ ok: true, rows: [] }], walk).files.find({ words: ['도쿄'], kind: 'any' }))
-    expect(c.rows.map((r) => r.value.split(' — ')[0])).toEqual(['도쿄.jpg', '도쿄 여행 메모.txt'])
+  test('names that hold every word, newest first, skipping node_modules; only matches are statted', async () => {
+    mtime.mockClear()
+    const raw = await setup([{ ok: true, rows: [] }], walk).files.find({ words: ['도쿄'], kind: 'any' }); const c = card(raw)
+    expect(c.rows.map((r) => r.value.split(' — ')[0])).toEqual(['도쿄.jpg', '도쿄 여행 메모.txt', '도쿄 여행.txt'])
+    expect(mtime).toHaveBeenCalledTimes(3)
   })
 
   test('also when there is no index, and by kind', async () => {
@@ -152,19 +161,39 @@ describe('find by name when the index has nothing (this PC indexes no user folde
     expect(c.rows.map((r) => r.value.split(' — ')[0])).toEqual(['도쿄.jpg'])
   })
 
+  // Review: "도쿄 여행 메모 찾아줘" missed "도쿄 여행.txt" entirely
+  test('every word first; if none has all, names missing one word', async () => {
+    const all = card(await setup([{ ok: true, rows: [] }], walk).files.find({ words: ['도쿄', '여행', '메모'], kind: 'any' }))
+    expect(all.rows.map((r) => r.value.split(' — ')[0])).toEqual(['도쿄 여행 메모.txt'])
+    const most = card(await setup([{ ok: true, rows: [] }], walk).files.find({ words: ['도쿄', '여행', '계획'], kind: 'any' }))
+    expect(most.rows.map((r) => r.value.split(' — ')[0])).toEqual(['도쿄 여행 메모.txt', '도쿄 여행.txt'])
+  })
+
   test('nothing by name either: a miss', async () => {
     const o = await setup([{ ok: true, rows: [] }], walk).files.find({ words: ['런던'], kind: 'any' })
     expect(o).toMatchObject({ miss: true })
   })
 
-  test('stops after the entry limit', async () => {
-    const many: Entry[] = Array.from({ length: 6000 }, (_, i) => ({ name: `f${i}.txt`, isDir: false, mtime: i }))
+  test('stops after the entry limit, inside a big folder too', async () => {
+    const many: Entry[] = Array.from({ length: 6000 }, (_, i) => ({ name: `f${i}.txt`, isDir: false }))
     const big = vi.fn(async () => many)
-    const o = await setup([{ ok: true, rows: [] }], { readDir: big, walkRoots: [DOCS, 'C:\\B'] }).files.find({
+    const o = await setup([{ ok: true, rows: [] }], { readDir: big, mtime, walkRoots: [DOCS, 'C:\\B'] }).files.find({
       words: ['f5999'],
       kind: 'any'
     })
     expect(big).toHaveBeenCalledTimes(1)
+    expect(o).toMatchObject({ miss: true })
+  })
+
+  test('stops on time inside a folder', async () => {
+    let t = 0
+    const many: Entry[] = Array.from({ length: 100 }, (_, i) => ({ name: `g${i}.txt`, isDir: false }))
+    const o = await setup([{ ok: true, rows: [] }], {
+      readDir: async () => many,
+      mtime: async () => 1,
+      walkRoots: [DOCS],
+      now: () => (t += 100) // 100 ms per look at the clock
+    }).files.find({ words: ['g99'], kind: 'any' })
     expect(o).toMatchObject({ miss: true })
   })
 })

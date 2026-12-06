@@ -48,3 +48,8 @@ test('toFound: folder, time, kind and duplicates', () => {
     modified: 0
   })
 })
+
+// Review: this PC's index holds AppData items (Start Menu, caches); they hid the folder walk
+test('searchSql leaves out AppData', () => {
+  expect(searchSql({ words: ['discord'], kind: 'any' }, scope)).toContain("NOT SCOPE='file:C:/Users/me/AppData'")
+})

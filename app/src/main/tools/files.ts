@@ -18,7 +18,8 @@ export type FileTools = {
   openFolder(folder: KnownFolder | null, name: string): Promise<ToolOutcome>
   recent(): Promise<ToolOutcome>
 }
-export type DirEntry = { name: string; isDir: boolean; mtime: number }
+/** `mtime` only when readDir already has it; otherwise `FileDeps.mtime` is asked for matches. */
+export type DirEntry = { name: string; isDir: boolean; mtime?: number }
 export type FileDeps = {
   host: Pick<DesktopHost, 'request'>
   /** The search scope: the user's folder. */
@@ -35,6 +36,7 @@ export type FileDeps = {
   now(): number
   /** The name walk; without it, no fallback. */
   readDir?(dir: string): Promise<DirEntry[]>
+  mtime?(p: string): Promise<number>
   walkRoots?: string[]
 }
 
@@ -125,11 +127,16 @@ export function createFileTools(d: FileDeps): FileTools {
   const walk = async (q: FileQuery): Promise<FoundFile[]> => {
     if (!d.readDir || !d.walkRoots) return []
     const words = q.words.map((w) => w.toLowerCase()).filter((w) => w !== '')
+    // a name missing one of three or more words still counts when none has them all
+    // ("도쿄 여행 메모" finds "도쿄 여행.txt")
+    const nearNeed = words.length >= 2 ? words.length - 1 : words.length
     const start = d.now()
-    const out: FoundFile[] = []
+    const full: { p: string; e: DirEntry; dir: string }[] = []
+    const near: typeof full = []
     let seen = 0
     const queue = d.walkRoots.map((r) => ({ dir: r, depth: 0 }))
-    while (queue.length > 0 && seen < WALK_ENTRIES && d.now() - start < WALK_MS) {
+    const spent = (): boolean => seen >= WALK_ENTRIES || d.now() - start >= WALK_MS
+    walking: while (queue.length > 0 && !spent()) {
       const { dir, depth } = queue.shift()!
       let entries: DirEntry[]
       try {
@@ -138,14 +145,31 @@ export function createFileTools(d: FileDeps): FileTools {
         continue
       }
       for (const e of entries) {
-        if (++seen > WALK_ENTRIES) break
+        seen++
+        if (spent()) break walking
         const lower = e.name.toLowerCase()
         if (e.isDir && (lower.startsWith('.') || WALK_SKIP.has(lower))) continue
         const p = path.win32.join(dir, e.name)
         if (e.isDir && depth + 1 < WALK_DEPTH) queue.push({ dir: p, depth: depth + 1 })
-        if (words.every((w) => lower.includes(w)) && ofKind(e, q.kind))
-          out.push({ path: p, name: e.name, folder: dir, modified: e.mtime, isFolder: e.isDir })
+        if (!ofKind(e, q.kind)) continue
+        const hits = words.filter((w) => lower.includes(w)).length
+        if (hits === words.length) full.push({ p, e, dir })
+        else if (hits >= nearNeed && hits > 0) near.push({ p, e, dir })
       }
+    }
+    const chosen = (full.length > 0 ? full : near).slice(0, 200)
+    // only the matches are statted: a folder of thousands of photos costs no stat each
+    const out: FoundFile[] = []
+    for (const { p, e, dir } of chosen) {
+      let modified = e.mtime ?? 0
+      if (d.mtime) {
+        try {
+          modified = await d.mtime(p)
+        } catch {
+          continue // gone meanwhile
+        }
+      }
+      out.push({ path: p, name: e.name, folder: dir, modified, isFolder: e.isDir })
     }
     return out.sort((a, b) => b.modified - a.modified).slice(0, 20)
   }

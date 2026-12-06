@@ -119,3 +119,8 @@ test('isRunnableFile: programs and scripts, not documents (stage 3.5-3)', () => 
     expect(isRunnableFile(p), p).toBe(true)
   for (const p of ['f.txt', 'g.pdf', 'h.docx', '폴더', 'C:\\a.b\\c']) expect(isRunnableFile(p), p).toBe(false)
 })
+
+test('isRunnableFile: Python, installers and shell files too (review)', () => {
+  for (const p of ['a.py', 'a.pyw', 'b.chm', 'c.msix', 'd.appx', 'e.appinstaller', 'f.settingcontent-ms', 'g.library-ms', 'h.search-ms', 'i.wsc', 'j.sct', 'k.diagcab', 'l.xll'])
+    expect(isRunnableFile(p), p).toBe(true)
+})

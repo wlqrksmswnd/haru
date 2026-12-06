@@ -2578,3 +2578,21 @@ test('a file search that finds nothing says so, with no candidate card (AI or no
   await b.orch.handleTranscript('도쿄 찾아줘')
   expect(b.presented.at(-1)).toEqual(miss.present)
 })
+
+// Review: a file search that missed kept its sentence in history.jsonl
+test('a missed file search keeps no sentence in the history', async () => {
+  const miss = { present: bubble("'세금' 파일을 못 찾았어요"), miss: true as const }
+  const files = {
+    find: vi.fn(async (): Promise<ToolOutcome> => miss),
+    openFolder: vi.fn(async (): Promise<ToolOutcome> => miss),
+    recent: vi.fn(async (): Promise<ToolOutcome> => miss)
+  }
+  const a = learnSetup([{ kind: 'unknown' }, { kind: 'unknown' }], { files, match: matchIntentReal })
+  await a.orch.handleTranscript('세금 신고서 찾아줘')
+  const b = learnSetup([], { files, match: matchIntentReal, ai: undefined })
+  await b.orch.handleTranscript('세금 신고서 찾아줘')
+  for (const l of [a.learning, b.learning]) {
+    expect(l.record).toHaveBeenCalled()
+    for (const c of l.record.mock.calls) expect((c[0] as { text: unknown }).text).toBeNull()
+  }
+})

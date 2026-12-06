@@ -777,20 +777,12 @@ function start(): void {
       },
       now: () => Date.now(),
       // This PC's index held no user folders (2026-12-07): file names are walked when it finds nothing.
-      readDir: async (dir) => {
-        const out: { name: string; isDir: boolean; mtime: number }[] = []
-        for (const e of await fs.promises.readdir(dir, { withFileTypes: true })) {
-          if (e.isSymbolicLink()) continue
-          let mtime = 0
-          try {
-            mtime = (await fs.promises.stat(path.join(dir, e.name))).mtimeMs
-          } catch {
-            continue
-          }
-          out.push({ name: e.name, isDir: e.isDirectory(), mtime })
-        }
-        return out
-      },
+      // names and types only; the walk stats just the matches (review: a big photo folder)
+      readDir: async (dir) =>
+        (await fs.promises.readdir(dir, { withFileTypes: true }))
+          .filter((e) => !e.isSymbolicLink())
+          .map((e) => ({ name: e.name, isDir: e.isDirectory() })),
+      mtime: async (p) => (await fs.promises.stat(p)).mtimeMs,
       walkRoots: (['desktop', 'documents', 'downloads', 'pictures', 'music', 'videos'] as const).map((f) =>
         app.getPath(f)
       )

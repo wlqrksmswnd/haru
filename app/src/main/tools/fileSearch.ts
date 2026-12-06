@@ -21,7 +21,10 @@ const clean = (w: string): string => w.replace(/[^\p{L}\p{N}]/gu, '').slice(0, M
 export function searchSql(q: FileQuery, scope: string, limit = 20): string | null {
   const words = q.words.map(clean).filter((w) => w !== '').slice(0, MAX_WORDS)
   if (words.length === 0 && q.kind === 'any') return null
-  const where = [`SCOPE='file:${scope.replace(/\\/g, '/').replace(/'/g, "''")}'`]
+  const root = scope.replace(/\\/g, '/').replace(/'/g, "''")
+  // AppData holds the Start Menu and app caches, not the user's files (and on this PC the index
+  // held nothing else, which hid the name walk)
+  const where = [`SCOPE='file:${root}'`, `NOT SCOPE='file:${root}/AppData'`]
   if (words.length > 0) {
     const content = `CONTAINS(*, '${words.map((w) => `"${w}*"`).join(' AND ')}')`
     const name = words.map((w) => `System.FileName LIKE '%${w}%'`).join(' AND ')

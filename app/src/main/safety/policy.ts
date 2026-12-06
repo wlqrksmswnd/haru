@@ -236,7 +236,9 @@ export function classifyCommand(file: string, args: string[]): Verdict {
 /** Files that run something when opened: a found file of these kinds is only shown in its folder. */
 const RUNNABLE = new Set([
   'exe', 'com', 'scr', 'msi', 'msp', 'bat', 'cmd', 'ps1', 'psm1', 'vbs', 'vbe', 'js', 'jse', 'wsf', 'wsh',
-  'hta', 'cpl', 'jar', 'lnk', 'url', 'pif', 'reg', 'appref-ms', 'application', 'msc', 'scf', 'inf'
+  'hta', 'cpl', 'jar', 'lnk', 'url', 'pif', 'reg', 'appref-ms', 'application', 'msc', 'scf', 'inf',
+  'py', 'pyw', 'chm', 'ws', 'wsc', 'sct', 'msix', 'msixbundle', 'appx', 'appxbundle', 'appinstaller',
+  'settingcontent-ms', 'library-ms', 'search-ms', 'diagcab', 'xll', 'ps2', 'psd1', 'mst'
 ])
 export function isRunnableFile(p: string): boolean {
   const name = p.split(/[\\/]/).pop() ?? ''

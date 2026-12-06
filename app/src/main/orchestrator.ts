@@ -218,7 +218,8 @@ type Pending = {
   learnedKey?: string
 }
 /** One spoken sentence, recorded once in the history by whoever handled it last. */
-type Utterance = { text: string; source: SpeechSource; recorded: boolean; ai?: AiSpend[] }
+/** `secret`: the rules read a command whose sentence stays out of the history (a file search). */
+type Utterance = { text: string; source: SpeechSource; recorded: boolean; ai?: AiSpend[]; secret?: true }
 
 /** Atticus's budget: a typical AI call should cost under $0.002 and take under 6 seconds. */
 const TARGET_USD = 0.002
@@ -463,6 +464,8 @@ export class Orchestrator {
     const allowAsk = opts.ai !== false
     let ai = allowAsk ? this.deps.ai : undefined
     const u: Utterance = { text, source, recorded: false }
+    // a file search that misses still keeps its words out of the history, whoever logs it
+    if (intent && NOT_LEARNED.has(intent.kind)) u.secret = true
     // ② said again soon after it went wrong: the bigger model from the start
     const bigFirst = shouldEscalate({ kind: 'start', text, now: this.now() }, this.recent)
     await this.guarded(async () => {
@@ -1172,7 +1175,7 @@ export class Orchestrator {
     this.safely(() =>
       l.record({
         // A Google command's sentence holds an event title or date: like questions, kept out
-        text: intent && NOT_LEARNED.has(intent.kind) ? null : u.text,
+        text: u.secret || (intent && NOT_LEARNED.has(intent.kind)) ? null : u.text,
         source: u.source,
         by,
         ...(intent ? { kind: intent.kind, ...this.detail(intent) } : {}),
