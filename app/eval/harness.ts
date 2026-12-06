@@ -20,6 +20,9 @@ import { PhraseBook } from '../src/main/learn/phrases'
 import { MacroBook, stepLabel } from '../src/main/learn/macros'
 import { DEFAULT_MEMORY, JsonStore } from '../src/main/store/jsonStore'
 import type { ExecIntent } from '../src/main/ai/types'
+import { findWindows, type Win } from '../src/main/tools/windows'
+import { createDockerTools } from '../src/main/tools/docker'
+import type { Exec } from '../src/main/shell'
 import {
   APPS,
   CURRENT_PROJECT,
@@ -52,6 +55,16 @@ export type Action =
   | { do: 'showSchedule'; day: 'today' | 'tomorrow' }
   /** time: checked only when given ("" for an all-day event) */
   | { do: 'addEvent'; date: string; time?: string }
+  /** Windows (stage 3.5-2): "exe:place:screen" per window, joined by ", "; app: the exe closed. */
+  | { do: 'arrangeWindows'; places: string }
+  | { do: 'closeApp'; app: string }
+  | { do: 'volume'; op: string; level?: number }
+  | { do: 'media'; op: string }
+  /** host without "www." */
+  | { do: 'openSite'; host: string }
+  /** result: what follows "=" on the card, or "divZero" */
+  | { do: 'calc'; result: string }
+  | { do: 'docker'; op: string; name?: string }
   /** A macro saved ("'집중 모드'라고 하면 …"): its name and step labels, joined by ", ". */
   | { do: 'saveMacro'; name: string; steps: string }
   /** An AI answer card or bubble, and no tool run. */
@@ -153,6 +166,34 @@ function macroBook(c: EvalCase): MacroBook {
 
 const say = (text: string): ToolOutcome => ({ present: { kind: 'bubble', text } })
 
+const win = (hwnd: number, exe: string, title: string): Win => ({
+  hwnd,
+  pid: hwnd,
+  exe,
+  title,
+  bounds: { x: 0, y: 0, width: 800, height: 600 }
+})
+/** The windows open in the fixture (front first). */
+const WINDOWS: Win[] = [
+  win(1, 'chrome', 'Google - Chrome'),
+  win(2, 'Code', 'index.ts - Haru - Visual Studio Code'),
+  win(3, 'WindowsTerminal', 'PowerShell'),
+  win(4, 'slack', 'Slack'),
+  win(5, 'notepad', '메모 - 메모장'),
+  win(6, 'Discord', 'Discord'),
+  win(7, 'Notion', 'Notion')
+]
+/** Containers in the fixture's Docker. */
+const CONTAINERS = ['postgres', 'redis']
+
+const hostOf = (url: string): string => {
+  try {
+    return new URL(url).hostname.replace(/^www\./, '')
+  } catch {
+    return url
+  }
+}
+
 function same(a: Action, b: Action): boolean {
   if (a.do !== b.do) return false
   if (a.do === 'addEvent' && b.do === 'addEvent') {
@@ -165,6 +206,18 @@ function textOf(p: Presentation): string {
   if (p.kind === 'bubble') return p.text
   if (p.kind === 'card') return [p.title, ...p.rows.map((r) => r.value)].join(' / ')
   return p.title
+}
+
+/** The fixture's Docker CLI: `ps` lists CONTAINERS, start/stop are written down. */
+function dockerExec(actions: Action[]): Exec {
+  return async (_file, args) => {
+    if (args[0] === 'ps') {
+      const stdout = CONTAINERS.map((n) => JSON.stringify({ Names: n, Status: 'Up', Ports: '' })).join('\n')
+      return { stdout, stderr: '', code: 0 }
+    }
+    if (args[0] === 'start' || args[0] === 'stop') actions.push({ do: 'docker', op: args[0], name: args[1] })
+    return { stdout: '', stderr: '', code: 0 }
+  }
 }
 
 /** Runs one sentence through a fresh Orchestrator. Without `interpreter` there is no AI. */
@@ -242,7 +295,33 @@ export async function runCase(
     guessName: async (kind, spoken) =>
       guessName(spoken, kind === 'app' ? [...Object.keys(APP_ALIASES), ...APPS] : PROJECT_NAMES),
     copy: () => {},
-    openUrl: () => {},
+    openUrl: (url) => void actions.push({ do: 'openSite', host: hostOf(url) }),
+    desktop: {
+      arrange: async (placements) => {
+        const found = placements
+          .map((p) => ({ p, w: findWindows(p.app, WINDOWS)[0] }))
+          .filter((x) => x.w !== undefined)
+        if (found.length === 0) return { ...say('열린 창이 없어요'), miss: true }
+        const places = found.map(({ p, w }) => `${w.exe}:${p.place}:${p.screen}`).join(', ')
+        actions.push({ do: 'arrangeWindows', places })
+        return { ...say(`놓았어요 ${places}`), ok: true }
+      },
+      closeApp: async (app) => {
+        const w = findWindows(app, WINDOWS)[0]
+        if (!w) return { ...say(`열린 '${app}' 창이 없어요`), miss: true }
+        actions.push({ do: 'closeApp', app: w.exe })
+        return { ...say(`${app} 껐어요`), ok: true }
+      },
+      volume: async (op, level) => {
+        actions.push(level === undefined ? { do: 'volume', op } : { do: 'volume', op, level })
+        return { ...say(`볼륨 ${op}`), ok: true }
+      },
+      media: async (op) => {
+        actions.push({ do: 'media', op })
+        return { ...say(op), ok: true }
+      }
+    },
+    docker: createDockerTools(dockerExec(actions), { safeMode: () => true }),
     showClaude: async () => {
       actions.push({ do: 'showClaude' })
       return say('Claude 창')
@@ -312,6 +391,12 @@ export async function runCase(
     if (last?.kind !== 'card' || !last.actions?.some((a) => a.id === 'yes')) break
     asked = true
     await orch.handleAction('yes')
+  }
+  // A sum is answered on a card, not by a tool: its result is what the card says.
+  if (records.some((r) => r.kind === 'calc')) {
+    const card = presented.find((p) => p.kind === 'card' && p.title.includes(' = '))
+    const result = card && card.kind === 'card' ? card.title.split(' = ')[1] : 'divZero'
+    actions.push({ do: 'calc', result })
   }
   const answered = records.some((r) => r.result === 'question')
   const actual: Action =

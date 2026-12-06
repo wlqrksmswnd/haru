@@ -83,3 +83,11 @@ describe('docker', () => {
     expect(f.calls).toContain('docker stop postgres')
   })
 })
+
+test('a container name said in Hangul: 포스트그레스 → postgres, 레디스 → redis', async () => {
+  const list = ['postgres', 'redis'].map((n) => JSON.stringify({ Names: n, Status: 'Up', Ports: '' })).join('\n')
+  const f = fake({ [LIST]: { stdout: list, stderr: '', code: 0 } })
+  const t = createDockerTools(f.exec, { safeMode: () => false })
+  expect(await t.start('포스트그레스')).toMatchObject({ present: { text: 'postgres 컨테이너를 켰어요' } })
+  expect(await t.stop('레디스')).toMatchObject({ present: { text: 'redis 컨테이너를 껐어요' } })
+})

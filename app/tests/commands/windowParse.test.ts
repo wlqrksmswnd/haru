@@ -49,3 +49,8 @@ test('parseCloseApp', () => {
   for (const t of ['게임 모드 꺼줘', '소리 꺼줘', '볼륨 꺼줘', '음악 꺼줘', '레디스 컨테이너 꺼줘', '컴퓨터 꺼줘', '테스트 꺼줘'])
     expect(parseCloseApp(t)).toBeNull()
 })
+
+test('a long phrase before the place is no app name (the AI reads it)', () => {
+  expect(parseArrange('크롬 창 좀 반으로 나눠서 왼쪽에 둬')).toBeNull()
+  expect(parseArrange('Google Chrome 왼쪽으로')).toEqual([{ app: 'Google Chrome', place: 'left', screen: 'current' }])
+})

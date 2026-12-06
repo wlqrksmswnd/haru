@@ -1,6 +1,6 @@
 import type { Exec } from '../shell'
 import type { Presentation, ToolOutcome } from '../commands/types'
-import { guessName } from '../commands/fuzzyName'
+import { guessName, romanize } from '../commands/fuzzyName'
 import { askOrRun } from '../safety/policy'
 
 /**
@@ -40,6 +40,17 @@ function parseList(stdout: string): Container[] {
   return out
 }
 
+/**
+ * English names said in Hangul: the "으" Korean adds after a lone consonant is dropped, so
+ * 포스트그레스 (poseuteugeureseu) reads as postgres and 레디스 as redis. Only an exact, single fit.
+ */
+function loanword(spoken: string, names: string[]): string | null {
+  if (!/[가-힣]/.test(spoken)) return null
+  const k = romanize(spoken).replace(/([bcdfghjklmnpqrstvwxz])eu/g, '$1')
+  const fits = names.filter((n) => romanize(n).replace(/[^a-z0-9]/g, '') === k)
+  return fits.length === 1 ? fits[0] : null
+}
+
 export function createDockerTools(exec: Exec, opts: { safeMode: () => boolean }): DockerTools {
   /** The containers, or what to say when Docker is not there. */
   const containers = async (): Promise<Container[] | ToolOutcome> => {
@@ -59,6 +70,7 @@ export function createDockerTools(exec: Exec, opts: { safeMode: () => boolean })
     const found =
       names.find((n) => n === name) ??
       names.find((n) => n.toLowerCase() === name.toLowerCase()) ??
+      loanword(name, names) ??
       guessName(name, names)
     return found ?? { present: bubble(`'${name}' 컨테이너가 없어요`), miss: true }
   }

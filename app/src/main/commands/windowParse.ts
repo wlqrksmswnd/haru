@@ -34,6 +34,10 @@ const CLAUSE = new RegExp(`^(.+?)\\s*(?:${SCREEN})?\\s*(?:${PLACE})?\\s*${VERB}$
 /** Words that are never an app: volume and media ("소리 크게"), and other commands' subjects. */
 const NOT_AN_APP = /^(?:볼륨|소리|음량|노래|음악|곡|영상|동영상|화면|모니터|서버|포트|테스트|빌드|로그|컨테이너|도커|이거|그거|저거|이것|그것|저것)$/
 
+/** An app name is a few words ("Visual Studio Code"); a longer phrase is a sentence for the AI. */
+const MAX_NAME_WORDS = 3
+const tooLong = (name: string): boolean => name.split(/\s+/).length > MAX_NAME_WORDS
+
 const lookup = <T>(table: [RegExp, T][], word: string | undefined): T | null => {
   if (word === undefined) return null
   for (const [re, v] of table) if (re.test(word)) return v
@@ -51,7 +55,7 @@ function splitNames(text: string): string[] | null {
         .replace(/\s*창$/, '')
         .trim()
     )
-  if (names.some((n) => n === '' || NOT_AN_APP.test(n))) return null
+  if (names.some((n) => n === '' || NOT_AN_APP.test(n) || tooLong(n))) return null
   return names
 }
 
@@ -111,7 +115,7 @@ export function parseCloseApp(t: string): string | null {
     .trim()
     .replace(/\s*창$/, '')
     .trim()
-  if (name === '' || NOT_CLOSABLE.test(name) || NOT_AN_APP.test(name)) return null
+  if (name === '' || NOT_CLOSABLE.test(name) || NOT_AN_APP.test(name) || tooLong(name)) return null
   if (/\d/.test(name) && /^\S*\d+\s*번?$/.test(name)) return null // "3000번 꺼줘" is a port
   return name
 }
