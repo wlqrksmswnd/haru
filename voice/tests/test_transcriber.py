@@ -96,3 +96,12 @@ def test_wake_word_alone_is_normal():
     m = HintModel(" 하루야", "x")
     assert hinted(m) == "하루야"
     assert len(m.calls) == 1
+
+
+def test_hint_with_a_space_counts_word_by_word():
+    # the app sends "Path Mix" as one hint
+    m = HintModel(" Addictionary Path Mix", " 응")
+    t = Transcriber(m, "cuda")
+    t.set_hints(["하루야", "Path Mix", "Addictionary"])
+    assert t.transcribe(np.ones(1600, "float32")) == "응"
+    assert len(m.calls) == 2

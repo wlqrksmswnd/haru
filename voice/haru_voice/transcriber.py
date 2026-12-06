@@ -82,7 +82,7 @@ def only_hint_words(text: str, hints: list[str]) -> bool:
     words = [w for w in words if w]
     if not words or words == ["하루야"]:
         return False
-    known = {h.casefold() for h in hints}
+    known = {w.casefold() for h in hints for w in h.split()}  # "Path Mix"는 낱말 둘
     return all(w.casefold() in known for w in words)
 
 
