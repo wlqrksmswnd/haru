@@ -202,6 +202,23 @@ export const CASES: Case[] = [
     ]
   },
 
+  // ── 알림·루틴·지켜보기·일정 고치기·할 일 (3.5단계 4번)
+  { text: '10분 뒤에 알려줘', expect: { do: 'setReminder', at: '10:10' }, layer: 'rule' },
+  { text: '3시에 회의 알려줘', expect: { do: 'setReminder', at: '15:00', label: '회의' }, layer: 'rule' },
+  { text: '평일 8시마다 일정 요약해줘', expect: { do: 'defineRoutine', days: '1,2,3,4,5', time: '08:00', steps: '오늘 일정 보기' }, layer: 'rule', note: '루틴 카드' },
+  { text: '다운로드 끝나면 알려줘', expect: { do: 'watch', kind: 'download' }, layer: 'rule' },
+  { text: "'배송 완료' 뜨면 알려줘", expect: { do: 'watch', kind: 'text', text: '배송 완료' }, layer: 'rule' },
+  { text: '치과 일정 4시로 옮겨줘', expect: { do: 'moveEvent', id: 'dentist', start: '2026-12-08 16:00' }, layer: 'rule', note: '확인 카드' },
+  { text: '치과 일정 지워줘', expect: { do: 'deleteEvent', id: 'dentist' }, layer: 'rule', note: '확인 카드' },
+  { text: '할 일에 우유 사기 추가해줘', expect: { do: 'addTask', title: '우유 사기' }, layer: 'rule', note: '확인 카드' },
+  { text: '10분 뒤에 서버 켜줘', expect: { do: 'nothing' }, layer: 'rule', note: '나중에 하는 명령은 안 함' },
+  { text: '세탁기 40분 걸리니까 끝날 때쯤 알려줘', expect: { do: 'setReminder', at: '10:40' }, layer: 'ai' },
+  { text: '이 페이지에 품절 풀리면 알려줘', expect: { do: 'watch', kind: 'text' }, layer: 'ai' },
+  { text: '매주 월요일 아침마다 메일 확인해줘', expect: { do: 'defineRoutine', days: '1' }, layer: 'ai' },
+  { text: '치과 약속 하루 미뤄줘', expect: { do: 'moveEvent', id: 'dentist', start: '2026-12-09 15:00' }, layer: 'ai' },
+  { text: '끝나면 알려줘', expect: { do: 'nothing' }, layer: 'ai' },
+  { text: '알려줘', expect: { do: 'nothing' }, layer: 'ai' },
+
   // ── 배운 표현: 앞 문장을 AI가 알아들어 배운 뒤 (키 없이도 맞아야 함)
   { text: '5173 날려', expect: { do: 'killPort', port: 5173 }, layer: 'learned', learned: [KILL_8081] },
   { text: '3000번 날려', expect: { do: 'killPort', port: 3000 }, layer: 'learned', learned: [KILL_8081], note: "포트 빈칸 뒤 '번'(D ㉡)" },

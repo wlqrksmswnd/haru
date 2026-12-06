@@ -17,7 +17,7 @@ export type GoogleTools = {
   showSchedule(day: 'today' | 'tomorrow'): Promise<ToolOutcome>
   showMail(): Promise<ToolOutcome>
   /** "치과 일정 4시로 옮겨줘": date YYYY-MM-DD and time HH:MM, either may be null (kept). */
-  moveEvent(words: string[], date: string | null, time: string | null): Promise<ToolOutcome>
+  moveEvent(words: string[], date: string | null, time: string | null, shiftMinutes?: number): Promise<ToolOutcome>
   deleteEvent(words: string[]): Promise<ToolOutcome>
   /** Google Tasks, when the permission was granted. */
   addTask(title: string): Promise<ToolOutcome>
@@ -231,16 +231,20 @@ export function createGoogleTools(d: GoogleToolDeps): GoogleTools {
       }
     },
 
-    async moveEvent(words, date, time) {
+    async moveEvent(words, date, time, shiftMinutes = 0) {
       const found = await findEvents(words)
       if (!Array.isArray(found)) return found
       return pickThen(found, '옮길', async (e) => {
-        if (e.allDay && time) return say('종일 일정은 날짜로만 옮길 수 있어요')
+        if (e.allDay && (time || shiftMinutes % 1440 !== 0)) return say('종일 일정은 날짜로만 옮길 수 있어요')
         const day = date ? dayOf(date) : e.start
         const [h, m] = time ? time.split(':').map(Number) : [e.start.getHours(), e.start.getMinutes()]
-        const start = e.allDay
-          ? new Date(day.getFullYear(), day.getMonth(), day.getDate())
-          : new Date(day.getFullYear(), day.getMonth(), day.getDate(), h, m)
+        const start = shiftMinutes
+          ? e.allDay
+            ? new Date(e.start.getFullYear(), e.start.getMonth(), e.start.getDate() + shiftMinutes / 1440)
+            : new Date(e.start.getTime() + shiftMinutes * 60_000)
+          : e.allDay
+            ? new Date(day.getFullYear(), day.getMonth(), day.getDate())
+            : new Date(day.getFullYear(), day.getMonth(), day.getDate(), h, m)
         const end = new Date(start.getTime() + (e.end.getTime() - e.start.getTime()))
         const prompt: Presentation = {
           kind: 'card',

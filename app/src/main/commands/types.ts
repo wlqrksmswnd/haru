@@ -91,7 +91,7 @@ export type Intent =
   | { kind: 'watch'; spec: WatchSpec }
   | { kind: 'showWatches' }
   /** "치과 일정 4시로 옮겨줘": title words; date YYYY-MM-DD and time HH:MM, null = kept. */
-  | { kind: 'moveEvent'; words: string[]; date: string | null; time: string | null }
+  | { kind: 'moveEvent'; words: string[]; date: string | null; time: string | null; shiftMinutes?: number }
   /** "치과 일정 지워줘" */
   | { kind: 'deleteEvent'; words: string[] }
   /** "할 일에 우유 사기 추가해줘" (Google Tasks) */

@@ -206,13 +206,20 @@ describe('watch and gcal bundles (stage 3.5-4)', () => {
   })
 
   test('gcal: words needed; a move needs a date or a time', () => {
-    expect(bundleIntent('moveEvent', { words: ['치과'], date: '2026-12-09', time: '' }, now)).toEqual({
+    expect(bundleIntent('moveEvent', { words: ['치과'], date: '2026-12-09', time: '', shiftMinutes: 0 }, now)).toEqual({
       kind: 'intent',
       intent: { kind: 'moveEvent', words: ['치과'], date: '2026-12-09', time: null }
     })
-    expect(bundleIntent('moveEvent', { words: [], date: '2026-12-09', time: '' }, now)).toEqual({ kind: 'unknown' })
-    expect(bundleIntent('moveEvent', { words: ['치과'], date: '', time: '' }, now)).toEqual({ kind: 'unknown' })
-    expect(bundleIntent('moveEvent', { words: ['치과'], date: '', time: '25:00' }, now)).toEqual({ kind: 'unknown' })
+    // "하루 미뤄줘": the AI does not know when the event is, so it says how far (eval 2026-12-07, 0/3)
+    expect(bundleIntent('moveEvent', { words: ['치과'], date: '', time: '', shiftMinutes: 1440 }, now)).toEqual({
+      kind: 'intent',
+      intent: { kind: 'moveEvent', words: ['치과'], date: null, time: null, shiftMinutes: 1440 }
+    })
+    expect(bundleIntent('moveEvent', { words: [], date: '2026-12-09', time: '', shiftMinutes: 0 }, now)).toEqual({ kind: 'unknown' })
+    expect(bundleIntent('moveEvent', { words: ['치과'], date: '', time: '', shiftMinutes: 0 }, now)).toEqual({ kind: 'unknown' })
+    expect(bundleIntent('moveEvent', { words: ['치과'], date: '', time: '25:00', shiftMinutes: 0 }, now)).toEqual({ kind: 'unknown' })
+    expect(bundleIntent('moveEvent', { words: ['치과'], date: '2026-12-09', time: '', shiftMinutes: 60 }, now)).toEqual({ kind: 'unknown' })
+    expect(bundleIntent('moveEvent', { words: ['치과'], date: '', time: '', shiftMinutes: 60 * 24 * 40 }, now)).toEqual({ kind: 'unknown' })
     expect(bundleIntent('deleteEvent', { words: ['치과'] }, now)).toEqual({ kind: 'intent', intent: { kind: 'deleteEvent', words: ['치과'] } })
     expect(bundleIntent('addTask', { title: '우유 사기' }, now)).toEqual({ kind: 'intent', intent: { kind: 'addTask', title: '우유 사기' } })
     expect(bundleIntent('addTask', { title: ' ' }, now)).toEqual({ kind: 'unknown' })

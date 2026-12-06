@@ -23,6 +23,10 @@ import type { ExecIntent } from '../src/main/ai/types'
 import { findWindows, type Win } from '../src/main/tools/windows'
 import { createDockerTools } from '../src/main/tools/docker'
 import type { Exec } from '../src/main/shell'
+import { createGoogleTools } from '../src/main/google/tools'
+import type { CalEvent } from '../src/main/google/calendar'
+import type { Gmail } from '../src/main/google/gmail'
+import { Notices } from '../src/main/google/notices'
 import {
   APPS,
   CURRENT_PROJECT,
@@ -70,6 +74,17 @@ export type Action =
   | { do: 'findFiles'; words: string; kind?: string }
   | { do: 'openFolder'; folder: string | null; name?: string }
   | { do: 'recentFiles' }
+  /** Stage 3.5-4. at: "HH:MM" (the fixture's day, or "M/D HH:MM"); label checked when given. */
+  | { do: 'setReminder'; at: string; label?: string }
+  /** text checked when given */
+  | { do: 'watch'; kind: string; text?: string }
+  /** days joined by ","; time and steps (labels joined by ", ") checked when given */
+  | { do: 'defineRoutine'; days: string; time?: string; steps?: string }
+  /** start: "YYYY-MM-DD HH:MM" (or the day for an all-day event) */
+  | { do: 'moveEvent'; id: string; start: string }
+  | { do: 'deleteEvent'; id: string }
+  | { do: 'addTask'; title: string }
+  | { do: 'showTasks' }
   /** A macro saved ("'집중 모드'라고 하면 …"): its name and step labels, joined by ", ". */
   | { do: 'saveMacro'; name: string; steps: string }
   /** An AI answer card or bubble, and no tool run. */
@@ -170,6 +185,22 @@ function macroBook(c: EvalCase): MacroBook {
 }
 
 const say = (text: string): ToolOutcome => ({ present: { kind: 'bubble', text } })
+const pad = (n: number): string => String(n).padStart(2, '0')
+/** "10:40" on the fixture's day, else "12/8 09:00". */
+function clockOf(at: number): string {
+  const d = new Date(at)
+  const hm = `${pad(d.getHours())}:${pad(d.getMinutes())}`
+  return d.toDateString() === NOW.toDateString() ? hm : `${d.getMonth() + 1}/${d.getDate()} ${hm}`
+}
+const stamp = (d: Date, allDay: boolean): string => {
+  const day = `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`
+  return allDay ? day : `${day} ${pad(d.getHours())}:${pad(d.getMinutes())}`
+}
+/** The fixture's calendar for moving and deleting: 치과 tomorrow 15:00, a weekly 팀 미팅. */
+const EVENTS: CalEvent[] = [
+  { id: 'dentist', title: '치과', start: new Date(2026, 11, 8, 15, 0), end: new Date(2026, 11, 8, 16, 0), allDay: false },
+  { id: 'standup', title: '팀 미팅', start: new Date(2026, 11, 8, 10, 0), end: new Date(2026, 11, 8, 10, 30), allDay: false, recurring: true }
+]
 
 const win = (hwnd: number, exe: string, title: string): Win => ({
   hwnd,
@@ -207,6 +238,15 @@ function same(a: Action, b: Action): boolean {
   }
   if (a.do === 'openFolder' && b.do === 'openFolder') {
     return a.folder === b.folder && (a.name === undefined || a.name === b.name)
+  }
+  if (a.do === 'setReminder' && b.do === 'setReminder') {
+    return a.at === b.at && (a.label === undefined || a.label === b.label)
+  }
+  if (a.do === 'watch' && b.do === 'watch') {
+    return a.kind === b.kind && (a.text === undefined || a.text === b.text)
+  }
+  if (a.do === 'defineRoutine' && b.do === 'defineRoutine') {
+    return a.days === b.days && (a.time === undefined || a.time === b.time) && (a.steps === undefined || a.steps === b.steps)
   }
   if (a.do === 'addEvent' && b.do === 'addEvent') {
     return a.date === b.date && (a.time === undefined || b.time === undefined || a.time === b.time)
@@ -261,7 +301,65 @@ export async function runCase(
     stats: () => ({ phrases: book.count(), noAiRate: null })
   }
   const macros = macroBook(c)
+  // Moving, deleting and to-dos go through the real Google tools on a fake calendar and Tasks
+  const gtools = createGoogleTools({
+    state: () => 'connected',
+    calendar: {
+      list: async () => EVENTS,
+      insert: async () => {},
+      move: async (id, start, _end, allDay) => void actions.push({ do: 'moveEvent', id, start: stamp(start, allDay) }),
+      remove: async (id) => void actions.push({ do: 'deleteEvent', id })
+    },
+    gmail: {} as Gmail,
+    notices: new Notices(),
+    now: () => NOW,
+    tz: 'Asia/Seoul',
+    copy: () => {},
+    openUrl: () => {},
+    saveAttachments: async () => ({ saved: [], skipped: 0 }),
+    reveal: () => {},
+    afterInsert: () => {},
+    safeMode: () => true,
+    tasks: {
+      list: async () => {
+        actions.push({ do: 'showTasks' })
+        return []
+      },
+      add: async (title) => void actions.push({ do: 'addTask', title })
+    },
+    tasksGranted: () => true
+  })
   const deps: Deps = {
+    timers: {
+      add: (at, label) => {
+        actions.push(label ? { do: 'setReminder', at: clockOf(at), label } : { do: 'setReminder', at: clockOf(at) })
+        return { id: 't1', at, label, createdAt: NOW.getTime() }
+      },
+      list: () => [],
+      cancel: () => null,
+      due: () => []
+    },
+    routines: {
+      add: (r) => {
+        actions.push({ do: 'defineRoutine', days: r.days.join(','), time: r.time, steps: r.steps.map(stepLabel).join(', ') })
+        return { ...r, lastRun: null, at: NOW.getTime() }
+      },
+      list: () => [],
+      remove: () => null,
+      due: () => []
+    },
+    watchers: {
+      add: async (spec) => {
+        actions.push(spec.kind === 'text' ? { do: 'watch', kind: spec.kind, text: spec.text } : { do: 'watch', kind: spec.kind })
+        return '지켜볼게요'
+      },
+      list: () => [],
+      stop: () => 0,
+      act: () => {}
+    },
+    watchTarget: () => ({ hwnd: 1, title: 'Google - Chrome', pid: 1 }),
+    tasksRunning: () => true,
+    claudeNotifyOn: () => true,
     macros: {
       find: (t) => macros.find(t),
       list: () => macros.list(),
@@ -388,7 +486,11 @@ export async function runCase(
         actions.push({ do: 'showMail' })
         return say('메일')
       },
-      action: async () => null
+      action: async () => null,
+      moveEvent: gtools.moveEvent,
+      deleteEvent: gtools.deleteEvent,
+      addTask: gtools.addTask,
+      showTasks: gtools.showTasks
     },
     present: (p) => void presented.push(p),
     setState: () => {},

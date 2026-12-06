@@ -40,6 +40,8 @@ const WATCH_KINDS = ['download', 'windowClosed', 'text', 'build', 'claude'] as c
 const REMINDER_MAX_MS = 7 * 86_400_000
 const MAX_EVENT_WORDS = 5
 const MAX_TEXT = 60
+/** A move by at most 30 days. */
+const MAX_SHIFT_MINUTES = 30 * 24 * 60
 
 const NAME_TEXT = '사용자가 말한 이름 그대로(예: "크롬", "슬랙").'
 
@@ -150,7 +152,11 @@ const BUNDLE_TOOLS: Record<Bundle, () => Anthropic.Messages.Tool[]> = {
     tool('moveEvent', 'Google 캘린더 일정을 옮긴다(사용자에게 확인을 받는다).', {
       words: { type: 'array', items: { type: 'string' }, description: "일정 제목에 들어 있을 낱말(예: ['치과'])" },
       date: { type: 'string', description: "새 날짜 'YYYY-MM-DD', 그대로면 ''" },
-      time: { type: 'string', description: "새 시각 'HH:MM', 그대로면 ''" }
+      time: { type: 'string', description: "새 시각 'HH:MM', 그대로면 ''" },
+      shiftMinutes: {
+        type: 'integer',
+        description: "date·time 대신 얼마나 미루거나(+) 당길지(-) 분으로(예: '하루 미뤄' 1440, '한 시간 당겨' -60). date·time을 쓰면 0"
+      }
     }),
     tool('deleteEvent', 'Google 캘린더 일정을 지운다(사용자에게 확인을 받는다).', {
       words: { type: 'array', items: { type: 'string' }, description: '일정 제목에 들어 있을 낱말' }
@@ -298,7 +304,13 @@ export function bundleIntent(name: string, input: Record<string, unknown>, now: 
       const words = wordsOf(input.words)
       const date = input.date === '' ? null : isDay(input.date) ? input.date : undefined
       const time = input.time === '' ? null : typeof input.time === 'string' && HHMM.test(input.time) ? input.time : undefined
-      if (!words || date === undefined || time === undefined || (date === null && time === null)) return unknown
+      const shift = input.shiftMinutes
+      if (!words || date === undefined || time === undefined || typeof shift !== 'number' || !Number.isInteger(shift)) return unknown
+      if (shift !== 0) {
+        if (date !== null || time !== null || Math.abs(shift) > MAX_SHIFT_MINUTES) return unknown
+        return { kind: 'intent', intent: { kind: 'moveEvent', words, date, time, shiftMinutes: shift } }
+      }
+      if (date === null && time === null) return unknown
       return { kind: 'intent', intent: { kind: 'moveEvent', words, date, time } }
     }
     case 'deleteEvent': {

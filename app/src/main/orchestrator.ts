@@ -1668,7 +1668,7 @@ export class Orchestrator {
         return d.google ? d.google.showSchedule(intent.day) : { present: bubble(NOT_CONNECTED) }
       case 'moveEvent':
         return d.google
-          ? d.google.moveEvent(intent.words, intent.date, intent.time)
+          ? d.google.moveEvent(intent.words, intent.date, intent.time, intent.shiftMinutes)
           : { present: bubble(NOT_CONNECTED) }
       case 'deleteEvent':
         return d.google ? d.google.deleteEvent(intent.words) : { present: bubble(NOT_CONNECTED) }

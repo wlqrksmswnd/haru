@@ -243,6 +243,15 @@ describe('moving and deleting events (stage 3.5-4)', () => {
     })
   })
 
+  it('a shift moves by that much; an all-day event only by whole days', async () => {
+    const s = setup('connected', [dentist, cleanup])
+    const c = confirmOf(await s.tools.moveEvent(['치과'], null, null, 1440))
+    expect(c.prompt).toMatchObject({ rows: [{ label: '', value: '치과 · 12/8(화) 15:00 → 12/9(수) 15:00' }] })
+    const day = confirmOf(await s.tools.moveEvent(['대청소'], null, null, -1440))
+    expect(day.prompt).toMatchObject({ rows: [{ label: '', value: '팀 대청소 · 12/9(수) → 12/8(화)' }] })
+    expect(present(await s.tools.moveEvent(['대청소'], null, null, 60))).toEqual({ kind: 'bubble', text: '종일 일정은 날짜로만 옮길 수 있어요' })
+  })
+
   it('several: a choice card leading to the confirm card', async () => {
     const s = setup('connected', [standup, cleanup])
     const c = confirmOf(await s.tools.moveEvent(['팀'], '2026-12-11', null))
