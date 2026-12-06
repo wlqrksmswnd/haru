@@ -589,3 +589,35 @@ describe('usage (Task B)', () => {
     expect(r.usage).toMatchObject({ model: 'claude-haiku-5-5', usd: 0 })
   })
 })
+
+describe('model choice (Task C)', () => {
+  it('Haiku by default with the basic web search; Sonnet when asked, with the newer one', async () => {
+    const { client, calls } = fakeClient(msg([text('모르겠음')]), msg([text('모르겠음')]))
+    const interp = createClaudeInterpreter(() => client)
+    await interp.interpret('x', ctx)
+    const r = await interp.interpret('x', ctx, { model: 'claude-sonnet-5-5' })
+    const search = (i: number) =>
+      (calls[i].body.tools as { name?: string; type?: string }[]).find((t) => t.name === 'web_search')
+    expect(calls[0].body.model).toBe('claude-haiku-5-5')
+    expect(search(0)?.type).toBe('web_search_20250305')
+    expect(calls[1].body.model).toBe('claude-sonnet-5-5')
+    expect(search(1)?.type).toBe('web_search_20260209')
+    expect(r.usage?.model).toBe('claude-sonnet-5-5')
+    // Sonnet is slower: a longer timeout and room for its (adaptive) thinking
+    expect((calls[1].opts as { timeout: number }).timeout).toBeGreaterThan(
+      (calls[0].opts as { timeout: number }).timeout
+    )
+    expect(calls[1].body.max_tokens as number).toBeGreaterThan(calls[0].body.max_tokens as number)
+  })
+})
+
+describe('cache TTL per model (Task C)', () => {
+  it('Haiku caches for 1 hour, Sonnet for 5 minutes', async () => {
+    const { client, calls } = fakeClient(msg([text('모르겠음')]), msg([text('모르겠음')]))
+    const interp = createClaudeInterpreter(() => client)
+    await interp.interpret('x', ctx)
+    await interp.interpret('x', ctx, { model: 'claude-sonnet-5-5' })
+    const ttl = (i: number) => (calls[i].body.system as { cache_control: { ttl: string } }[])[0].cache_control.ttl
+    expect([ttl(0), ttl(1)]).toEqual(['1h', '5m'])
+  })
+})

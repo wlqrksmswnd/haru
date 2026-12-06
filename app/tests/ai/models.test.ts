@@ -27,3 +27,7 @@ test('an unknown model is priced as Sonnet (never under-reported)', () => {
   const u = { input_tokens: 1000, output_tokens: 0 }
   expect(costOf('claude-something-new', u)).toBe(costOf(SONNET, u))
 })
+
+test('Sonnet cache writes are priced at the 5-minute rate (1.25x) Haru uses for it', () => {
+  expect(costOf(SONNET, { input_tokens: 0, output_tokens: 0, cache_creation_input_tokens: 1_000_000 })).toBeCloseTo(2.5)
+})

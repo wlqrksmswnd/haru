@@ -12,7 +12,9 @@ import type { AiContext, AiResult, ExecIntent, Interpreter } from './ai/types'
 import { normalizeAlias, type Project, type Resolution } from './context/projects'
 import type { DevServerManager } from './tools/devServer'
 import type { TaskRunner } from './tools/taskRunner'
-import type { LearnedMatch } from './learn/phrases'
+import { normalizePhrase, type LearnedMatch } from './learn/phrases'
+import { REPEAT_WINDOW_MS, shouldEscalate, type Recent, type RecentOutcome } from './ai/escalate'
+import { SONNET } from './ai/models'
 import type { AiBudget, AiSpend, HandledBy, HistoryEntry, HistoryResult } from './learn/history'
 import type { Candidate } from './learn/candidates'
 import type { GoogleTools } from './google/tools'
@@ -177,6 +179,15 @@ function valueOf(intent: ExecIntent): string | number | undefined {
       return undefined
   }
 }
+/** How a sentence ended, for escalation ② (the same sentence again soon after). */
+const OUTCOME: Partial<Record<HistoryResult, RecentOutcome>> = {
+  ok: 'ok',
+  asked: 'ok',
+  miss: 'miss',
+  unknown: 'unknown'
+}
+/** Recent sentences kept in memory for escalation; never written anywhere. */
+const MAX_RECENT = 20
 /** The AI answer card on screen, whose copy/open buttons still work. */
 type LastAnswer = { copyText: string; urls: string[]; shown: Presentation }
 
@@ -194,6 +205,8 @@ export class Orchestrator {
   private deferred: Presentation | null = null
   /** The waiting notice is a verification code: a plain notice does not push it out. */
   private deferredPriority = false
+  /** Recent sentences and how they ended (escalation ②), oldest first. */
+  private recent: Recent[] = []
 
   constructor(private readonly deps: Deps) {}
 
@@ -307,13 +320,15 @@ export class Orchestrator {
     }
     const last = this.lastAi
     if (correction && last && this.now() - last.at < CORRECTION_TTL_MS) {
-      await this.guarded(() => this.correct(last, correction.name, source))
+      await this.guarded(() => this.correct(last, correction.name, source, opts.ai !== false))
       return
     }
     this.pending = null // a new command cancels any pending confirmation
     const allowAsk = opts.ai !== false
     let ai = allowAsk ? this.deps.ai : undefined
     const u: Utterance = { text, source, recorded: false }
+    // ② said again soon after it went wrong: the bigger model from the start
+    const bigFirst = shouldEscalate({ kind: 'start', text, now: this.now() }, this.recent)
     await this.guarded(async () => {
       let miss: ToolOutcome | null = null
       if (intent) {
@@ -346,7 +361,7 @@ export class Orchestrator {
       const learned = await this.viaLearned(u)
       if (learned === true) return
       miss ??= learned
-      if (ai) return this.viaAi(ai, u, miss, intent?.kind)
+      if (ai) return this.viaAi(ai, u, miss, intent?.kind, bigFirst)
       if (allowAsk && (await this.offerCandidates(u))) return
       this.showUnknown(u, miss)
     }, u)
@@ -476,11 +491,21 @@ export class Orchestrator {
     ai: NonNullable<Deps['ai']>,
     u: Utterance,
     miss: ToolOutcome | null,
-    ruleKind?: string
+    ruleKind?: string,
+    bigFirst = false
   ): Promise<void> {
     const text = u.text
-    const r = await ai.interpreter.interpret(text, await ai.context())
-    if (r.usage) (u.ai ??= []).push({ model: r.usage.model, ms: r.usage.ms, usd: r.usage.usd })
+    const ctx = await ai.context()
+    let r = await this.interpret(ai, u, text, ctx, bigFirst ? SONNET : undefined)
+    // ① Haiku does not know: the bigger model gets one try before the candidate card
+    const ruleRead = miss !== null || ruleKind !== undefined
+    if (
+      r.kind === 'unknown' &&
+      !bigFirst &&
+      shouldEscalate({ kind: 'haikuUnknown', text, ruleRead }, this.recent)
+    ) {
+      r = await this.interpret(ai, u, text, ctx, SONNET)
+    }
     const unknown = async (fallback?: string): Promise<void> => {
       if (await this.offerCandidates(u)) return
       if (fallback) {
@@ -510,6 +535,35 @@ export class Orchestrator {
         this.log(u, 'none', 'unknown')
         return this.notify(bubble(NO_KEY))
     }
+  }
+
+  /** One AI call; its cost goes on the sentence's history line. No model: the default (Haiku). */
+  private async interpret(
+    ai: NonNullable<Deps['ai']>,
+    u: Utterance,
+    text: string,
+    ctx: AiContext,
+    model?: string
+  ): Promise<AiResult> {
+    const r = model
+      ? await ai.interpreter.interpret(text, ctx, { model })
+      : await ai.interpreter.interpret(text, ctx)
+    if (r.usage) (u.ai ??= []).push({ model: r.usage.model, ms: r.usage.ms, usd: r.usage.usd })
+    if (model) console.log('[haru] escalated to', model, r.kind)
+    return r
+  }
+
+  /** The last sentence was turned down ("아니", "잘못 알아들었어", a correction). */
+  private markNo(): void {
+    const r = this.recent[this.recent.length - 1]
+    if (r && this.now() - r.at <= REPEAT_WINDOW_MS) r.outcome = 'no'
+  }
+
+  private remember(u: Utterance, result: HistoryResult): void {
+    const norm = normalizePhrase(u.text)
+    if (norm === '') return
+    this.recent.push({ norm, at: this.now(), outcome: OUTCOME[result] ?? 'other' })
+    if (this.recent.length > MAX_RECENT) this.recent.shift()
   }
 
   /** Learns the sentence; never throws (a failed save must not hide what already ran). */
@@ -678,6 +732,7 @@ export class Orchestrator {
     }
     this.pending = null
     this.lastLearned = null
+    this.markNo()
     this.safely(() => l.forget(key))
     this.safely(() => l.record({ text: null, source, by: 'none', result: 'forgot' }))
     this.notify(bubble(FORGOT))
@@ -719,9 +774,11 @@ export class Orchestrator {
 
   /** Records the sentence once, by whoever handled it. */
   private log(u: Utterance, by: HandledBy, result: HistoryResult, intent?: ExecIntent): void {
-    const l = this.deps.learning
-    if (!l || u.recorded) return
+    if (u.recorded) return
     u.recorded = true
+    this.remember(u, result)
+    const l = this.deps.learning
+    if (!l) return
     this.safely(() =>
       l.record({
         // A Google command's sentence holds an event title or date: like questions, kept out
@@ -736,7 +793,13 @@ export class Orchestrator {
   }
 
   /** "아니, ○○": run the same kind of command on the corrected name, and relearn the alias. */
-  private async correct(last: LastAi, name: string, source: SpeechSource): Promise<void> {
+  private async correct(
+    last: LastAi,
+    name: string,
+    source: SpeechSource,
+    allowAi = true
+  ): Promise<void> {
+    this.markNo()
     // A phrase learned with the name fixed in it ran the wrong target: forget it.
     const fixedLearned = this.freshLearned()?.key.startsWith('none|') ? this.freshLearned() : null
     let o: ToolOutcome
@@ -755,7 +818,11 @@ export class Orchestrator {
         target = r.project.name
       }
     }
-    if ('present' in o && o.miss) return this.notify(bubble(`'${name}'${eul(name)} 못 찾았어요`))
+    if ('present' in o && o.miss) {
+      // ③ the rules and aliases cannot find the corrected name: the bigger model reads it
+      if (allowAi && this.deps.ai && (await this.correctWithAi(this.deps.ai, last, name, source))) return
+      return this.notify(bubble(`'${name}'${eul(name)} 못 찾았어요`))
+    }
     const l = this.deps.learning
     if (l) this.safely(() => l.record({ text: null, source, by: 'none', result: 'corrected' }))
     if (l && fixedLearned) this.safely(() => l.forget(fixedLearned.key))
@@ -765,6 +832,28 @@ export class Orchestrator {
       o = withNote(o, `'${spoken}'${eul(spoken)} ${name}${euro(name)} 고쳤어요`)
     }
     this.showCorrectable(o, last.kind, spoken)
+  }
+
+  /**
+   * "아니, ○○" with a name nobody knows: Sonnet reads "○○ 켜줘/열어줘" against the real app and
+   * project lists. True when it found the same kind of command (run, and its alias learned).
+   */
+  private async correctWithAi(
+    ai: NonNullable<Deps['ai']>,
+    last: LastAi,
+    name: string,
+    source: SpeechSource
+  ): Promise<boolean> {
+    const want = last.kind === 'app' ? 'launchApp' : 'openProject'
+    const u: Utterance = { text: `${name} ${last.kind === 'app' ? '켜줘' : '열어줘'}`, source, recorded: false }
+    const r = await this.interpret(ai, u, u.text, await ai.context(), SONNET)
+    if (r.kind !== 'intent' || r.intent.kind !== want) {
+      if (r.usage) this.log(u, 'none', 'miss')
+      return false
+    }
+    // Same kind as the rules would read: an alias is enough, no phrase is learned.
+    await this.runAi(u, r.intent, r.spokenName ?? name, want)
+    return true
   }
 
   private showCorrectable(o: ToolOutcome, kind: AliasKind, spokenName?: string): void {
@@ -861,6 +950,7 @@ export class Orchestrator {
       return
     }
     if (!yes) {
+      this.markNo()
       const l = this.deps.learning
       if (l) this.safely(() => l.record({ text: null, source, by: 'none', result: 'cancel' }))
       this.notify(bubble('취소했어요'))

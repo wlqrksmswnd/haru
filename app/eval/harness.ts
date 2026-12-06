@@ -247,8 +247,8 @@ export async function runCase(
   if (interpreter) {
     deps.ai = {
       interpreter: {
-        interpret: async (text, ctx) => {
-          const r = await interpreter.interpret(text, ctx)
+        interpret: async (text, ctx, opts) => {
+          const r = await interpreter.interpret(text, ctx, opts)
           aiKinds.push(r.kind)
           if (r.usage) sink.calls.push(r.usage)
           return r

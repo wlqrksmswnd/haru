@@ -640,12 +640,14 @@ test('correction reruns with corrected name and relearns', async () => {
   expect(interpret).toHaveBeenCalledTimes(1)
 })
 
-test('correction to an unknown name → 못 찾았어요, no AI', async () => {
+test('correction to an unknown name → Sonnet tries it (③), then 못 찾았어요', async () => {
   const { orch, presented, deps, interpret } = await afterAiLaunch()
+  interpret.mockResolvedValueOnce({ kind: 'unknown' })
   await orch.handleTranscript('아니, 노션')
   expect(presented[1]).toEqual(bubble("'노션'을 못 찾았어요"))
   expect(deps.learnAlias).not.toHaveBeenCalled()
-  expect(interpret).toHaveBeenCalledTimes(1)
+  expect(interpret).toHaveBeenCalledTimes(2)
+  expect(interpret.mock.calls[1]).toEqual(['노션 켜줘', expect.anything(), { model: 'claude-sonnet-5-5' }])
 })
 
 test('project correction reopens and relearns', async () => {
@@ -932,7 +934,7 @@ test('learned app miss tries the next match, then AI', async () => {
   await orch.handleTranscript('어쩌구 열어')
   expect(launchApp).toHaveBeenCalledWith('어쩌구')
   expect(resolveProject).toHaveBeenCalledWith('어쩌구')
-  expect(interpret).toHaveBeenCalledTimes(1)
+  expect(interpret).toHaveBeenCalledTimes(2) // Haiku, then Sonnet (escalation ①)
   expect(learning.used).not.toHaveBeenCalled()
   expect(presented).toEqual([bubble("'어쩌구' 바로가기를 못 찾았어요")]) // the first miss
   // a slot phrase missed on the name said, not on itself: kept
@@ -1846,6 +1848,137 @@ describe('AI budget (Task B)', () => {
     await orch.handleTranscript('디코 켜줘')
     expect(learning.record).toHaveBeenCalledWith(
       expect.objectContaining({ by: 'ai', ai: [{ model: 'claude-haiku-5-5', ms: 1234, usd: 0.0002 }] })
+    )
+  })
+})
+
+describe('model escalation (Task C)', () => {
+  const SONNET = { model: 'claude-sonnet-5-5' }
+
+  test('① Haiku does not know → the same sentence once more with Sonnet, before the card', async () => {
+    const { orch, interpret, presented } = learnSetup(
+      [{ kind: 'unknown' }, aiLaunch('Discord', '디코')],
+      { launchApp: launcher() },
+      { candidates: [{ intent: { kind: 'showClaude' }, label: 'Claude 창 보여 주기' }] }
+    )
+    await orch.handleTranscript('디코 띄워봐')
+    expect(interpret).toHaveBeenCalledTimes(2)
+    expect(interpret.mock.calls[0]).toHaveLength(2) // Haiku: no options
+    expect(interpret.mock.calls[1][2]).toEqual(SONNET)
+    expect((presented[0] as { text: string }).text).toMatch(/^Discord 켰어요/)
+  })
+
+  test('① Sonnet does not know either → the candidate card as before', async () => {
+    const { orch, interpret, presented } = learnSetup([], {}, {
+      candidates: [{ intent: { kind: 'showClaude' }, label: 'Claude 창 보여 주기' }]
+    })
+    await orch.handleTranscript('이상한 거 켜줘')
+    expect(interpret).toHaveBeenCalledTimes(2)
+    expect(presented[0]).toMatchObject({ kind: 'card', title: "'이상한 거 켜줘'를 못 알아들었어요" })
+  })
+
+  test('① small talk Haiku left alone is not asked again', async () => {
+    const { orch, interpret } = learnSetup([])
+    await orch.handleTranscript('점심 뭐 먹지')
+    expect(interpret).toHaveBeenCalledTimes(1)
+  })
+
+  test('② the same sentence again within 90s after "don\'t know" → Sonnet from the start', async () => {
+    const now = { t: 1000 }
+    const { orch, interpret } = learnSetup([], { launchApp: launcher() }, { now })
+    await orch.handleTranscript('하루 열어줘')
+    expect(interpret).toHaveBeenCalledTimes(2) // Haiku, then Sonnet (①)
+    now.t += 30_000
+    interpret.mockResolvedValueOnce(aiLaunch('Discord'))
+    await orch.handleTranscript('하루 좀 열어줘')
+    expect(interpret).toHaveBeenCalledTimes(3)
+    expect(interpret.mock.calls[2][2]).toEqual(SONNET)
+  })
+
+  test('② after "아니" to what the AI did, the repeat goes to Sonnet', async () => {
+    const now = { t: 1000 }
+    const { killPort } = confirmKill()
+    const { orch, interpret, deps } = learnSetup(
+      [{ kind: 'intent', intent: { kind: 'killPort', port: 8081 } }],
+      { killPort },
+      { now }
+    )
+    await orch.handleTranscript('그거 날려줘')
+    vi.mocked(deps.match).mockReturnValueOnce({ kind: 'confirm', yes: false })
+    await orch.handleTranscript('아니')
+    now.t += 10_000
+    await orch.handleTranscript('그거 날려줘')
+    expect(interpret.mock.calls[1][2]).toEqual(SONNET)
+  })
+
+  test('② not after 90 seconds, and not after a success', async () => {
+    const now = { t: 1000 }
+    const { orch, interpret } = learnSetup([], { launchApp: launcher() }, { now })
+    await orch.handleTranscript('하루 열어줘')
+    now.t += 91_000
+    await orch.handleTranscript('하루 열어줘')
+    expect(interpret.mock.calls[2]).toHaveLength(2) // Haiku first again
+    interpret.mockReset()
+    interpret.mockResolvedValueOnce(aiLaunch('Discord'))
+    await orch.handleTranscript('디코 해줘')
+    now.t += 5_000
+    interpret.mockResolvedValueOnce(aiLaunch('Discord'))
+    await orch.handleTranscript('디코 해줘')
+    expect(interpret.mock.calls[1]).toHaveLength(2)
+  })
+
+  test('③ "아니, ○○" that rules and aliases cannot find → Sonnet reads it; alias learned', async () => {
+    const haru: Project = { name: 'Haru', path: 'C:\p\Haru' }
+    const resolveProject = vi.fn(async (spoken?: string) =>
+      spoken === 'blog' ? { project: proj } : spoken === 'Haru' ? { project: haru } : { error: 'x', miss: true as const }
+    )
+    const openProject = vi.fn(async (p: Project): Promise<ToolOutcome> => ({
+      present: bubble(`${p.name} 열었어요`),
+      ok: true
+    }))
+    const { orch, interpret, deps, presented } = learnSetup(
+      [
+        { kind: 'intent', intent: { kind: 'openProject', project: 'blog' }, spokenName: '블로그' },
+        { kind: 'intent', intent: { kind: 'openProject', project: 'Haru' }, spokenName: '하루' }
+      ],
+      { resolveProject, openProject }
+    )
+    await orch.handleTranscript('블로그 좀')
+    await orch.handleTranscript('아니, 하루')
+    expect(interpret).toHaveBeenCalledTimes(2)
+    expect(interpret.mock.calls[1][0]).toBe('하루 열어줘')
+    expect(interpret.mock.calls[1][2]).toEqual(SONNET)
+    expect(openProject).toHaveBeenLastCalledWith(haru)
+    expect(deps.learnAlias).toHaveBeenLastCalledWith('project', '하루', 'Haru')
+    expect((presented[1] as { text: string }).text).toMatch(/^Haru 열었어요/)
+  })
+
+  test('both calls are kept in the history line', async () => {
+    const use = (model: string, usd: number) => ({
+      model,
+      ms: 10,
+      usd,
+      inputTokens: 1,
+      outputTokens: 1,
+      cacheWrite: 0,
+      cacheRead: 0,
+      searches: 0
+    })
+    const { orch, learning } = learnSetup(
+      [
+        { kind: 'unknown', usage: use('claude-haiku-5-5', 0.0002) },
+        { ...aiLaunch('Discord'), usage: use('claude-sonnet-5-5', 0.004) }
+      ],
+      { launchApp: launcher() }
+    )
+    await orch.handleTranscript('디코 해봐')
+    expect(learning.record).toHaveBeenCalledWith(
+      expect.objectContaining({
+        ai: [
+          { model: 'claude-haiku-5-5', ms: 10, usd: 0.0002 },
+          { model: 'claude-sonnet-5-5', ms: 10, usd: 0.004 }
+        ]
+      })
     )
   })
 })

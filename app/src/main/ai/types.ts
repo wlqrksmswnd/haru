@@ -52,5 +52,6 @@ type AiResultKind =
 
 /** Swappable AI back end (Claude API now; another API or a local model later). */
 export interface Interpreter {
-  interpret(text: string, ctx: AiContext): Promise<AiResult>
+  /** `model`: a bigger model than the default (escalation); omitted means Haiku. */
+  interpret(text: string, ctx: AiContext, opts?: { model?: string }): Promise<AiResult>
 }
