@@ -9,11 +9,17 @@ const json = (status: number, body: unknown): Response =>
 const CLIENT = JSON.stringify({ installed: { client_id: 'id', client_secret: 'sec' } })
 
 function setup(
-  opts: { clientFile?: string | null; token?: string; google?: GoogleMemory; scope?: string } = {}
+  opts: {
+    clientFile?: string | null
+    clientName?: string
+    token?: string
+    google?: GoogleMemory
+    scope?: string
+  } = {}
 ) {
   const files = new Map<string, Buffer>()
   const dir = 'U'
-  if (opts.clientFile !== null) files.set(path.join(dir, 'google-client.json'), Buffer.from(opts.clientFile ?? CLIENT))
+  if (opts.clientFile !== null) files.set(path.join(dir, opts.clientName ?? 'google-client.json'), Buffer.from(opts.clientFile ?? CLIENT))
   if (opts.token) files.set(path.join(dir, 'google-token.bin'), Buffer.from(`enc:${opts.token}`))
   let mem: GoogleMemory | null = opts.google ?? null
   const shown: Presentation[] = []
@@ -48,7 +54,8 @@ function setup(
       read: (p) => files.get(p) ?? null,
       write: (p, b) => void files.set(p, b),
       remove: (p) => void files.delete(p),
-      exists: (p) => files.has(p)
+      exists: (p) => files.has(p),
+      list: (d) => [...files.keys()].filter((p) => path.dirname(p) === d).map((p) => path.basename(p))
     },
     crypt: {
       available: () => true,
@@ -105,6 +112,27 @@ describe('GoogleService', () => {
     const s = setup({ clientFile: null })
     await s.svc.connect()
     expect(texts(s.shown)).toEqual(['google-client.json이 없어요. 준비 방법은 문서를 봐 주세요'])
+    expect(s.opened).toEqual([])
+  })
+
+  it.each(['google-client.json.json', 'client_secret_123-abc.apps.googleusercontent.com.json'])(
+    'finds the client file named %s (hidden extensions, the name Google gives)',
+    async (name) => {
+      const s = setup({ clientName: name })
+      const done = s.svc.connect()
+      await flush()
+      expect(s.opened).toHaveLength(1)
+      s.svc.stop()
+      void done
+    }
+  )
+
+  it('a client file of the wrong kind says so', async () => {
+    const s = setup({ clientFile: JSON.stringify({ web: { client_id: 'a', client_secret: 'b' } }) })
+    await s.svc.connect()
+    expect(texts(s.shown)).toEqual([
+      "google-client.json 형식이 달라요. '데스크톱 앱' 클라이언트의 JSON인지 확인해 주세요"
+    ])
     expect(s.opened).toEqual([])
   })
 

@@ -32,7 +32,7 @@ export type ServiceDeps = {
   fetch: Fetch
   listen: Listen
   openExternal(url: string): void
-  io: FileIo & { exists(p: string): boolean }
+  io: FileIo & { exists(p: string): boolean; list(dir: string): string[] }
   crypt: Crypt
   now: () => number
   timers: { set(fn: () => void, ms: number): unknown; clear(handle: unknown): void }
@@ -167,10 +167,16 @@ export class GoogleService {
 
   async connect(): Promise<void> {
     if (this.connecting) return this.d.notify(bubble('브라우저에서 Google 로그인을 기다리고 있어요'))
-    const client = this.clientInfo()
-    if (!client) {
+    const r = this.readClient()
+    if ('missing' in r) {
       return this.d.notify(bubble(`${CLIENT_FILE}이 없어요. 준비 방법은 문서를 봐 주세요`))
     }
+    if ('invalid' in r) {
+      return this.d.notify(
+        bubble(`${CLIENT_FILE} 형식이 달라요. '데스크톱 앱' 클라이언트의 JSON인지 확인해 주세요`)
+      )
+    }
+    const client = r.client
     this.connecting = true
     try {
       const { verifier, challenge } = pkcePair()
@@ -223,8 +229,35 @@ export class GoogleService {
   }
 
   private clientInfo(): ClientInfo | null {
-    const b = this.d.io.read(path.join(this.d.dir, CLIENT_FILE))
-    return b ? parseClientFile(b.toString('utf8')) : null
+    const r = this.readClient()
+    return 'client' in r ? r.client : null
+  }
+
+  /**
+   * google-client.json, or the same with a second ".json" (Explorer hides extensions), or the
+   * name Google downloads it as (client_secret_….json).
+   */
+  private readClient(): { client: ClientInfo } | { missing: true } | { invalid: true } {
+    let names: string[] = []
+    try {
+      names = this.d.io.list(this.d.dir)
+    } catch {
+      // no folder yet
+    }
+    const candidates = [
+      CLIENT_FILE,
+      `${CLIENT_FILE}.json`,
+      ...names.filter((n) => /^client_secret.*\.json$/i.test(n)).sort()
+    ]
+    let found = false
+    for (const name of candidates) {
+      const b = this.d.io.read(path.join(this.d.dir, name))
+      if (!b) continue
+      found = true
+      const client = parseClientFile(b.toString('utf8'))
+      if (client) return { client }
+    }
+    return found ? { invalid: true } : { missing: true }
   }
 
   private saveMemory(part: Partial<GoogleMemory>): void {

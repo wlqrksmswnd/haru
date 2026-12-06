@@ -252,7 +252,8 @@ function start(): void {
         fs.writeFileSync(p, b)
       },
       remove: (p) => fs.rmSync(p, { force: true }),
-      exists: (p) => fs.existsSync(p)
+      exists: (p) => fs.existsSync(p),
+      list: (dir) => fs.readdirSync(dir)
     },
     crypt: {
       available: () => safeStorage.isEncryptionAvailable(),
