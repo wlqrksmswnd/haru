@@ -48,7 +48,7 @@ function matchPort(t: string): Intent | null {
     if (port !== null) break
   }
   if (port === null) return null
-  return /(꺼|종료|죽|끝)/.test(t) ? { kind: 'killPort', port } : { kind: 'checkPort', port }
+  return /(꺼|종료|죽|끝|날려)/.test(t) ? { kind: 'killPort', port } : { kind: 'checkPort', port }
 }
 
 const ORDINALS: Record<string, number> = {

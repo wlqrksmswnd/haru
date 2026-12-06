@@ -84,12 +84,7 @@ export const CASES: Case[] = [
   { text: '3000번 포트 누가 쓰고 있어', expect: { do: 'checkPort', port: 3000 }, layer: 'rule' },
   { text: '포토 3000 확인해줘', expect: { do: 'checkPort', port: 3000 }, layer: 'rule', note: '받아쓰기 오류 고치기' },
   { text: '포트 삼촌 번 꺼줘', expect: { do: 'killPort', port: 3000 }, layer: 'rule', note: '받아쓰기 오류 고치기' },
-  {
-    text: '8080번 포트 날려',
-    expect: { do: 'killPort', port: 8080 },
-    layer: 'rule',
-    known: "규칙의 끄기 동사에 '날려'가 없어 포트 확인으로 읽음"
-  },
+  { text: '8080번 포트 날려', expect: { do: 'killPort', port: 8080 }, layer: 'rule' },
   { text: '8081 날려', expect: { do: 'killPort', port: 8081 }, layer: 'ai' },
   { text: '3000번 죽여', expect: { do: 'killPort', port: 3000 }, layer: 'ai' },
 
@@ -103,13 +98,7 @@ export const CASES: Case[] = [
   { text: '메일 온 거 있어?', expect: { do: 'showMail' }, layer: 'rule' },
   { text: '내일 오후 3시 치과 일정 잡아줘', expect: { do: 'addEvent', date: '2026-12-08', time: '15:00' }, layer: 'rule' },
   { text: '금요일 오전 10시 팀 회의 추가해줘', expect: { do: 'addEvent', date: '2026-12-11', time: '10:00' }, layer: 'rule' },
-  {
-    text: '크리스마스 이브 저녁 7시 파티 일정 잡아줘',
-    expect: { do: 'addEvent', date: '2026-12-24', time: '19:00' },
-    layer: 'ai',
-    known: "규칙이 '크리스마스 이브'를 못 읽고 오늘 날짜로 저장함"
-  },
-  { text: '다음 달 첫째 월요일 오전 9시 회의 잡아줘', expect: { do: 'addEvent', date: '2027-01-04', time: '09:00' }, layer: 'ai' },
+  { text: '크리스마스 이브 저녁 7시 파티 일정 잡아줘', expect: { do: 'addEvent', date: '2026-12-24', time: '19:00' }, layer: 'ai' },  { text: '다음 달 첫째 월요일 오전 9시 회의 잡아줘', expect: { do: 'addEvent', date: '2027-01-04', time: '09:00' }, layer: 'ai' },
   { text: '오늘 뭐 있었지', expect: { do: 'showSchedule', day: 'today' }, layer: 'ai' },
 
   // ── 질문 (AI 답)
