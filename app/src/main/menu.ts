@@ -65,6 +65,8 @@ export type TrayItems = {
   googleEmail: () => string | null
   onGoogleConnect: () => void
   onGoogleDisconnect: () => void
+  /** Opens actions.jsonl, the log of commands that change something (stage 3.5 safety). */
+  onOpenActionLog: () => void
 }
 
 function googleItem(t: TrayItems): Item {
@@ -99,6 +101,7 @@ export function trayTemplate(t: TrayItems, s: MenuState, a: MenuActions): Item[]
       click: (item: Electron.MenuItem) => t.onToggleClaudeNotify(item.checked)
     },
     googleItem(t),
+    { label: '실행 기록 열기', click: t.onOpenActionLog },
     { type: 'separator' },
     ...menuTemplate(s, a)
   ]

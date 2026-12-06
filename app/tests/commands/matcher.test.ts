@@ -131,3 +131,46 @@ test('Google: add an event, ask for the schedule or mail', () => {
   expect(matchIntent('크롬 켜줘', now)).toEqual({ kind: 'launchApp', app: '크롬' })
   expect(matchIntent('메일 앱 켜줘', now)).toEqual({ kind: 'launchApp', app: '메일 앱' })
 })
+
+test.each(['AI 얼마나 썼어?', 'ai 얼마나 썼어', '에이아이 얼마나 썼어', 'AI 비용 얼마야', 'AI 얼마 썼어'])(
+  'AI spend: %s',
+  (text) => expect(matchIntent(text)).toEqual({ kind: 'aiBudget' })
+)
+
+test.each([
+  ['기억해: 블로그는 bookdam이야', '블로그는 bookdam이야'],
+  ['기억해 블로그는 bookdam이야.', '블로그는 bookdam이야'],
+  ['블로그는 bookdam이라고 기억해', '블로그는 bookdam'],
+  ['노트 앱은 옵시디언이라고 기억해 줘', '노트 앱은 옵시디언'],
+  ['앞으로 블로그는 bookdam을 말하는 거야', '블로그는 bookdam을 말하는 거야'],
+  ['앞으로는 서버는 app 폴더 거야', '서버는 app 폴더 거야']
+])('remember: %s', (text, rule) => expect(matchIntent(text)).toEqual({ kind: 'remember', text: rule }))
+
+test.each(['기억한 거 보여줘', '뭐 기억해?', '기억하는 거 알려줘', '뭘 기억하고 있어'])(
+  'show rules: %s',
+  (text) => expect(matchIntent(text)).toEqual({ kind: 'showRules' })
+)
+
+test.each([
+  ['2번 잊어줘', { kind: 'forgetRule', index: 1 }],
+  ['3번 기억 지워줘', { kind: 'forgetRule', index: 2 }],
+  ['블로그 잊어줘', { kind: 'forgetRule', text: '블로그' }],
+  ['블로그는 bookdam이라는 거 잊어버려', { kind: 'forgetRule', text: '블로그는 bookdam' }]
+])('forget a rule: %s', (text, intent) => expect(matchIntent(text)).toEqual(intent))
+
+test('"기억해" alone, and "잘못 알아들었어", stay what they were', () => {
+  expect(matchIntent('기억해')).toBeNull()
+  expect(matchIntent('잘못 알아들었어')).toEqual({ kind: 'misheard' })
+  expect(matchIntent('2번')).toEqual({ kind: 'choose', index: 1 })
+})
+
+test('macros: define, show, forget', () => {
+  expect(matchIntent("'집중 모드'라고 하면 크롬 켜고 bookdam 서버 켜줘")).toEqual({
+    kind: 'defineMacro',
+    name: '집중 모드',
+    steps: ['크롬 켜', 'bookdam 서버 켜줘']
+  })
+  expect(matchIntent('묶음 보여줘')).toEqual({ kind: 'showMacros' })
+  expect(matchIntent('묶음 뭐 있어?')).toEqual({ kind: 'showMacros' })
+  expect(matchIntent('집중 모드 묶음 지워줘')).toEqual({ kind: 'forgetMacro', name: '집중 모드' })
+})

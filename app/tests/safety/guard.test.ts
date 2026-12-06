@@ -1,0 +1,94 @@
+import { describe, expect, test } from 'vitest'
+import { guardExec, guardSpawner } from '../../src/main/safety/guard'
+import type { ActionEntry } from '../../src/main/safety/actionLog'
+import { runPowerShell, type Exec, type ExecResult } from '../../src/main/shell'
+import type { ChildLike, Spawner } from '../../src/main/tools/devServer'
+
+function fakes(result: ExecResult = { stdout: 'done', stderr: '', code: 0 }) {
+  const calls: [string, string[]][] = []
+  const logged: Omit<ActionEntry, 'at'>[] = []
+  const exec: Exec = async (file, args) => {
+    calls.push([file, args])
+    return result
+  }
+  const log = { record: (e: Omit<ActionEntry, 'at'>) => void logged.push(e) }
+  return { calls, logged, exec, log }
+}
+
+describe('guardExec', () => {
+  test("Haru's own taskkill runs and is logged", async () => {
+    const f = fakes()
+    const r = await guardExec(f.exec, f.log, 'haru')('taskkill', ['/PID', '123', '/T', '/F'])
+    expect(r.code).toBe(0)
+    expect(f.calls).toHaveLength(1)
+    expect(f.logged).toEqual([
+      { by: 'haru', command: 'taskkill /PID 123 /T /F', class: 'ask', result: 'ok', code: 0 }
+    ])
+  })
+
+  test('a blocked command is not run', async () => {
+    const f = fakes()
+    const r = await runPowerShell(guardExec(f.exec, f.log, 'haru'), 'Remove-Item x')
+    expect(f.calls).toHaveLength(0)
+    expect(r.code).toBe(126)
+    expect(r.stderr).toBe('막힌 명령이라 실행하지 않았어요: 휴지통을 거치지 않는 지우기')
+    expect(f.logged).toHaveLength(1)
+    expect(f.logged[0]).toMatchObject({ result: 'blocked', class: 'block' })
+    expect(f.logged[0].command).not.toContain('OutputEncoding')
+    expect(f.logged[0].command).toContain('Remove-Item x')
+  })
+
+  test('reads run and are not logged', async () => {
+    const f = fakes()
+    await runPowerShell(guardExec(f.exec, f.log, 'haru'), 'Get-NetTCPConnection -LocalPort 3000')
+    expect(f.calls).toHaveLength(1)
+    expect(f.logged).toEqual([])
+  })
+
+  test('a failing change is logged as fail with its code', async () => {
+    const f = fakes({ stdout: '', stderr: 'no such process', code: 1 })
+    await guardExec(f.exec, f.log, 'haru')('taskkill', ['/PID', '9'])
+    expect(f.logged[0]).toMatchObject({ result: 'fail', code: 1 })
+  })
+
+  test('a log that throws does not stop the command', async () => {
+    const f = fakes()
+    const throwing = {
+      record: () => {
+        throw new Error('disk full')
+      }
+    }
+    const r = await guardExec(f.exec, throwing, 'haru')('taskkill', ['/PID', '1'])
+    expect(f.calls).toHaveLength(1)
+    expect(r).toEqual({ stdout: 'done', stderr: '', code: 0 })
+  })
+})
+
+describe('guardSpawner', () => {
+  const child: ChildLike = { pid: 5, onLine: () => {}, onExit: () => {} }
+
+  test('every spawn is logged with its folder', () => {
+    const f = fakes()
+    const spawned: string[] = []
+    const spawner: Spawner = (cmd) => (spawned.push(cmd), child)
+    expect(guardSpawner(spawner, f.log, 'haru')('npm run dev', 'C:\\p')).toBe(child)
+    expect(spawned).toEqual(['npm run dev'])
+    expect(f.logged).toEqual([{ by: 'haru', command: 'npm run dev', cwd: 'C:\\p', class: 'ask', result: 'ok' }])
+  })
+
+  test('a blocked command is not spawned: a child that never started (callers handle that)', () => {
+    const f = fakes()
+    const spawned: string[] = []
+    const spawner: Spawner = (cmd) => (spawned.push(cmd), child)
+    const c = guardSpawner(spawner, f.log, 'haru')('Remove-Item x', 'C:\\p')
+    expect(c.pid).toBeUndefined()
+    const lines: string[] = []
+    const exits: (number | null)[] = []
+    c.onLine((l) => lines.push(l))
+    c.onExit((code) => exits.push(code))
+    expect(lines).toEqual(['막힌 명령이라 실행하지 않았어요: 휴지통을 거치지 않는 지우기'])
+    expect(exits).toEqual([126])
+    expect(spawned).toEqual([])
+    expect(f.logged[0]).toMatchObject({ result: 'blocked' })
+  })
+})

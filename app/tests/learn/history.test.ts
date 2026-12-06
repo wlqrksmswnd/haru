@@ -104,3 +104,39 @@ test('frequency counts kinds, projects and apps', () => {
   expect(f.projects.get('Path Mix')).toBe(2)
   expect(f.apps.get('Discord')).toBe(1)
 })
+
+test('aiBudget: median of the last 50 AI calls, today and this month', () => {
+  // 2026-12-07 10:00 local
+  const now = new Date(2026, 11, 7, 10).getTime()
+  let t = now
+  const log = new HistoryLog(file, () => t)
+  t = new Date(2026, 10, 30, 12).getTime() // last month: only in the median
+  log.record({ text: 'a', source: 'hotkey', by: 'ai', result: 'ok', ai: [{ model: 'h', ms: 1000, usd: 0.5 }] })
+  t = new Date(2026, 11, 1, 9).getTime() // this month
+  log.record({ text: 'b', source: 'hotkey', by: 'ai', result: 'ok', ai: [{ model: 'h', ms: 3000, usd: 0.25 }] })
+  t = new Date(2026, 11, 7, 9).getTime() // today, escalated: two calls
+  log.record({
+    text: 'c',
+    source: 'hotkey',
+    by: 'ai',
+    result: 'ok',
+    ai: [
+      { model: 'h', ms: 2000, usd: 0.125 },
+      { model: 's', ms: 4000, usd: 1 }
+    ]
+  })
+  log.record({ text: 'd', source: 'hotkey', by: 'rule', result: 'ok' })
+  t = now
+  const b = log.aiBudget()
+  expect(b.calls).toBe(4)
+  expect(b.medianUsd).toBeCloseTo((0.25 + 0.5) / 2)
+  expect(b.medianMs).toBe(2500)
+  expect(b.todayUsd).toBeCloseTo(1.125)
+  expect(b.monthUsd).toBeCloseTo(1.375)
+  expect(log.aiBudget(2).calls).toBe(2) // the latest two calls only
+})
+
+test('aiBudget with no AI calls', () => {
+  const log = new HistoryLog(file, () => 0)
+  expect(log.aiBudget()).toEqual({ calls: 0, medianUsd: null, medianMs: null, todayUsd: 0, monthUsd: 0 })
+})

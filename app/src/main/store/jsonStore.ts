@@ -2,6 +2,8 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { defaultShortcutDirs } from '../tools/apps'
 import type { LearnedPhrase } from '../learn/phrases'
+import type { RuleEntry } from '../learn/rules'
+import type { Macro } from '../learn/macros'
 
 export type Config = {
   /** Listen (talk to Haru). */
@@ -17,6 +19,8 @@ export type Config = {
   shortcutDirs: string[]
   wakeWordEnabled: boolean
   wakeThreshold: number
+  /** Ask before new risky actions (stage 3.5 safety). Blocked commands stay blocked either way. */
+  safeMode: boolean
 }
 
 export const DEFAULT_CONFIG = (home: string): Config => ({
@@ -28,7 +32,8 @@ export const DEFAULT_CONFIG = (home: string): Config => ({
   characterImage: null,
   shortcutDirs: defaultShortcutDirs(),
   wakeWordEnabled: true,
-  wakeThreshold: 0.5
+  wakeThreshold: 0.5,
+  safeMode: true
 })
 
 /**
@@ -66,6 +71,10 @@ export type Memory = {
   learnedPhrases: Record<string, LearnedPhrase>
   /** projectPath -> one-line description and the README/package.json mtime it was made from. */
   projectDescriptions: Record<string, { text: string | null; mtime: number }>
+  /** "기억해: …": what the user asked Haru to keep in mind, oldest first (sent to the AI). */
+  rules: RuleEntry[]
+  /** Macros: macroKey(name) -> the commands it runs in order ("집중 모드"). */
+  macros: Record<string, Macro>
   /**
    * Google, when connected (the token itself is in google-token.bin, encrypted): the account,
    * mail ids already looked at (null until the first check), reminders already shown
@@ -92,6 +101,8 @@ export const DEFAULT_MEMORY: Memory = {
   claudeNotify: null,
   learnedPhrases: {},
   projectDescriptions: {},
+  rules: [],
+  macros: {},
   google: null,
   games: { include: [], exclude: [] }
 }

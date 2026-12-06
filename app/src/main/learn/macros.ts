@@ -1,0 +1,102 @@
+import { normalizePhrase, stripParticles } from './phrases'
+import type { ExecIntent } from '../ai/types'
+import type { JsonStore, Memory } from '../store/jsonStore'
+
+/**
+ * Macros (Task F): a name that runs several commands in a row ("집중 모드" → 크롬 켜기, bookdam
+ * 서버 켜기). Kept in memory.json (`macros`, macroKey → entry). Not learned from, never sent to
+ * the AI as a whole.
+ */
+export type Macro = { name: string; steps: ExecIntent[]; at: number }
+
+export const MAX_MACROS = 30
+/** Commands that ask first (a card in the middle of a macro would stall it): never in a macro. */
+export const NEEDS_CONFIRM: ReadonlySet<ExecIntent['kind']> = new Set(['killPort', 'addEvent'])
+/** Words after the name that only say "do it": "집중 모드 켜줘", "집중 모드를 시작해". */
+const DO_IT = /(?:\s+(?:켜|켜기|시작|시작해|실행|실행해|해|돌려|on))+$/i
+
+/** The name as said, reduced so "집중 모드 켜줘" finds "집중 모드". */
+export function macroKey(text: string): string {
+  return stripParticles(normalizePhrase(text).toLowerCase()).replace(DO_IT, '').trim()
+}
+
+const PROJECT_LABEL: Partial<Record<ExecIntent['kind'], string>> = {
+  openProject: '열기',
+  startServer: '서버 켜기',
+  stopServer: '서버 끄기',
+  restartServer: '서버 다시 켜기',
+  showLogs: '서버 로그 보기',
+  runTests: '테스트 돌리기',
+  runBuild: '빌드하기',
+  showTestLogs: '테스트 로그 보기',
+  stopTests: '테스트 멈추기'
+}
+
+/** A step as shown on the cards: "크롬 켜기", "bookdam 서버 켜기". */
+export function stepLabel(i: ExecIntent): string {
+  switch (i.kind) {
+    case 'launchApp':
+      return `${i.app} 켜기`
+    case 'checkPort':
+      return `${i.port}번 포트 확인`
+    case 'killPort':
+      return `${i.port}번 포트 끄기`
+    case 'showClaude':
+      return 'Claude 창 보기'
+    case 'showMail':
+      return '메일 보기'
+    case 'showSchedule':
+      return i.day === 'today' ? '오늘 일정 보기' : '내일 일정 보기'
+    case 'addEvent':
+      return `일정 저장: ${i.event.title}`
+    default: {
+      const what = PROJECT_LABEL[i.kind] ?? i.kind
+      if (i.kind === 'openProject') return i.project ? `${i.project} 열기` : '프로젝트 열기'
+      return i.project ? `${i.project} ${what}` : what
+    }
+  }
+}
+
+export class MacroBook {
+  constructor(
+    private readonly memory: JsonStore<Memory>,
+    private readonly now: () => number = Date.now
+  ) {}
+
+  /** The macro this sentence names, or null. */
+  find(text: string): Macro | null {
+    const key = macroKey(text)
+    return key === '' ? null : (this.memory.get().macros?.[key] ?? null)
+  }
+
+  /** Newest first. */
+  list(): Macro[] {
+    return Object.values(this.memory.get().macros ?? {}).sort((a, b) => b.at - a.at)
+  }
+
+  save(name: string, steps: ExecIntent[]): void {
+    const at = this.now()
+    this.memory.update((m) => {
+      const book = (m.macros ??= {})
+      book[macroKey(name)] = { name, steps, at }
+      const keys = Object.keys(book)
+      if (keys.length > MAX_MACROS) {
+        keys
+          .sort((a, b) => book[a].at - book[b].at)
+          .slice(0, keys.length - MAX_MACROS)
+          .forEach((k) => delete book[k])
+      }
+    })
+  }
+
+  /** Removes the macro this names; its name, or null if there is none. */
+  remove(name: string): string | null {
+    const key = macroKey(name)
+    const found = this.memory.get().macros?.[key]
+    if (!found) return null
+    this.memory.update((m) => {
+      delete m.macros[key]
+    })
+    return found.name
+  }
+}

@@ -14,8 +14,12 @@ import { resolveProject, type Project } from '../src/main/context/projects'
 import { APP_ALIASES, findShortcut } from '../src/main/tools/apps'
 import { guessName } from '../src/main/commands/fuzzyName'
 import { createClaudeInterpreter } from '../src/main/ai/claudeInterpreter'
-import type { AiContext, AiResult, Interpreter } from '../src/main/ai/types'
+import type { AiContext, AiResult, AiUsage, Interpreter } from '../src/main/ai/types'
 import type { HandledBy, HistoryEntry } from '../src/main/learn/history'
+import { PhraseBook } from '../src/main/learn/phrases'
+import { MacroBook, stepLabel } from '../src/main/learn/macros'
+import { DEFAULT_MEMORY, JsonStore } from '../src/main/store/jsonStore'
+import type { ExecIntent } from '../src/main/ai/types'
 import {
   APPS,
   CURRENT_PROJECT,
@@ -48,6 +52,8 @@ export type Action =
   | { do: 'showSchedule'; day: 'today' | 'tomorrow' }
   /** time: checked only when given ("" for an all-day event) */
   | { do: 'addEvent'; date: string; time?: string }
+  /** A macro saved ("'집중 모드'라고 하면 …"): its name and step labels, joined by ", ". */
+  | { do: 'saveMacro'; name: string; steps: string }
   /** An AI answer card or bubble, and no tool run. */
   | { do: 'answer' }
   /** No tool run (an answer is fine too: small talk may get one). */
@@ -58,23 +64,25 @@ export type EvalCase = {
   expect: Action
   /**
    * Where it should be understood today. 'rule': without the AI too (checked in `npm test`).
-   * 'ai': needs the AI; without it the rules must not do something else.
+   * 'ai': needs the AI; without it the rules must not do something else. 'learned': by a phrase
+   * learned beforehand (`learned`), without the AI too.
    */
-  layer: 'rule' | 'ai'
+  layer: 'rule' | 'ai' | 'learned'
+  /** "기억해" rules the user gave before this sentence (sent to the AI). */
+  rules?: string[]
+  /** Sentences learned before this one, as if the AI had understood them (spoken: the name said). */
+  learned?: { text: string; intent: ExecIntent; spoken?: string }[]
+  /** Macros made before this sentence. */
+  macros?: { name: string; steps: ExecIntent[] }[]
+  /** Several tool calls in this order (a macro); `expect` is then the last of them. */
+  expectAll?: Action[]
   /** How the sentence arrived; 'wake' with ai:false is speech without the wake word. */
   opts?: { ai?: boolean; aiOnNameMiss?: boolean; source?: SpeechSource }
   note?: string
 }
 
-export type AiCall = {
-  ms: number
-  inputTokens: number
-  outputTokens: number
-  cacheWrite: number
-  cacheRead: number
-  searches: number
-  usd: number
-}
+/** One AI call as the interpreter reports it (`AiResult.usage`). */
+export type AiCall = AiUsage
 
 export type CaseResult = {
   text: string
@@ -96,18 +104,6 @@ export type CaseResult = {
   shown: string[]
 }
 
-/** Claude Haiku 5.5 list prices (USD per 1M tokens; 1h cache writes are 2x input). */
-const PRICE = { input: 0.1, output: 0.5, cacheWrite1h: 0.2, cacheRead: 0.01, search: 0.01 }
-
-export function costOf(u: Anthropic.Messages.Usage): number {
-  const tokens =
-    u.input_tokens * PRICE.input +
-    u.output_tokens * PRICE.output +
-    (u.cache_creation_input_tokens ?? 0) * PRICE.cacheWrite1h +
-    (u.cache_read_input_tokens ?? 0) * PRICE.cacheRead
-  return tokens / 1_000_000 + (u.server_tool_use?.web_search_requests ?? 0) * PRICE.search
-}
-
 let shortcutDir: string | null = null
 /** Empty .lnk files named like the fixture apps, so the real findShortcut ranks them. */
 function shortcuts(): string {
@@ -117,43 +113,42 @@ function shortcuts(): string {
   return shortcutDir
 }
 
-export function aiContext(): AiContext {
-  return { apps: APPS, projects: PROJECT_NAMES, descriptions: DESCRIPTIONS, google: { today: TODAY } }
+export function aiContext(rules: string[] = []): AiContext {
+  return {
+    apps: APPS,
+    projects: PROJECT_NAMES,
+    descriptions: DESCRIPTIONS,
+    google: { today: TODAY },
+    ...(rules.length > 0 ? { rules } : {})
+  }
 }
 
-/**
- * The live interpreter: the real one, on a client that times every request and keeps its usage.
- * `sink` receives each call; the harness points it at the case being run.
- */
-export function liveInterpreter(
-  makeClient: () => Pick<Anthropic, 'messages'>,
-  sink: { calls: AiCall[] }
-): Interpreter {
-  return createClaudeInterpreter(() => {
-    const real = makeClient()
-    const messages = {
-      create: async (body: unknown, opts: unknown) => {
-        const started = Date.now()
-        const create = real.messages.create.bind(real.messages) as (
-          b: unknown,
-          o: unknown
-        ) => Promise<Anthropic.Message>
-        const msg = await create(body, opts)
-        const u = msg.usage
-        sink.calls.push({
-          ms: Date.now() - started,
-          inputTokens: u.input_tokens,
-          outputTokens: u.output_tokens,
-          cacheWrite: u.cache_creation_input_tokens ?? 0,
-          cacheRead: u.cache_read_input_tokens ?? 0,
-          searches: u.server_tool_use?.web_search_requests ?? 0,
-          usd: costOf(u)
-        })
-        return msg
-      }
-    }
-    return { messages } as unknown as Pick<Anthropic, 'messages'>
-  })
+/** The live interpreter: the real one, on the real client. Usage comes back on each result. */
+export function liveInterpreter(makeClient: () => Pick<Anthropic, 'messages'>): Interpreter {
+  return createClaudeInterpreter(makeClient)
+}
+
+/** A phrase book in a temp folder holding only the case's `learned` sentences. */
+function learnedBook(c: EvalCase): PhraseBook {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'haru-eval-memory-'))
+  const book = new PhraseBook(new JsonStore(path.join(dir, 'memory.json'), DEFAULT_MEMORY), () =>
+    NOW.getTime()
+  )
+  for (const l of c.learned ?? []) {
+    // A seed that is not learnable would make the case meaningless: say so instead.
+    if (!book.learn(l.text, l.intent, l.spoken)) throw new Error(`not learnable: ${l.text}`)
+  }
+  return book
+}
+
+/** A macro book in a temp folder holding only the case's `macros`. */
+function macroBook(c: EvalCase): MacroBook {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'haru-eval-macros-'))
+  const book = new MacroBook(new JsonStore(path.join(dir, 'memory.json'), DEFAULT_MEMORY), () =>
+    NOW.getTime()
+  )
+  for (const m of c.macros ?? []) book.save(m.name, m.steps)
+  return book
 }
 
 const say = (text: string): ToolOutcome => ({ present: { kind: 'bubble', text } })
@@ -189,16 +184,28 @@ export async function runCase(
     actions.push({ do: kind, project: p.name })
     return say(`${kind} ${p.name}`)
   }
+  // A fresh phrase book per case: nothing learned by another case (or run) leaks in.
+  const book = learnedBook(c)
   const learning: Learning = {
-    match: () => [],
-    learn: () => null,
-    used: () => {},
-    forget: () => {},
+    match: (t) => book.match(t),
+    learn: (t, intent, spoken) => book.learn(t, intent, spoken),
+    used: (key) => book.used(key),
+    forget: (key) => book.forget(key),
     candidates: async () => [],
     record: (e) => void records.push(e),
-    stats: () => ({ phrases: 0, noAiRate: null })
+    stats: () => ({ phrases: book.count(), noAiRate: null })
   }
+  const macros = macroBook(c)
   const deps: Deps = {
+    macros: {
+      find: (t) => macros.find(t),
+      list: () => macros.list(),
+      remove: (n) => macros.remove(n),
+      save: (name, steps) => {
+        actions.push({ do: 'saveMacro', name, steps: steps.map(stepLabel).join(', ') })
+        macros.save(name, steps)
+      }
+    },
     match: (t) => matchIntent(t, NOW),
     launchApp: async (name) => {
       const lnk = await findShortcut(name, [dir])
@@ -286,13 +293,14 @@ export async function runCase(
   if (interpreter) {
     deps.ai = {
       interpreter: {
-        interpret: async (text, ctx) => {
-          const r = await interpreter.interpret(text, ctx)
+        interpret: async (text, ctx, opts) => {
+          const r = await interpreter.interpret(text, ctx, opts)
           aiKinds.push(r.kind)
+          if (r.usage) sink.calls.push(r.usage)
           return r
         }
       },
-      context: async () => aiContext()
+      context: async () => aiContext(c.rules)
     }
   }
   const orch = new Orchestrator(deps)
@@ -309,9 +317,14 @@ export async function runCase(
   const actual: Action =
     actions.length > 0 ? actions[actions.length - 1] : answered ? { do: 'answer' } : { do: 'nothing' }
   let correct: boolean
-  if (c.expect.do === 'nothing') correct = actions.length === 0
-  else correct = actions.length === 1 ? same(c.expect, actions[0]) : same(c.expect, actual)
-  if (actions.length > 1) correct = false
+  if (c.expectAll) {
+    correct =
+      actions.length === c.expectAll.length && c.expectAll.every((a, i) => same(a, actions[i]))
+  } else if (c.expect.do === 'nothing') correct = actions.length === 0
+  else {
+    correct = actions.length === 1 ? same(c.expect, actions[0]) : same(c.expect, actual)
+    if (actions.length > 1) correct = false
+  }
   const wrongAction = actions.length > 0 && !correct
   return {
     text: c.text,
@@ -336,6 +349,24 @@ function median(xs: number[]): number | null {
   return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2
 }
 
+export type AiStats = {
+  calls: number
+  totalUsd: number
+  medianUsd: number | null
+  medianMs: number | null
+  maxMs: number | null
+}
+
+function aiStats(calls: AiCall[]): AiStats {
+  return {
+    calls: calls.length,
+    totalUsd: calls.reduce((s, c) => s + c.usd, 0),
+    medianUsd: median(calls.map((c) => c.usd)),
+    medianMs: median(calls.map((c) => c.ms)),
+    maxMs: calls.length ? Math.max(...calls.map((c) => c.ms)) : null
+  }
+}
+
 export type Summary = {
   cases: number
   correct: number
@@ -346,7 +377,9 @@ export type Summary = {
   /** Share of correctly handled sentences that needed no AI. */
   noAiShare: number | null
   aiErrors: number
-  ai: { calls: number; totalUsd: number; medianUsd: number | null; medianMs: number | null; maxMs: number | null }
+  ai: AiStats
+  /** The same, per model (Haiku, and Sonnet once escalation exists). */
+  byModel: Record<string, AiStats>
   byLayer: Record<string, { cases: number; correct: number }>
 }
 
@@ -372,13 +405,10 @@ export function summarize(results: CaseResult[]): Summary {
     byHandler,
     noAiShare: correct ? good.filter((r) => r.aiCalls.length === 0).length / correct : null,
     aiErrors: results.filter((r) => r.ai.includes('error')).length,
-    ai: {
-      calls: calls.length,
-      totalUsd: calls.reduce((s, c) => s + c.usd, 0),
-      medianUsd: median(calls.map((c) => c.usd)),
-      medianMs: median(calls.map((c) => c.ms)),
-      maxMs: calls.length ? Math.max(...calls.map((c) => c.ms)) : null
-    },
+    ai: aiStats(calls),
+    byModel: Object.fromEntries(
+      [...new Set(calls.map((c) => c.model))].map((m) => [m, aiStats(calls.filter((c) => c.model === m))])
+    ),
     byLayer
   }
 }
@@ -388,4 +418,34 @@ export function describe(a: Action): string {
   const { do: kind, ...rest } = a
   const v = Object.values(rest)
   return v.length ? `${kind}(${v.join(', ')})` : kind
+}
+
+export type RepeatSummary = {
+  runs: number
+  meanAccuracy: number
+  minAccuracy: number
+  maxAccuracy: number
+  /** Sentences wrong at least once: how many runs got them right. */
+  wobbly: { text: string; layer: EvalCase['layer']; correct: number; of: number }[]
+}
+
+/** Several runs of the same cases (same order): accuracy spread and the sentences that wobble. */
+export function summarizeRuns(runs: CaseResult[][]): RepeatSummary {
+  const acc = runs.map((r) => (r.length ? r.filter((x) => x.correct).length / r.length : 0))
+  const wobbly: RepeatSummary['wobbly'] = []
+  const n = runs[0]?.length ?? 0
+  for (let i = 0; i < n; i++) {
+    const correct = runs.filter((r) => r[i].correct).length
+    if (correct < runs.length) {
+      const first = runs[0][i]
+      wobbly.push({ text: first.text, layer: first.layer, correct, of: runs.length })
+    }
+  }
+  return {
+    runs: runs.length,
+    meanAccuracy: acc.length ? acc.reduce((a, b) => a + b, 0) / acc.length : 0,
+    minAccuracy: acc.length ? Math.min(...acc) : 0,
+    maxAccuracy: acc.length ? Math.max(...acc) : 0,
+    wobbly
+  }
 }

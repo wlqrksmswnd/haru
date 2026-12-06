@@ -50,10 +50,14 @@ import { RecentProjects, SAMPLE_MS } from './context/recentProjects'
 import { buildCandidates } from './learn/candidates'
 import { HistoryLog } from './learn/history'
 import { PhraseBook } from './learn/phrases'
+import { RuleBook } from './learn/rules'
+import { MacroBook } from './learn/macros'
 import { Orchestrator, type HaruState } from './orchestrator'
 import type { Look } from './overlay'
 import { createOverlayWindow, initialLayout, OverlayMover } from './overlayWindow'
 import { realExec } from './shell'
+import { ActionLog } from './safety/actionLog'
+import { guardExec, guardSpawner } from './safety/guard'
 import {
   DEFAULT_CONFIG,
   DEFAULT_MEMORY,
@@ -251,6 +255,15 @@ function start(): void {
     onToggleClaudeNotify: (on) => {
       setClaudeHooks(on)
       refreshTray()
+    },
+    onOpenActionLog: () => {
+      const file = path.join(app.getPath('userData'), 'actions.jsonl')
+      try {
+        if (!fs.existsSync(file)) fs.writeFileSync(file, '', 'utf8')
+        void shell.openPath(file)
+      } catch (err) {
+        console.error('[haru] could not open the action log:', err)
+      }
     },
     googleState: () => google?.state ?? 'disconnected',
     googleEmail: () => google?.email ?? null,
@@ -506,7 +519,10 @@ function start(): void {
     return exe
   }
 
-  const exec = realExec
+  // Safety: blocked commands never run; ones that change something go to actions.jsonl.
+  const actionLog = new ActionLog(path.join(app.getPath('userData'), 'actions.jsonl'))
+  const exec = guardExec(realExec, actionLog, 'haru')
+  const spawner = guardSpawner(realSpawner, actionLog, 'haru')
   // SDK default credentials (ANTHROPIC_API_KEY, or an `ant auth login` profile). Never stored
   // by Haru. A constructor that finds no key throws, which the interpreter reports as noKey.
   const interpreter = createClaudeInterpreter(() => new Anthropic())
@@ -532,6 +548,10 @@ function start(): void {
   )
   // Phrase learning: templates in memory.json, the history next to it (this PC only).
   const phrases = new PhraseBook(memory)
+  // "기억해" rules: the user's own words, sent to the AI with each sentence it reads.
+  const ruleBook = new RuleBook(memory)
+  // Macros: one name that runs several commands ("집중 모드").
+  const macroBook = new MacroBook(memory)
   const history = new HistoryLog(path.join(app.getPath('userData'), 'history.jsonl'))
   let shortcutNames: { names: string[]; at: number } | null = null
   const appNames = async (): Promise<string[]> => {
@@ -549,6 +569,7 @@ function start(): void {
       apps: byUse(await appNames(), used.apps),
       projects: byUse(projectNames(), used.projects),
       descriptions: descriptionsOf(listProjects(config.get().projectRoots), memory.get()),
+      rules: ruleBook.list(),
       ...(g ? { google: g } : {})
     }
   }
@@ -592,7 +613,7 @@ function start(): void {
       })
   }
   recentTimer = setTimeout(sampleFront, SAMPLE_MS)
-  const devServers = new DevServerManager(realSpawner, exec, memory, notify, (dir) =>
+  const devServers = new DevServerManager(spawner, exec, memory, notify, (dir) =>
     JSON.parse(fs.readFileSync(path.join(dir, 'package.json'), 'utf8'))
   )
   servers = devServers
@@ -603,7 +624,7 @@ function start(): void {
   })
   // Results come unasked, possibly while a confirm card waits: they wait for it (notifyWhenFree).
   const taskRunner = new TaskRunner(
-    realSpawner,
+    spawner,
     exec,
     memory,
     notifyWhenFree,
@@ -631,6 +652,8 @@ function start(): void {
     servers: devServers,
     tasks: taskRunner,
     ai: { interpreter, context: aiContext },
+    rules: ruleBook,
+    macros: macroBook,
     learning: {
       match: (text) => phrases.match(text),
       learn: (text, intent, spokenName) => phrases.learn(text, intent, spokenName),
@@ -638,7 +661,8 @@ function start(): void {
       forget: (key) => phrases.forget(key),
       candidates,
       record: (e) => history.record(e),
-      stats: () => ({ phrases: phrases.count(), noAiRate: history.noAiRate(7) })
+      stats: () => ({ phrases: phrases.count(), noAiRate: history.noAiRate(7) }),
+      budget: () => history.aiBudget()
     },
     rememberProject: (p) =>
       memory.update((m) => {
@@ -698,7 +722,7 @@ function start(): void {
         const route = routeTranscript(
           e.text,
           e.source,
-          (t) => phrases.match(t).length > 0,
+          (t) => phrases.match(t).length > 0 || macroBook.find(t) !== null,
           orch.waitingCard !== null
         )
         if (route.kind === 'ignore') {

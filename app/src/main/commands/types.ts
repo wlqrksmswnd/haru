@@ -30,6 +30,21 @@ export type Intent =
   | { kind: 'markGame'; game: boolean }
   /** "게임 모드 켜줘/꺼줘": same as the menu item */
   | { kind: 'gameMode'; on: boolean }
+  /** "AI 얼마나 썼어": median cost and time of recent AI calls, this month's total */
+  | { kind: 'aiBudget' }
+  /** "기억해: 블로그는 bookdam이야": keep a rule for the AI */
+  | { kind: 'remember'; text: string }
+  /** "기억한 거 보여줘" */
+  | { kind: 'showRules' }
+  /** "2번 잊어줘" (0-based index as listed) or "블로그 잊어줘" (words in the rule) */
+  | { kind: 'forgetRule'; index: number }
+  | { kind: 'forgetRule'; text: string }
+  /** "'집중 모드'라고 하면 크롬 켜고 서버 켜줘": the steps as sentences, read one by one later */
+  | { kind: 'defineMacro'; name: string; steps: string[] }
+  /** "묶음 보여줘" */
+  | { kind: 'showMacros' }
+  /** "집중 모드 묶음 지워줘" */
+  | { kind: 'forgetMacro'; name: string }
 export type CardRow = { label: string; value: string }
 /**
  * Card buttons: yes/no, `pick:<i>` for the i-th (0-based) choice, and on an AI answer card

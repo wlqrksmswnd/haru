@@ -338,7 +338,7 @@ describe('createClaudeInterpreter', () => {
 
   it('other error → failed', async () => {
     const { client } = fakeClient(new Error('network down'))
-    expect(await createClaudeInterpreter(() => client).interpret('x', ctx)).toEqual({
+    expect(await createClaudeInterpreter(() => client).interpret('x', ctx)).toMatchObject({
       kind: 'error',
       reason: 'failed',
       detail: 'network down'
@@ -551,5 +551,100 @@ describe('Google tools (2026-12-05)', () => {
     const { client: c2, calls: calls2 } = fakeClient(msg([text('모르겠음')]))
     await createClaudeInterpreter(() => c2).interpret('크롬 켜줘', ctx)
     expect((calls2[0].body.messages as { content: string }[])[0].content).toBe('크롬 켜줘')
+  })
+})
+
+describe('usage (Task B)', () => {
+  it('reports model, time, cost and tokens of the call', async () => {
+    const reply = msg([toolUse('launchApp', { app: 'Discord', spokenName: '디코' })], 'tool_use')
+    ;(reply as unknown as { usage: Record<string, unknown> }).usage = {
+      input_tokens: 1000,
+      output_tokens: 100,
+      cache_read_input_tokens: 5000,
+      cache_creation_input_tokens: 0
+    }
+    const { client } = fakeClient(reply)
+    const r = await createClaudeInterpreter(() => client).interpret('디코 켜줘', ctx)
+    expect(r.kind).toBe('intent')
+    expect(r.usage).toMatchObject({
+      model: 'claude-haiku-5-5',
+      inputTokens: 1000,
+      outputTokens: 100,
+      cacheRead: 5000
+    })
+    expect(r.usage!.usd).toBeCloseTo((1000 * 0.1 + 100 * 0.5 + 5000 * 0.01) / 1e6, 12)
+    expect(r.usage!.ms).toBeGreaterThanOrEqual(0)
+  })
+
+  it('adds up a paused search and its resumption', async () => {
+    const { client } = fakeClient(msg([text('...')], 'pause_turn'), msg([text('답이에요')]))
+    const r = await createClaudeInterpreter(() => client).interpret('질문', ctx)
+    expect(r.usage).toMatchObject({ inputTokens: 20, outputTokens: 10 })
+  })
+
+  it('a failed call still reports how long it took, at no cost', async () => {
+    const { client } = fakeClient(new Error('network down'))
+    const r = await createClaudeInterpreter(() => client).interpret('디코 켜줘', ctx)
+    expect(r.kind).toBe('error')
+    expect(r.usage).toMatchObject({ model: 'claude-haiku-5-5', usd: 0 })
+  })
+})
+
+describe('model choice (Task C)', () => {
+  it('Haiku by default with the basic web search; Sonnet when asked, with the newer one', async () => {
+    const { client, calls } = fakeClient(msg([text('모르겠음')]), msg([text('모르겠음')]))
+    const interp = createClaudeInterpreter(() => client)
+    await interp.interpret('x', ctx)
+    const r = await interp.interpret('x', ctx, { model: 'claude-sonnet-5-5' })
+    const search = (i: number) =>
+      (calls[i].body.tools as { name?: string; type?: string }[]).find((t) => t.name === 'web_search')
+    expect(calls[0].body.model).toBe('claude-haiku-5-5')
+    expect(search(0)?.type).toBe('web_search_20250305')
+    expect(calls[1].body.model).toBe('claude-sonnet-5-5')
+    expect(search(1)?.type).toBe('web_search_20260209')
+    expect(r.usage?.model).toBe('claude-sonnet-5-5')
+    // Sonnet is slower: a longer timeout and room for its (adaptive) thinking
+    expect((calls[1].opts as { timeout: number }).timeout).toBeGreaterThan(
+      (calls[0].opts as { timeout: number }).timeout
+    )
+    expect(calls[1].body.max_tokens as number).toBeGreaterThan(calls[0].body.max_tokens as number)
+  })
+})
+
+describe('cache TTL per model (Task C)', () => {
+  it('Haiku caches for 1 hour, Sonnet for 5 minutes', async () => {
+    const { client, calls } = fakeClient(msg([text('모르겠음')]), msg([text('모르겠음')]))
+    const interp = createClaudeInterpreter(() => client)
+    await interp.interpret('x', ctx)
+    await interp.interpret('x', ctx, { model: 'claude-sonnet-5-5' })
+    const ttl = (i: number) => (calls[i].body.system as { cache_control: { ttl: string } }[])[0].cache_control.ttl
+    expect([ttl(0), ttl(1)]).toEqual(['1h', '5m'])
+  })
+})
+
+describe('remembered rules (Task E)', () => {
+  it('go before the sentence in the user turn, never in the cached system prompt', async () => {
+    const { client, calls } = fakeClient(msg([text('모르겠음')]))
+    const rules = ['블로그는 bookdam이야', '노트 앱은 옵시디언이야']
+    await createClaudeInterpreter(() => client).interpret('블로그 서버 켜줘', {
+      ...ctx,
+      rules,
+      google: { today: '2026-12-07 월요일' }
+    })
+    const content = (calls[0].body.messages as { content: string }[])[0].content
+    expect(content).toBe(
+      '(사용자가 기억해 달라고 한 것)\n- 블로그는 bookdam이야\n- 노트 앱은 옵시디언이야\n\n(오늘: 2026-12-07 월요일)\n블로그 서버 켜줘'
+    )
+    expect(JSON.stringify(calls[0].body.system)).not.toContain('bookdam')
+  })
+
+  it('no rules, no block', async () => {
+    const { client, calls } = fakeClient(msg([text('모르겠음')]))
+    await createClaudeInterpreter(() => client).interpret('x', { ...ctx, rules: [] })
+    expect((calls[0].body.messages as { content: string }[])[0].content).toBe('x')
+  })
+
+  it('the system prompt says to follow them', () => {
+    expect(systemPrompt()).toContain('(사용자가 기억해 달라고 한 것)')
   })
 })

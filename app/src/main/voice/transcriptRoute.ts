@@ -57,6 +57,13 @@ export function routeTranscript(
       intent.kind === 'choose' ||
       intent.kind === 'misheard' ||
       intent.kind === 'learningStats' ||
+      intent.kind === 'aiBudget' ||
+      intent.kind === 'remember' ||
+      intent.kind === 'showRules' ||
+      intent.kind === 'forgetRule' ||
+      intent.kind === 'defineMacro' ||
+      intent.kind === 'showMacros' ||
+      intent.kind === 'forgetMacro' ||
       intent.kind === 'markGame' ||
       intent.kind === 'gameMode'
     if (isAnswer && !(intent === null && learned(text))) {

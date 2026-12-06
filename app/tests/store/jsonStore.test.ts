@@ -32,6 +32,8 @@ test('returns defaults for missing file', () => {
     claudeNotify: null,
     learnedPhrases: {},
     projectDescriptions: {},
+    rules: [],
+    macros: {},
     google: null,
     games: { include: [], exclude: [] }
   })
@@ -101,6 +103,8 @@ test('update persists immediately, creating parent dir, and reloads', () => {
     claudeNotify: null,
     learnedPhrases: {},
     projectDescriptions: {},
+    rules: [],
+    macros: {},
     google: null,
     games: { include: [], exclude: [] }
   })
@@ -148,6 +152,14 @@ test('old config.json without wake keys gets defaults', () => {
   const c: Config = new JsonStore(f, DEFAULT_CONFIG('C:/Users/me')).get()
   expect(c.wakeWordEnabled).toBe(true)
   expect(c.wakeThreshold).toBe(0.5)
+})
+
+test('old config.json without safeMode is in safe mode', () => {
+  const f = path.join(dir, 'c.json')
+  fs.writeFileSync(f, JSON.stringify({ hotkey: 'Alt+H' }))
+  const c: Config = new JsonStore(f, DEFAULT_CONFIG('C:/Users/me')).get()
+  expect(c.safeMode).toBe(true)
+  expect(DEFAULT_CONFIG('C:/Users/me').safeMode).toBe(true)
 })
 
 test('memory defaults include empty alias maps', () => {

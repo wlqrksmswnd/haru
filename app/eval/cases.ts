@@ -8,6 +8,8 @@ import type { EvalCase } from './harness'
 export type Case = EvalCase & { known?: string }
 
 const H = 'Haru'
+const KILL_8081 = { text: '8081 날려', intent: { kind: 'killPort', port: 8081 } } as const
+const CHROME_UP = { text: '크롬 좀 띄워줘', intent: { kind: 'launchApp', app: 'Google Chrome' }, spoken: '크롬' } as const
 
 export const CASES: Case[] = [
   // ── 앱 켜기
@@ -120,5 +122,50 @@ export const CASES: Case[] = [
   // ── 호출어 없이 들린 말(영상 소리일 수도): 규칙만, AI 안 감
   { text: '크롬 켜줘', expect: { do: 'launchApp', app: 'Google Chrome' }, layer: 'rule', opts: { ai: false, source: 'wake' } },
   { text: '점심 뭐 먹지', expect: { do: 'nothing' }, layer: 'rule', opts: { ai: false, source: 'wake' } },
-  { text: '노션 켜줘', expect: { do: 'nothing' }, layer: 'rule', opts: { ai: false, source: 'wake' }, note: '호출어 없으면 AI도 추측도 안 함' }
+  { text: '노션 켜줘', expect: { do: 'nothing' }, layer: 'rule', opts: { ai: false, source: 'wake' }, note: '호출어 없으면 AI도 추측도 안 함' },
+
+  // ── "기억해" 규칙이 있을 때 (AI가 규칙을 보고 고름)
+  { text: '블로그 서버 켜줘', expect: { do: 'startServer', project: 'bookdam' }, layer: 'ai', rules: ['블로그는 bookdam 프로젝트를 말하는 거야'] },
+  { text: '노트 앱 켜줘', expect: { do: 'launchApp', app: 'Obsidian' }, layer: 'ai', rules: ['노트 앱은 옵시디언이야'] },
+
+  // ── 묶음: 만들기(카드에 "응")와 실행
+  {
+    text: "'집중 모드'라고 하면 크롬 켜고 bookdam 서버 켜줘",
+    expect: { do: 'saveMacro', name: '집중 모드', steps: '크롬 켜기, bookdam 서버 켜기' },
+    layer: 'rule'
+  },
+  {
+    text: "'회의 모드'라고 하면 디코 좀 띄우고 클로드 보여줘",
+    expect: { do: 'saveMacro', name: '회의 모드', steps: 'Discord 켜기, Claude 창 보기' },
+    layer: 'ai',
+    note: '디코 좀 띄워: 규칙이 못 읽어 그 단계만 AI가'
+  },
+  {
+    text: '집중 모드 켜줘',
+    expect: { do: 'startServer', project: 'bookdam' },
+    expectAll: [
+      { do: 'launchApp', app: 'Google Chrome' },
+      { do: 'startServer', project: 'bookdam' }
+    ],
+    layer: 'rule',
+    macros: [
+      {
+        name: '집중 모드',
+        steps: [
+          { kind: 'launchApp', app: '크롬' },
+          { kind: 'startServer', project: 'bookdam' }
+        ]
+      }
+    ]
+  },
+
+  // ── 배운 표현: 앞 문장을 AI가 알아들어 배운 뒤 (키 없이도 맞아야 함)
+  { text: '5173 날려', expect: { do: 'killPort', port: 5173 }, layer: 'learned', learned: [KILL_8081] },
+  { text: '3000번 날려', expect: { do: 'killPort', port: 3000 }, layer: 'learned', learned: [KILL_8081], note: "포트 빈칸 뒤 '번'(D ㉡)" },
+  { text: '이 날려', expect: { do: 'nothing' }, layer: 'learned', learned: [KILL_8081], note: '한 글자 한글 숫자는 포트가 아님(D ㉠)' },
+  { text: '디코 띄워줘', expect: { do: 'launchApp', app: 'Discord' }, layer: 'learned', learned: [CHROME_UP] },
+  { text: '크롬을 띄워줘', expect: { do: 'launchApp', app: 'Google Chrome' }, layer: 'learned', learned: [CHROME_UP], note: '조사 떼기(D)' },
+  { text: '서버 올려', expect: { do: 'startServer', project: H }, layer: 'learned', learned: [{ text: '서버 올려줘', intent: { kind: 'startServer' } }] },
+  { text: 'scheduler 서버 올려줘', expect: { do: 'startServer', project: 'scheduler' }, layer: 'learned', learned: [{ text: 'bookdam 서버 올려줘', intent: { kind: 'startServer', project: 'bookdam' } }] },
+  { text: '지금 scheduler 띄워줘', expect: { do: 'openProject', project: 'scheduler' }, layer: 'learned', learned: [{ text: 'bookdam 지금 띄워줘', intent: { kind: 'openProject', project: 'bookdam' } }], note: '어순(D)' }
 ]

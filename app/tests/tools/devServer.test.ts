@@ -48,6 +48,8 @@ function setup(
     pkg?: unknown | (() => unknown)
     /** subfolder name → its package.json */
     subs?: Record<string, unknown>
+    /** folders that have node_modules (default: all) */
+    deps?: string[]
   } = {}
 ): Setup {
   const children: FakeChild[] = []
@@ -80,7 +82,8 @@ function setup(
     memory,
     (p) => notes.push(p),
     readPkg,
-    () => Object.keys(subs)
+    () => Object.keys(subs),
+    (dir) => opts.deps === undefined || opts.deps.includes(dir)
   )
   return { mgr, children, spawned, exec, mem, notes }
 }
@@ -230,7 +233,9 @@ test('stop failure keeps server tracked', async () => {
     failing,
     { get: () => mem, update: () => {} } as never,
     () => {},
-    () => ({ scripts: { dev: 'x' } })
+    () => ({ scripts: { dev: 'x' } }),
+    () => [],
+    () => true
   )
   await mgr.start(project)
   expect(text(await mgr.stop(project))).toBe('Path Mix 서버를 끄지 못했어요')
@@ -293,7 +298,9 @@ test('stopAll kills every running tree, stays quiet on exit, and continues past 
     exec,
     { get: () => mem, update: () => {} } as never,
     (p) => notes.push(p),
-    () => ({ scripts: { dev: 'vite' } })
+    () => ({ scripts: { dev: 'vite' } }),
+    () => [],
+    () => true
   )
   await mgr.start(project)
   await mgr.start(other)
@@ -327,7 +334,9 @@ function managerWith(spawn: Spawner, notes: Presentation[] = []): DevServerManag
     fakeExec(),
     { get: () => mem, update: () => {} } as never,
     (p) => notes.push(p),
-    () => ({ scripts: { dev: 'vite' } })
+    () => ({ scripts: { dev: 'vite' } }),
+    () => [],
+    () => true
   )
 }
 
@@ -504,4 +513,24 @@ test('dev servers are spawned without extra env', async () => {
   const { mgr, spawned } = setup({ approved: true })
   await mgr.start(project)
   expect(spawned[0].env).toBeUndefined()
+})
+
+test('packages not installed: install first, then the server, in one process', async () => {
+  const { mgr, spawned } = setup({ approved: true, deps: [] })
+  expect(text(await mgr.start(project))).toBe(
+    'Path Mix에 패키지가 없어서 npm install부터 하고 서버를 켜요'
+  )
+  expect(spawned).toEqual([
+    { cmd: 'npm install; if ($LASTEXITCODE -eq 0) { npm run dev }', cwd: project.path }
+  ])
+})
+
+test('packages in the project root count for a subfolder script (workspaces)', async () => {
+  const { mgr, spawned } = setup({
+    approved: true,
+    subs: { app: { scripts: { dev: 'x' } } },
+    deps: [project.path]
+  })
+  await mgr.start(project)
+  expect(spawned[0].cmd).not.toContain('install')
 })

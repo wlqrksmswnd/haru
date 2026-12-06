@@ -12,8 +12,12 @@ import type { AiContext, AiResult, ExecIntent, Interpreter } from './ai/types'
 import { normalizeAlias, type Project, type Resolution } from './context/projects'
 import type { DevServerManager } from './tools/devServer'
 import type { TaskRunner } from './tools/taskRunner'
-import type { LearnedMatch } from './learn/phrases'
-import type { HandledBy, HistoryEntry, HistoryResult } from './learn/history'
+import { normalizePhrase, type LearnedMatch } from './learn/phrases'
+import { REPEAT_WINDOW_MS, shouldEscalate, type Recent, type RecentOutcome } from './ai/escalate'
+import { SONNET } from './ai/models'
+import { plainText } from './ai/plainText'
+import { NEEDS_CONFIRM, macroKey, stepLabel, type Macro } from './learn/macros'
+import type { AiBudget, AiSpend, HandledBy, HistoryEntry, HistoryResult } from './learn/history'
 import type { Candidate } from './learn/candidates'
 import type { GoogleTools } from './google/tools'
 
@@ -32,6 +36,24 @@ export type Learning = {
   record: (e: Omit<HistoryEntry, 'at'>) => void
   /** noAiRate: share of the last 7 days' commands handled without AI, 0..1 */
   stats: () => { phrases: number; noAiRate: number | null }
+  /** "AI 얼마나 썼어": from the history's AI calls. */
+  budget?: () => AiBudget
+}
+
+/** "기억해" rules (learn/rules.ts RuleBook): the list is newest first. */
+export type Rules = {
+  add: (text: string) => string | null
+  list: () => string[]
+  removeAt: (index: number) => string | null
+  removeText: (part: string) => string | null
+}
+
+/** Macros (learn/macros.ts MacroBook). */
+export type Macros = {
+  find: (text: string) => Macro | null
+  list: () => Macro[]
+  save: (name: string, steps: ExecIntent[]) => void
+  remove: (name: string) => string | null
 }
 
 export type Deps = {
@@ -49,6 +71,10 @@ export type Deps = {
   /** Without it nothing is learned or recorded. */
   learning?: Learning
   learnAlias: (kind: AliasKind, spoken: string, target: string) => void
+  /** "기억해" rules; without it those sentences say nothing can be kept. */
+  rules?: Rules
+  /** Macros; without it "○○라고 하면 …" cannot make one. */
+  macros?: Macros
   /** The one known app/project name close to a misspelled one (fuzzyName.guessName), or null. */
   guessName?: (kind: 'app' | 'project', spoken: string) => Promise<string | null>
   copy: (text: string) => void
@@ -100,6 +126,41 @@ const euro = (w: string): string => {
   return b ? (b.has && !b.rieul ? '으로' : '로') : '(으)로'
 }
 
+const eun = (w: string): string => {
+  const b = batchim(w)
+  return b ? (b.has ? '은' : '는') : '은(는)'
+}
+
+/** Intents that run something (not a card answer or a rules/macro sentence). */
+const NOT_EXEC = new Set<string>([
+  'confirm',
+  'choose',
+  'misheard',
+  'learningStats',
+  'aiBudget',
+  'remember',
+  'showRules',
+  'forgetRule',
+  'defineMacro',
+  'showMacros',
+  'forgetMacro'
+])
+const isExec = (i: Intent): i is ExecIntent => !NOT_EXEC.has(i.kind)
+
+/** The sentence only names the macro: the rules read nothing, or read the name as an app/project. */
+function namesOnly(intent: Intent | null, macro: Macro): boolean {
+  if (!intent) return true
+  const key = macroKey(macro.name)
+  if (intent.kind === 'launchApp') return macroKey(intent.app) === key
+  if (intent.kind === 'openProject') return intent.project !== undefined && macroKey(intent.project) === key
+  return false
+}
+
+/** The text of what a step showed, for the macro's result card. */
+function presentationText(p: Presentation): string {
+  return p.kind === 'bubble' ? p.text : p.title
+}
+
 const isWebUrl = (url: string): boolean => {
   try {
     const p = new URL(url).protocol
@@ -116,6 +177,8 @@ const withNote = (o: ToolOutcome, note: string): ToolOutcome =>
 
 /** The AI's last app/project command, which "아니, ○○" may correct. */
 type LastAi = { kind: AliasKind; spokenName?: string; at: number; shown: Presentation }
+/** The rule just saved, which "잘못 알아들었어" may forget. */
+type LastRule = { text: string; at: number; shown: Presentation }
 /** The learned phrase that just ran, which "잘못 알아들었어" may forget. */
 type LastLearned = { key: string; at: number; shown: Presentation }
 /**
@@ -131,7 +194,13 @@ type Pending = {
   learnedKey?: string
 }
 /** One spoken sentence, recorded once in the history by whoever handled it last. */
-type Utterance = { text: string; source: SpeechSource; recorded: boolean }
+type Utterance = { text: string; source: SpeechSource; recorded: boolean; ai?: AiSpend[] }
+
+/** Atticus's budget: a typical AI call should cost under $0.002 and take under 6 seconds. */
+const TARGET_USD = 0.002
+const TARGET_MS = 6_000
+const dollars = (x: number): string =>
+  x >= 0.01 ? `$${x.toFixed(2)}` : x === 0 ? '$0' : `$${Number(x.toPrecision(2))}`
 
 const FORGOT = '그 말은 잊을게요'
 /** Only a bare "아니" forgets: "됐어", "그만" and the like are no correction. */
@@ -174,6 +243,15 @@ function valueOf(intent: ExecIntent): string | number | undefined {
       return undefined
   }
 }
+/** How a sentence ended, for escalation ② (the same sentence again soon after). */
+const OUTCOME: Partial<Record<HistoryResult, RecentOutcome>> = {
+  ok: 'ok',
+  asked: 'ok',
+  miss: 'miss',
+  unknown: 'unknown'
+}
+/** Recent sentences kept in memory for escalation; never written anywhere. */
+const MAX_RECENT = 20
 /** The AI answer card on screen, whose copy/open buttons still work. */
 type LastAnswer = { copyText: string; urls: string[]; shown: Presentation }
 
@@ -181,6 +259,7 @@ export class Orchestrator {
   private pending: Pending | null = null
   private lastAi: LastAi | null = null
   private lastLearned: LastLearned | null = null
+  private lastRule: LastRule | null = null
   /** The key a candidate pick just learned, handed from the choice to `accepted`. */
   private learnedByChoice: string | null = null
   /** The project the last command ran on (for the history). */
@@ -191,6 +270,8 @@ export class Orchestrator {
   private deferred: Presentation | null = null
   /** The waiting notice is a verification code: a plain notice does not push it out. */
   private deferredPriority = false
+  /** Recent sentences and how they ended (escalation ②), oldest first. */
+  private recent: Recent[] = []
 
   constructor(private readonly deps: Deps) {}
 
@@ -204,6 +285,7 @@ export class Orchestrator {
     if (this.pending && p !== this.pending.action.prompt) this.pending = null
     if (this.lastAi && p !== this.lastAi.shown) this.lastAi = null
     if (this.lastLearned && p !== this.lastLearned.shown) this.lastLearned = null
+    if (this.lastRule && p !== this.lastRule.shown) this.lastRule = null
     if (this.lastAnswer && p !== this.lastAnswer.shown) this.lastAnswer = null
     this.deps.present(p)
     // Whatever ended the pending card (answer, choice, new command) has just been shown:
@@ -296,6 +378,19 @@ export class Orchestrator {
     if (intent?.kind === 'misheard') return this.forgetLast(source)
     if (intent?.kind === 'learningStats') return this.showStats()
     if (intent?.kind === 'markGame' || intent?.kind === 'gameMode') return this.game(intent, source)
+    if (intent?.kind === 'aiBudget') return this.showBudget()
+    if (intent?.kind === 'remember') return this.keepRule(intent.text)
+    if (intent?.kind === 'showRules') return this.showRules()
+    if (intent?.kind === 'forgetRule') return this.forgetRule(intent)
+    if (intent?.kind === 'defineMacro') return this.guarded(() => this.defineMacro(intent.name, intent.steps, opts.ai !== false, source))
+    if (intent?.kind === 'showMacros') return this.showMacros()
+    if (intent?.kind === 'forgetMacro') return this.forgetMacro(intent.name)
+    // A macro's name, before the rules (which would read "집중 모드 켜줘" as an app). Only when the
+    // rules read nothing else: a macro named "서버" must not take over "서버 켜줘".
+    const macro = this.deps.macros ? this.safely(() => this.deps.macros!.find(text)) : null
+    if (macro && namesOnly(intent, macro)) {
+      return this.guarded(() => this.runMacro(macro, opts.source ?? 'hotkey'))
+    }
     const correction = matchCorrection(text)
     if (correction && this.pending) {
       // A confirm card is waiting: "아니, …" is a no before it is anything else.
@@ -304,13 +399,15 @@ export class Orchestrator {
     }
     const last = this.lastAi
     if (correction && last && this.now() - last.at < CORRECTION_TTL_MS) {
-      await this.guarded(() => this.correct(last, correction.name, source))
+      await this.guarded(() => this.correct(last, correction.name, source, opts.ai !== false))
       return
     }
     this.pending = null // a new command cancels any pending confirmation
     const allowAsk = opts.ai !== false
     let ai = allowAsk ? this.deps.ai : undefined
     const u: Utterance = { text, source, recorded: false }
+    // ② said again soon after it went wrong: the bigger model from the start
+    const bigFirst = shouldEscalate({ kind: 'start', text, now: this.now() }, this.recent)
     await this.guarded(async () => {
       let miss: ToolOutcome | null = null
       if (intent) {
@@ -343,7 +440,7 @@ export class Orchestrator {
       const learned = await this.viaLearned(u)
       if (learned === true) return
       miss ??= learned
-      if (ai) return this.viaAi(ai, u, miss, intent?.kind)
+      if (ai) return this.viaAi(ai, u, miss, intent?.kind, bigFirst)
       if (allowAsk && (await this.offerCandidates(u))) return
       this.showUnknown(u, miss)
     }, u)
@@ -473,10 +570,21 @@ export class Orchestrator {
     ai: NonNullable<Deps['ai']>,
     u: Utterance,
     miss: ToolOutcome | null,
-    ruleKind?: string
+    ruleKind?: string,
+    bigFirst = false
   ): Promise<void> {
     const text = u.text
-    const r = await ai.interpreter.interpret(text, await ai.context())
+    const ctx = await ai.context()
+    let r = await this.interpret(ai, u, text, ctx, bigFirst ? SONNET : undefined)
+    // ① Haiku does not know: the bigger model gets one try before the candidate card
+    const ruleRead = miss !== null || ruleKind !== undefined
+    if (
+      r.kind === 'unknown' &&
+      !bigFirst &&
+      shouldEscalate({ kind: 'haikuUnknown', text, ruleRead }, this.recent)
+    ) {
+      r = await this.interpret(ai, u, text, ctx, SONNET)
+    }
     const unknown = async (fallback?: string): Promise<void> => {
       if (await this.offerCandidates(u)) return
       if (fallback) {
@@ -506,6 +614,35 @@ export class Orchestrator {
         this.log(u, 'none', 'unknown')
         return this.notify(bubble(NO_KEY))
     }
+  }
+
+  /** One AI call; its cost goes on the sentence's history line. No model: the default (Haiku). */
+  private async interpret(
+    ai: NonNullable<Deps['ai']>,
+    u: Utterance,
+    text: string,
+    ctx: AiContext,
+    model?: string
+  ): Promise<AiResult> {
+    const r = model
+      ? await ai.interpreter.interpret(text, ctx, { model })
+      : await ai.interpreter.interpret(text, ctx)
+    if (r.usage) (u.ai ??= []).push({ model: r.usage.model, ms: r.usage.ms, usd: r.usage.usd })
+    if (model) console.log('[haru] escalated to', model, r.kind)
+    return r
+  }
+
+  /** The last sentence was turned down ("아니", "잘못 알아들었어", a correction). */
+  private markNo(): void {
+    const r = this.recent[this.recent.length - 1]
+    if (r && this.now() - r.at <= REPEAT_WINDOW_MS) r.outcome = 'no'
+  }
+
+  private remember(u: Utterance, result: HistoryResult): void {
+    const norm = normalizePhrase(u.text)
+    if (norm === '') return
+    this.recent.push({ norm, at: this.now(), outcome: OUTCOME[result] ?? 'other' })
+    if (this.recent.length > MAX_RECENT) this.recent.shift()
   }
 
   /** Learns the sentence; never throws (a failed save must not hide what already ran). */
@@ -658,10 +795,139 @@ export class Orchestrator {
     return true
   }
 
+  /** "기억해: …": saved without a card; "잘못 알아들었어" within 5 minutes takes it back. */
+  private keepRule(text: string): void {
+    this.pending = null
+    const saved = this.deps.rules ? this.safely(() => this.deps.rules!.add(text)) : null
+    if (!saved) return this.notify(bubble('이건 기억하지 않았어요'))
+    const shown = bubble(`기억할게요: ${saved}`)
+    this.notify(shown)
+    this.lastRule = { text: saved, at: this.now(), shown }
+  }
+
+  private showRules(): void {
+    const list = this.deps.rules ? (this.safely(() => this.deps.rules!.list()) ?? []) : []
+    if (list.length === 0) return this.notify(bubble('기억한 게 없어요'))
+    this.notify({
+      kind: 'card',
+      title: `기억한 것 ${list.length}개`,
+      rows: list.map((value, i) => ({ label: `${i + 1}번`, value })),
+      holdMs: ANSWER_HOLD_MS,
+      dismiss: true
+    })
+  }
+
+  private forgetRule(i: { index: number } | { text: string }): void {
+    const r = this.deps.rules
+    const gone = r
+      ? this.safely(() => ('index' in i ? r.removeAt(i.index) : r.removeText(i.text)))
+      : null
+    if (gone) return this.notify(bubble(`'${gone}' 잊었어요`))
+    if ('index' in i) return this.notify(bubble(`${i.index + 1}번 기억은 없어요`))
+    this.notify(bubble(`'${i.text}'에 대한 기억은 없어요`))
+  }
+
+  /**
+   * "'집중 모드'라고 하면 A하고 B": each step read by the rules, else by the AI alone (Haiku), then a
+   * card listing the steps; yes saves. Steps that ask first (port kill, event) are refused.
+   */
+  private async defineMacro(name: string, steps: string[], allowAi: boolean, source: SpeechSource): Promise<void> {
+    this.pending = null
+    const m = this.deps.macros
+    if (!m) return this.notify(bubble('묶음을 만들 수 없어요'))
+    if (this.deps.match(name)) {
+      return this.notify(bubble(`'${name}'${name.endsWith('켜') ? '는' : eun(name)} 다른 명령과 겹쳐서 이름으로 쓸 수 없어요`))
+    }
+    const intents: ExecIntent[] = []
+    // AI calls for steps go into the history like any other ("AI 얼마나 썼어?")
+    const u: Utterance = { text: name, source, recorded: false }
+    const keep = (): void => {
+      const l = this.deps.learning
+      if (!u.ai || !l) return
+      this.safely(() => l.record({ text: name, source: u.source, by: 'ai', kind: 'defineMacro', result: 'ok', ai: u.ai }))
+    }
+    for (const step of steps) {
+      const read = this.deps.match(step)
+      let intent: ExecIntent | null = read && isExec(read) ? read : null
+      const ai = this.deps.ai
+      if (!intent && allowAi && ai) {
+        const r = await this.interpret(ai, u, step, await ai.context())
+        if (r.kind === 'intent') intent = r.intent
+      }
+      if (!intent) {
+        keep()
+        return this.notify(bubble(`'${step}'${eul(step)} 알아듣지 못해서 묶음을 만들지 않았어요`))
+      }
+      intents.push(intent)
+    }
+    keep()
+    const asks = intents.filter((i) => NEEDS_CONFIRM.has(i.kind))
+    if (asks.length > 0) {
+      const what = asks.map((i) => (i.kind === 'killPort' ? '포트 끄기' : '일정 저장')).join(', ')
+      return this.notify(bubble(`확인이 필요한 명령(${what})은 묶을 수 없어요`))
+    }
+    const prompt: Presentation = {
+      kind: 'card',
+      title: `'${name}'${euro(name)} 이렇게 할까요?`,
+      rows: intents.map((i, n) => ({ label: `${n + 1}`, value: stepLabel(i) })),
+      actions: [
+        { id: 'yes', label: '만들기' },
+        { id: 'no', label: '취소' }
+      ]
+    }
+    const run = async (): Promise<Presentation> => {
+      m.save(name, intents)
+      return bubble(`'${name}' 묶음을 만들었어요. '${name}'라고 하면 돼요`)
+    }
+    this.show({ confirm: { prompt, run } })
+  }
+
+  /** Runs every step in order; one that misses or asks first does not stop the rest. */
+  private async runMacro(macro: Macro, source: SpeechSource): Promise<void> {
+    this.pending = null
+    const rows: CardRow[] = []
+    for (const [n, step] of macro.steps.entries()) {
+      let result: string
+      try {
+        const o = await this.run(step)
+        result = 'confirm' in o ? '확인이 필요해서 건너뛰었어요 — 따로 말해 주세요' : presentationText(o.present)
+      } catch (e) {
+        result = `문제가 생겼어요: ${e instanceof Error ? e.message : String(e)}`
+      }
+      rows.push({ label: `${n + 1}`, value: `${stepLabel(step)} — ${result}` })
+    }
+    const l = this.deps.learning
+    if (l) this.safely(() => l.record({ text: macro.name, source, by: 'rule', kind: 'macro', result: 'ok' }))
+    this.notify({ kind: 'card', title: `'${macro.name}' 실행했어요`, rows })
+  }
+
+  private showMacros(): void {
+    const list = this.deps.macros ? (this.safely(() => this.deps.macros!.list()) ?? []) : []
+    if (list.length === 0) return this.notify(bubble('만든 묶음이 없어요'))
+    this.notify({
+      kind: 'card',
+      title: `묶음 ${list.length}개`,
+      rows: list.map((m) => ({ label: m.name, value: m.steps.map(stepLabel).join(', ') })),
+      holdMs: ANSWER_HOLD_MS,
+      dismiss: true
+    })
+  }
+
+  private forgetMacro(name: string): void {
+    const gone = this.deps.macros ? this.safely(() => this.deps.macros!.remove(name)) : null
+    this.notify(bubble(gone ? `'${gone}' 묶음을 지웠어요` : `'${name}' 묶음은 없어요`))
+  }
+
   /** "잘못 알아들었어", the forget button, or a bare "아니" right after a learned phrase. */
   private forgetLast(source: SpeechSource): void {
     const l = this.deps.learning
     const p = this.pending
+    const rule = this.lastRule
+    if (!p && rule && this.now() - rule.at < FORGET_TTL_MS && this.deps.rules) {
+      this.lastRule = null
+      this.safely(() => this.deps.rules!.removeText(rule.text))
+      return this.notify(bubble(FORGOT))
+    }
     if (p && !p.learnedKey) {
       // A card no learned phrase brought up: "잘못 알아들었어" is a no to it.
       void this.answer(false, source)
@@ -674,6 +940,7 @@ export class Orchestrator {
     }
     this.pending = null
     this.lastLearned = null
+    this.markNo()
     this.safely(() => l.forget(key))
     this.safely(() => l.record({ text: null, source, by: 'none', result: 'forgot' }))
     this.notify(bubble(FORGOT))
@@ -717,6 +984,21 @@ export class Orchestrator {
     this.notify(bubble(`배운 표현 ${s.phrases}개${rate}`))
   }
 
+  private showBudget(): void {
+    const b = this.deps.learning?.budget?.()
+    if (!b || b.calls === 0 || b.medianUsd === null || b.medianMs === null) {
+      return this.notify(bubble('아직 AI를 쓴 기록이 없어요'))
+    }
+    const slow = b.medianMs > TARGET_MS
+    const dear = b.medianUsd > TARGET_USD
+    const over =
+      slow && dear ? ' (목표보다 느리고 비싸요)' : slow ? ' (목표보다 느려요)' : dear ? ' (목표보다 비싸요)' : ''
+    const secs = (b.medianMs / 1000).toFixed(1)
+    this.notify(
+      bubble(`최근 ${b.calls}번 중앙값 ${dollars(b.medianUsd)} · ${secs}초, 이번 달 ${dollars(b.monthUsd)}${over}`)
+    )
+  }
+
   /** History fields for a command: its value and the project it ran on. */
   private detail(intent: ExecIntent): Pick<HistoryEntry, 'value' | 'project'> {
     const value = valueOf(intent)
@@ -726,9 +1008,11 @@ export class Orchestrator {
 
   /** Records the sentence once, by whoever handled it. */
   private log(u: Utterance, by: HandledBy, result: HistoryResult, intent?: ExecIntent): void {
-    const l = this.deps.learning
-    if (!l || u.recorded) return
+    if (u.recorded) return
     u.recorded = true
+    this.remember(u, result)
+    const l = this.deps.learning
+    if (!l) return
     this.safely(() =>
       l.record({
         // A Google command's sentence holds an event title or date: like questions, kept out
@@ -736,13 +1020,20 @@ export class Orchestrator {
         source: u.source,
         by,
         ...(intent ? { kind: intent.kind, ...this.detail(intent) } : {}),
-        result
+        result,
+        ...(u.ai ? { ai: u.ai } : {})
       })
     )
   }
 
   /** "아니, ○○": run the same kind of command on the corrected name, and relearn the alias. */
-  private async correct(last: LastAi, name: string, source: SpeechSource): Promise<void> {
+  private async correct(
+    last: LastAi,
+    name: string,
+    source: SpeechSource,
+    allowAi = true
+  ): Promise<void> {
+    this.markNo()
     // A phrase learned with the name fixed in it ran the wrong target: forget it.
     const fixedLearned = this.freshLearned()?.key.startsWith('none|') ? this.freshLearned() : null
     let o: ToolOutcome
@@ -761,7 +1052,11 @@ export class Orchestrator {
         target = r.project.name
       }
     }
-    if ('present' in o && o.miss) return this.notify(bubble(`'${name}'${eul(name)} 못 찾았어요`))
+    if ('present' in o && o.miss) {
+      // ③ the rules and aliases cannot find the corrected name: the bigger model reads it
+      if (allowAi && this.deps.ai && (await this.correctWithAi(this.deps.ai, last, name, source))) return
+      return this.notify(bubble(`'${name}'${eul(name)} 못 찾았어요`))
+    }
     const l = this.deps.learning
     if (l) this.safely(() => l.record({ text: null, source, by: 'none', result: 'corrected' }))
     if (l && fixedLearned) this.safely(() => l.forget(fixedLearned.key))
@@ -771,6 +1066,28 @@ export class Orchestrator {
       o = withNote(o, `'${spoken}'${eul(spoken)} ${name}${euro(name)} 고쳤어요`)
     }
     this.showCorrectable(o, last.kind, spoken)
+  }
+
+  /**
+   * "아니, ○○" with a name nobody knows: Sonnet reads "○○ 켜줘/열어줘" against the real app and
+   * project lists. True when it found the same kind of command (run, and its alias learned).
+   */
+  private async correctWithAi(
+    ai: NonNullable<Deps['ai']>,
+    last: LastAi,
+    name: string,
+    source: SpeechSource
+  ): Promise<boolean> {
+    const want = last.kind === 'app' ? 'launchApp' : 'openProject'
+    const u: Utterance = { text: `${name} ${last.kind === 'app' ? '켜줘' : '열어줘'}`, source, recorded: false }
+    const r = await this.interpret(ai, u, u.text, await ai.context(), SONNET)
+    if (r.kind !== 'intent' || r.intent.kind !== want) {
+      if (r.usage) this.log(u, 'none', 'miss')
+      return false
+    }
+    // Same kind as the rules would read: an alias is enough, no phrase is learned.
+    await this.runAi(u, r.intent, r.spokenName ?? name, want)
+    return true
   }
 
   private showCorrectable(o: ToolOutcome, kind: AliasKind, spokenName?: string): void {
@@ -785,7 +1102,9 @@ export class Orchestrator {
     }
   }
 
-  private showAnswer(a: Extract<AiResult, { kind: 'answer' }>): void {
+  private showAnswer(answer: Extract<AiResult, { kind: 'answer' }>): void {
+    // The model writes markdown; Haru shows (and copies) plain text
+    const a = { ...answer, text: plainText(answer.text), copyText: plainText(answer.copyText) }
     if (a.sources.length === 0 && !a.command && a.text.length <= ANSWER_BUBBLE_MAX) {
       // holdMs makes the bubble take clicks: it stays to be read and a click closes it.
       return this.notify({ kind: 'bubble', text: a.text, holdMs: ANSWER_HOLD_MS })
@@ -867,6 +1186,7 @@ export class Orchestrator {
       return
     }
     if (!yes) {
+      this.markNo()
       const l = this.deps.learning
       if (l) this.safely(() => l.record({ text: null, source, by: 'none', result: 'cancel' }))
       this.notify(bubble('취소했어요'))

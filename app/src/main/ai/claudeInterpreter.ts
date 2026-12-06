@@ -1,11 +1,18 @@
 import Anthropic from '@anthropic-ai/sdk'
-import type { AiContext, AiResult, AiSource, ExecIntent, Interpreter } from './types'
+import type { AiContext, AiResult, AiSource, AiUsage, ExecIntent, Interpreter } from './types'
+import { HAIKU, SONNET, costOf } from './models'
+import { relevantRules } from '../learn/rules'
 
-export const MODEL = 'claude-haiku-5-5'
+export const MODEL = HAIKU
 /** web_search_20260209 is not listed for Haiku 5.5; the basic version is. Checked live in Task 5. */
 export const WEB_SEARCH_TOOL = 'web_search_20250305' as const
+/** Sonnet 5.5 takes the newer search (dynamic filtering; claude-api skill, 2026-12-06). */
+const SONNET_WEB_SEARCH_TOOL = 'web_search_20260209' as const
 export const AI_TIMEOUT_MS = 15_000
+/** Sonnet thinks adaptively by default and answers more slowly. */
+const SONNET_TIMEOUT_MS = 25_000
 const MAX_TOKENS = 1024
+const SONNET_MAX_TOKENS = 4096
 const MAX_SOURCES = 3
 const UNKNOWN_REPLY = '모르겠음'
 
@@ -59,7 +66,7 @@ function tool(
   }
 }
 
-export function buildTools(input: AiContext): Anthropic.Messages.ToolUnion[] {
+export function buildTools(input: AiContext, model: string = MODEL): Anthropic.Messages.ToolUnion[] {
   const ctx = { apps: [...new Set(input.apps)], projects: [...new Set(input.projects)] }
   // Same text as before when there are no descriptions, so the cached prefix stays valid.
   const described = ctx.projects
@@ -127,7 +134,11 @@ export function buildTools(input: AiContext): Anthropic.Messages.ToolUnion[] {
       tool('showMail', 'Gmail 기본 탭의 안 읽은 메일을 보여 준다.', {}, [])
     )
   }
-  tools.push({ type: WEB_SEARCH_TOOL, name: 'web_search', max_uses: 2 })
+  tools.push(
+    model === SONNET
+      ? { type: SONNET_WEB_SEARCH_TOOL, name: 'web_search', max_uses: 2 }
+      : { type: WEB_SEARCH_TOOL, name: 'web_search', max_uses: 2 }
+  )
   return tools
 }
 
@@ -142,7 +153,8 @@ export function systemPrompt(): string {
     // PC check: a spoken command once went to web search and came back as an answer card.
     '6) 하루가 할 수 있는 일을 시키는 말이면 웹 검색하지 말고 도구를 호출한다.',
     `7) 프로젝트 이름 대신 하는 일로 말하면 설명 목록에서 가장 맞는 것을 고르고 sure를 false로 한다. 맞는 것이 없으면 "${UNKNOWN_REPLY}".`,
-    '8) 일정을 넣으라는 말이면 addEvent를 쓴다. 날짜는 메시지 첫 줄의 오늘 날짜를 기준으로 계산한다.'
+    '8) 일정을 넣으라는 말이면 addEvent를 쓴다. 날짜는 메시지 첫 줄의 오늘 날짜를 기준으로 계산한다.',
+    '9) 메시지 앞에 "(사용자가 기억해 달라고 한 것)"이 있으면 그 내용과 맞게 고른다(예: 별명, 어떤 프로젝트를 말하는지).'
   ].join('\n')
 }
 
@@ -272,52 +284,84 @@ export function parseResponse(msg: Anthropic.Message, ctx: AiContext, text: stri
 export function createClaudeInterpreter(make: () => Pick<Anthropic, 'messages'>): Interpreter {
   let client: Pick<Anthropic, 'messages'> | null = null
   return {
-    async interpret(text: string, ctx: AiContext): Promise<AiResult> {
+    async interpret(text: string, ctx: AiContext, opts: { model?: string } = {}): Promise<AiResult> {
       try {
         client ??= make()
       } catch {
         return { kind: 'error', reason: 'noKey' }
       }
-      const tools = buildTools(ctx)
+      const model = opts.model ?? MODEL
+      const big = model !== MODEL
+      const tools = buildTools(ctx, model)
       // The breakpoint on the system block caches tools + system (they render first). 1h, not 5m:
       // spoken commands are often more than five minutes apart.
+      // Sonnet only on escalation, which is rare: a 1h write (2x) would cost more than the call.
+      // 5 minutes (1.25x) still covers the same sentence said again (escalation ②).
       const system: Anthropic.Messages.TextBlockParam[] = [
-        { type: 'text', text: systemPrompt(), cache_control: { type: 'ephemeral', ttl: '1h' } }
+        {
+          type: 'text',
+          text: systemPrompt(),
+          cache_control: { type: 'ephemeral', ttl: big ? '5m' : '1h' }
+        }
       ]
       // The date goes in the user turn, not the system prompt, so the cached prefix stays valid.
-      const content = ctx.google ? `(오늘: ${ctx.google.today})\n${text}` : text
+      // So are the remembered rules: they change, the cached prefix must not.
+      const rules = relevantRules(text, ctx.rules ?? [])
+      const remembered =
+        rules.length > 0
+          ? `(사용자가 기억해 달라고 한 것)\n${rules.map((r) => `- ${r}`).join('\n')}\n\n`
+          : ''
+      const content = remembered + (ctx.google ? `(오늘: ${ctx.google.today})\n${text}` : text)
       const messages: Anthropic.MessageParam[] = [{ role: 'user', content }]
+      const started = Date.now()
+      const usage: AiUsage = {
+        model,
+        ms: 0,
+        usd: 0,
+        inputTokens: 0,
+        outputTokens: 0,
+        cacheWrite: 0,
+        cacheRead: 0,
+        searches: 0
+      }
+      const done = (r: AiResult): AiResult => ({ ...r, usage: { ...usage, ms: Date.now() - started } })
       try {
         for (let attempt = 0; attempt < 2; attempt++) {
-          const started = Date.now()
           const msg = await client.messages.create(
             {
-              model: MODEL,
-              max_tokens: MAX_TOKENS,
+              model,
+              max_tokens: big ? SONNET_MAX_TOKENS : MAX_TOKENS,
               output_config: { effort: 'low' },
               system,
               tools,
               messages
             },
             // No SDK retries: on a dead network Haru must answer within one timeout, not three.
-            { timeout: AI_TIMEOUT_MS, maxRetries: 0 }
+            { timeout: big ? SONNET_TIMEOUT_MS : AI_TIMEOUT_MS, maxRetries: 0 }
           )
-          console.log('[haru] ai', `${Date.now() - started}ms`, msg.usage)
-          if (msg.stop_reason !== 'pause_turn') return parseResponse(msg, ctx, text)
+          const u = msg.usage
+          usage.inputTokens += u.input_tokens
+          usage.outputTokens += u.output_tokens
+          usage.cacheWrite += u.cache_creation_input_tokens ?? 0
+          usage.cacheRead += u.cache_read_input_tokens ?? 0
+          usage.searches += u.server_tool_use?.web_search_requests ?? 0
+          usage.usd += costOf(model, u)
+          console.log('[haru] ai', model, `${Date.now() - started}ms`, u)
+          if (msg.stop_reason !== 'pause_turn') return done(parseResponse(msg, ctx, text))
           // A long server-side search paused; sending its content back lets the server resume.
           messages.push({ role: 'assistant', content: msg.content })
         }
-        return { kind: 'error', reason: 'failed', detail: 'paused twice' }
+        return done({ kind: 'error', reason: 'failed', detail: 'paused twice' })
       } catch (e) {
         // No credentials at all surfaces at request time (CredentialsError), a bad key as a 401.
         if (e instanceof Anthropic.AuthenticationError || e instanceof Anthropic.CredentialsError) {
           return { kind: 'error', reason: 'noKey' }
         }
-        return {
+        return done({
           kind: 'error',
           reason: 'failed',
           detail: e instanceof Error ? e.message : String(e)
-        }
+        })
       }
     }
   }

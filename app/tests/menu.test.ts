@@ -29,6 +29,7 @@ const tray = (over: Partial<TrayItems> = {}): TrayItems => ({
   googleEmail: () => null,
   onGoogleConnect: vi.fn(),
   onGoogleDisconnect: vi.fn(),
+  onOpenActionLog: vi.fn(),
   ...over
 })
 const labels = (t: Electron.MenuItemConstructorOptions[]): (string | undefined)[] =>
@@ -94,6 +95,7 @@ test('tray: its own items first, then the same menu', () => {
     '호출어 듣기',
     'Claude Code 알림',
     'Google 연결',
+    '실행 기록 열기',
     '---',
     ...labels(menuTemplate(state(), actions()))
   ])

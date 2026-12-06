@@ -208,3 +208,65 @@ test('PhraseBook: a phrase unused for 30 days stops matching and is removed', ()
   t = 50 * DAY + 1
   expect(book.count()).toBe(0)
 })
+
+// ── Task D: generalization (2026-12-06)
+const intents = (text: string, book: Record<string, LearnedPhrase>) =>
+  matchPhrases(text, book).map((m) => m.intent)
+
+test('particles are dropped on both sides: "크롬을 띄워" = "크롬 띄워"', () => {
+  const book = one('크롬 좀 띄워줘', { kind: 'launchApp', app: 'Google Chrome' }, '크롬')
+  expect(intents('크롬을 띄워줘', book)).toEqual([{ kind: 'launchApp', app: '크롬' }])
+  expect(intents('디스코드를 띄워', book)).toEqual([{ kind: 'launchApp', app: '디스코드' }])
+  expect(intents('Discord를 띄워', book)).toEqual([{ kind: 'launchApp', app: 'Discord' }])
+  // learned with a particle, used without
+  const withParticle = one('노션을 화면에 띄워줘', { kind: 'launchApp', app: 'Notion' }, '노션')
+  expect(intents('슬랙 화면 띄워', withParticle)).toEqual([{ kind: 'launchApp', app: '슬랙' }])
+})
+
+test('particles follow the batchim rule and never eat a short word', () => {
+  const book = one('블로그 서버 올려줘', { kind: 'startServer', project: 'blog' }, '블로그')
+  // "프로젝트로" (no batchim + 로), "하루가" (가): the name keeps no particle
+  expect(intents('하루가 서버 올려', book)).toEqual([{ kind: 'startServer', project: '하루' }])
+  // a one-letter word is not a particle-stripped word: "아이" stays "아이"
+  expect(intents('아이 서버 올려', book)).toEqual([{ kind: 'startServer', project: '아이' }])
+  // 을 needs a batchim, 를 none: "하루을" is no particle form, kept as is
+  expect(intents('하루을 서버 올려', book)).toEqual([{ kind: 'startServer', project: '하루을' }])
+})
+
+test('word order: the same fixed words around one slot, verb last', () => {
+  const book = one('bookdam 지금 띄워줘', { kind: 'openProject', project: 'bookdam' }, 'bookdam')
+  expect(intents('지금 scheduler 띄워줘', book)).toEqual([{ kind: 'openProject', project: 'scheduler' }])
+  // the verb must stay last
+  const chrome = one('크롬 좀 띄워줘', { kind: 'launchApp', app: 'Google Chrome' }, '크롬')
+  expect(intents('띄워 크롬', chrome)).toEqual([])
+  // a missing or extra fixed word is not the same request
+  expect(intents('scheduler 띄워줘', book)).toEqual([])
+  // an extra word joins the name (which then is not found, and the AI gets the sentence)
+  expect(intents('지금 당장 scheduler 띄워줘', book)).toEqual([
+    { kind: 'openProject', project: '당장 scheduler' }
+  ])
+})
+
+test('the exact order ranks before a reordered match', () => {
+  const book = phrasesWith(
+    ['bookdam 지금 띄워줘', { kind: 'openProject', project: 'bookdam' }, 'bookdam'],
+    ['지금 크롬 띄워줘', { kind: 'launchApp', app: 'Google Chrome' }, '크롬']
+  )
+  expect(matchPhrases('지금 Haru 띄워', book)[0].intent).toEqual({ kind: 'launchApp', app: 'Haru' })
+})
+
+test('㉡ a port slot takes "번" either way', () => {
+  const plain = one('8081 날려', { kind: 'killPort', port: 8081 })
+  expect(intents('3000번 날려', plain)).toEqual([{ kind: 'killPort', port: 3000 }])
+  const withBeon = one('팔천팔십일번 날려줘', { kind: 'killPort', port: 8081 })
+  expect(intents('3000 날려', withBeon)).toEqual([{ kind: 'killPort', port: 3000 }])
+  expect(intents('삼천번 날려', withBeon)).toEqual([{ kind: 'killPort', port: 3000 }])
+})
+
+test('㉠ a one-letter Hangul number is no port ("이 날려")', () => {
+  const book = one('8081 날려', { kind: 'killPort', port: 8081 })
+  expect(intents('이 날려', book)).toEqual([])
+  expect(intents('삼 날려', book)).toEqual([])
+  expect(intents('삼천 날려', book)).toEqual([{ kind: 'killPort', port: 3000 }])
+  expect(intents('8 날려', book)).toEqual([{ kind: 'killPort', port: 8 }])
+})
