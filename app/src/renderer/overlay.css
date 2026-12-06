@@ -61,7 +61,7 @@ body {
 .bubble {
   position: absolute;
   right: 8px;
-  bottom: var(--above);
+  bottom: calc(var(--above) + var(--heard-h, 0px));
   max-width: 300px;
   padding: 8px 12px;
   border-radius: 14px;
@@ -321,7 +321,7 @@ body.open-down .logpanel {
 
 body.open-down .bubble {
   bottom: auto;
-  top: var(--above);
+  top: calc(var(--above) + var(--heard-h, 0px));
 }
 
 body.open-down .bubble::after {
@@ -334,4 +334,41 @@ body.open-down .bubble::after {
 body.open-down .logpanel::after {
   bottom: auto;
   top: calc(var(--char-size) / 2 - 14px);
+}
+
+/*
+ * 들은 말: 캐릭터 바로 위(아래로 열리면 바로 아래), 캐릭터 폭 안에서만(옆의 카드와 겹치지 않게).
+ * 말풍선은 --heard-h만큼 비켜 선다. 클릭은 받지 않는다.
+ */
+.heard {
+  position: absolute;
+  right: 4px;
+  bottom: calc(var(--char-size) + 14px);
+  width: calc(var(--char-size) + 8px);
+  box-sizing: border-box;
+  padding: 3px 8px;
+  border-radius: 8px;
+  background: rgb(255 255 255 / 92%);
+  box-shadow: 0 1px 4px rgb(0 0 0 / 15%);
+  font-size: 12px;
+  line-height: 1.35;
+  text-align: center;
+  word-break: keep-all;
+  overflow-wrap: anywhere;
+  pointer-events: none;
+}
+
+.heard.live {
+  opacity: 0.6;
+  font-style: italic;
+}
+
+body.open-right .heard {
+  right: auto;
+  left: 4px;
+}
+
+body.open-down .heard {
+  bottom: auto;
+  top: calc(var(--char-size) + 14px);
 }
