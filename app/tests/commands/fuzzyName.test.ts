@@ -1,5 +1,6 @@
 import { expect, test } from 'vitest'
 import { guessName, jamoDistance, romanize } from '../../src/main/commands/fuzzyName'
+import { APP_ALIASES } from '../../src/main/tools/apps'
 
 test('jamo distance', () => {
   expect(jamoDistance('크롬', '크롬')).toBe(0)
@@ -52,4 +53,8 @@ test('too far or too many stays null', () => {
 
 test('크롭 is guessed as 크롬 (already true, kept as a check)', () => {
   expect(guessName('크롭', ['크롬', '디스코드'])).toBe('크롬')
+})
+
+test('"코드" guesses no app from the real candidate list (aliases + shortcut names)', () => {
+  expect(guessName('코드', [...Object.keys(APP_ALIASES), 'Visual Studio Code', 'Discord'])).toBeNull()
 })

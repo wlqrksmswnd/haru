@@ -10,13 +10,17 @@ export const APP_ALIASES: Record<string, string> = {
   크롬: 'Google Chrome',
   스팀: 'Steam',
   스포티파이: 'Spotify',
-  브이에스코드: 'Visual Studio Code',
-  vs코드: 'Visual Studio Code'
+  브이에스코드: 'Visual Studio Code'
 }
 
-/** The alias for a spoken app name, ignoring spaces and case ("VS 코드" = "vs코드"). */
+/**
+ * The alias for a spoken app name, ignoring spaces and case, with a leading "VS" read as
+ * 브이에스 ("VS 코드" = 브이에스코드). No Latin alias key: the keys are name-guess candidates too,
+ * and "vs코드" would pull "코드" to VS Code.
+ */
 function aliasOf(name: string): string | undefined {
-  return APP_ALIASES[name] ?? APP_ALIASES[name.replace(/\s+/g, '').toLowerCase()]
+  const k = name.replace(/\s+/g, '').toLowerCase()
+  return APP_ALIASES[name] ?? APP_ALIASES[k] ?? APP_ALIASES[k.replace(/^vs/, '브이에스')]
 }
 
 export function defaultShortcutDirs(): string[] {
