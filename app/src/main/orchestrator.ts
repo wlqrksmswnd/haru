@@ -15,6 +15,7 @@ import type { TaskRunner } from './tools/taskRunner'
 import { normalizePhrase, type LearnedMatch } from './learn/phrases'
 import { REPEAT_WINDOW_MS, shouldEscalate, type Recent, type RecentOutcome } from './ai/escalate'
 import { SONNET } from './ai/models'
+import { plainText } from './ai/plainText'
 import { NEEDS_CONFIRM, macroKey, stepLabel, type Macro } from './learn/macros'
 import type { AiBudget, AiSpend, HandledBy, HistoryEntry, HistoryResult } from './learn/history'
 import type { Candidate } from './learn/candidates'
@@ -1069,7 +1070,9 @@ export class Orchestrator {
     }
   }
 
-  private showAnswer(a: Extract<AiResult, { kind: 'answer' }>): void {
+  private showAnswer(answer: Extract<AiResult, { kind: 'answer' }>): void {
+    // The model writes markdown; Haru shows (and copies) plain text
+    const a = { ...answer, text: plainText(answer.text), copyText: plainText(answer.copyText) }
     if (a.sources.length === 0 && !a.command && a.text.length <= ANSWER_BUBBLE_MAX) {
       // holdMs makes the bubble take clicks: it stays to be read and a click closes it.
       return this.notify({ kind: 'bubble', text: a.text, holdMs: ANSWER_HOLD_MS })

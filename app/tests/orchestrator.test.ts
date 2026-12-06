@@ -513,6 +513,28 @@ test('answer short → bubble, long or sourced or command → card with copy and
   expect(presented[3]).toMatchObject({ kind: 'card' })
 })
 
+test('answers are shown and copied without markdown', async () => {
+  const base = { kind: 'answer' as const, title: 'q', command: false, sources: [] }
+  const md = 'Vite의 기본 포트는 **5173**입니다.\n- `--port`로 바꿔요'
+  const { orch, presented, deps } = aiSetup([
+    { ...base, text: '**5173**이에요.', copyText: '**5173**이에요.' },
+    { ...base, text: md, copyText: md, sources: [{ host: 'vite.dev', url: 'https://vite.dev' }] }
+  ])
+  await orch.handleTranscript('q1')
+  expect(presented[0]).toMatchObject({ kind: 'bubble', text: '5173이에요.' })
+  await orch.handleTranscript('q2')
+  expect(presented[1]).toMatchObject({
+    kind: 'card',
+    rows: [
+      { label: '', value: 'Vite의 기본 포트는 5173입니다.' },
+      { label: '', value: '• --port로 바꿔요' },
+      { label: '', value: '출처: vite.dev' }
+    ]
+  })
+  await orch.handleAction('copy')
+  expect(deps.copy).toHaveBeenCalledWith('Vite의 기본 포트는 5173입니다.\n• --port로 바꿔요')
+})
+
 const cmdAnswer: AiResult = {
   kind: 'answer',
   title: 'npm 캐시 지우는 명령 뭐야?',
