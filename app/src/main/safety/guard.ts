@@ -1,0 +1,55 @@
+import type { Exec } from '../shell'
+import type { Spawner } from '../tools/devServer'
+import type { ActionLog } from './actionLog'
+import { classifyCommand } from './policy'
+
+/**
+ * Wrappers around the Exec and Spawner index.ts hands to the tools: blocked commands never run,
+ * commands that change something are written to actions.jsonl, reads (polled every few seconds)
+ * pass silently. A log that fails never stops the command.
+ */
+export type Recorder = Pick<ActionLog, 'record'>
+type By = 'haru' | 'agent'
+
+const UTF8_PREFIX = /^\[Console\]::OutputEncoding=\[Text\.Encoding\]::UTF8;/
+
+const blockedText = (reason?: string): string =>
+  `막힌 명령이라 실행하지 않았어요${reason ? `: ${reason}` : ''}`
+
+function safeRecord(log: Recorder, e: Parameters<Recorder['record']>[0]): void {
+  try {
+    log.record(e)
+  } catch (err) {
+    console.warn('[haru] action log', err)
+  }
+}
+
+export function guardExec(exec: Exec, log: Recorder, by: By): Exec {
+  return async (file, args, opts) => {
+    const verdict = classifyCommand(file, args)
+    const command = [file, ...args.map((a) => a.replace(UTF8_PREFIX, ''))].join(' ')
+    if (verdict.class === 'block') {
+      safeRecord(log, { by, command, class: 'block', result: 'blocked' })
+      return { stdout: '', stderr: blockedText(verdict.reason), code: 126 }
+    }
+    const r = await exec(file, args, opts)
+    if (verdict.class === 'ask') {
+      safeRecord(log, { by, command, class: 'ask', result: r.code === 0 ? 'ok' : 'fail', code: r.code })
+    }
+    return r
+  }
+}
+
+/** Spawned commands (servers, builds, tests) run in PowerShell; all are logged. */
+export function guardSpawner(spawn: Spawner, log: Recorder, by: By): Spawner {
+  return (cmd, cwd, env) => {
+    const verdict = classifyCommand('powershell.exe', ['-Command', cmd])
+    if (verdict.class === 'block') {
+      safeRecord(log, { by, command: cmd, cwd, class: 'block', result: 'blocked' })
+      throw new Error(blockedText(verdict.reason))
+    }
+    const child = spawn(cmd, cwd, env)
+    safeRecord(log, { by, command: cmd, cwd, class: 'ask', result: 'ok' })
+    return child
+  }
+}

@@ -50,6 +50,8 @@ import { MacroBook } from './learn/macros'
 import { Orchestrator, type HaruState } from './orchestrator'
 import { createOverlayWindow, initialLayout, OverlayMover } from './overlayWindow'
 import { realExec } from './shell'
+import { ActionLog } from './safety/actionLog'
+import { guardExec, guardSpawner } from './safety/guard'
 import {
   DEFAULT_CONFIG,
   DEFAULT_MEMORY,
@@ -366,7 +368,10 @@ function start(): void {
     else if (phase === 'end') mover.end()
   })
 
-  const exec = realExec
+  // Safety: blocked commands never run; ones that change something go to actions.jsonl.
+  const actionLog = new ActionLog(path.join(app.getPath('userData'), 'actions.jsonl'))
+  const exec = guardExec(realExec, actionLog, 'haru')
+  const spawner = guardSpawner(realSpawner, actionLog, 'haru')
   // SDK default credentials (ANTHROPIC_API_KEY, or an `ant auth login` profile). Never stored
   // by Haru. A constructor that finds no key throws, which the interpreter reports as noKey.
   const interpreter = createClaudeInterpreter(() => new Anthropic())
@@ -452,7 +457,7 @@ function start(): void {
       })
   }
   recentTimer = setTimeout(sampleFront, SAMPLE_MS)
-  const devServers = new DevServerManager(realSpawner, exec, memory, notify, (dir) =>
+  const devServers = new DevServerManager(spawner, exec, memory, notify, (dir) =>
     JSON.parse(fs.readFileSync(path.join(dir, 'package.json'), 'utf8'))
   )
   servers = devServers
@@ -463,7 +468,7 @@ function start(): void {
   })
   // Results come unasked, possibly while a confirm card waits: they wait for it (notifyWhenFree).
   const taskRunner = new TaskRunner(
-    realSpawner,
+    spawner,
     exec,
     memory,
     notifyWhenFree,
