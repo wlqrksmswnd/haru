@@ -131,6 +131,9 @@ function takeTime(t: string): { time: Time; bad: boolean; rest: string } {
   return { time: { h, m }, bad: false, rest }
 }
 
+/** The same date and time readers, for reminders, routines and moving events. */
+export { takeDate as readDate, takeTime as readTime }
+
 function titleOf(rest: string): string {
   return rest
     .replace(new RegExp(`\\s*\\S*${ADD_VERB.source}.*$`), '') // the verb and everything after

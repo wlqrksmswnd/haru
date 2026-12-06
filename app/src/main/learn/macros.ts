@@ -80,6 +80,14 @@ export function stepLabel(i: ExecIntent): string {
       return `${i.name} 폴더 열기`
     case 'recentFiles':
       return '최근 파일 보기'
+    case 'setReminder':
+      return i.label ? `'${i.label}' 알림 맞추기` : '알림 맞추기'
+    case 'showTimers':
+      return '알림 보기'
+    case 'cancelTimer':
+      return '알림 취소'
+    case 'laterCommand':
+      return '나중에 할 명령'
     case 'docker':
       return i.op === 'list' ? '컨테이너 보기' : `${i.name} 컨테이너 ${i.op === 'start' ? '켜기' : '끄기'}`
     case 'media':

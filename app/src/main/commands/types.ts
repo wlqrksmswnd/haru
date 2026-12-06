@@ -79,6 +79,13 @@ export type Intent =
   | { kind: 'openFolder'; folder: KnownFolder | null; name: string }
   /** "최근 파일 보여줘": the files Windows lists as recently used */
   | { kind: 'recentFiles' }
+  /** "10분 뒤에 라면 알려줘" (stage 3.5-4). tooFar: more than a week away (at is 0). */
+  | { kind: 'setReminder'; at: number; label: string; tooFar?: true }
+  | { kind: 'showTimers' }
+  /** null: the newest one made; a number: the Nth by time. */
+  | { kind: 'cancelTimer'; index: number | null }
+  /** "10분 뒤에 서버 켜줘": a command for later, which Haru does not run (now or later). */
+  | { kind: 'laterCommand' }
 export type CardRow = { label: string; value: string }
 /**
  * Card buttons: yes/no, `pick:<i>` for the i-th (0-based) choice, and on an AI answer card

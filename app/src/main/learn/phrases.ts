@@ -145,6 +145,10 @@ function valueOf(intent: ExecIntent): { slot: SlotKind; value: string | number }
     case 'docker':
     case 'findFiles':
     case 'recentFiles':
+    case 'setReminder':
+    case 'showTimers':
+    case 'cancelTimer':
+    case 'laterCommand':
       return null
     case 'openFolder':
       return { slot: 'project', value: intent.name }

@@ -53,6 +53,8 @@ import { PhraseBook } from './learn/phrases'
 import { RuleBook } from './learn/rules'
 import { MacroBook } from './learn/macros'
 import { Orchestrator, type HaruState } from './orchestrator'
+import { TimerBook } from './routine/timers'
+import { Scheduler } from './routine/scheduler'
 import type { Look } from './overlay'
 import { createOverlayWindow, initialLayout, OverlayMover } from './overlayWindow'
 import { realExec } from './shell'
@@ -115,6 +117,8 @@ let google: GoogleService | null = null
 let recentTimer: NodeJS.Timeout | null = null
 /** Re-reads the Game Bar's game list every 30 minutes; stopped on quit. */
 let gameBarTimer: NodeJS.Timeout | null = null
+/** Timers, routines and watches (stage 3.5-4); stopped on quit. */
+let scheduler: Scheduler | null = null
 const GAME_BAR_REFRESH_MS = 30 * 60_000
 let quitting = false
 /**
@@ -589,6 +593,14 @@ function start(): void {
   // Macros: one name that runs several commands ("집중 모드").
   const macroBook = new MacroBook(memory)
   const history = new HistoryLog(path.join(app.getPath('userData'), 'history.jsonl'))
+  // Reminders and timers: memory.json, so they survive a restart
+  const timerBook = new TimerBook(
+    {
+      get: () => memory.get().timers ?? [],
+      set: (t) => memory.update((m) => void (m.timers = t))
+    },
+    Date.now
+  )
   let shortcutNames: { names: string[]; at: number } | null = null
   const appNames = async (): Promise<string[]> => {
     if (!shortcutNames || Date.now() - shortcutNames.at >= SHORTCUT_NAMES_TTL_MS) {
@@ -798,10 +810,20 @@ function start(): void {
         else applyGame(change)
       }
     },
+    timers: timerBook,
     present,
     setState
   })
   orchestrator = orch
+  scheduler = new Scheduler({
+    now: Date.now,
+    every: (ms, fn) => {
+      const h = setInterval(fn, ms)
+      return () => clearInterval(h)
+    },
+    tasks: [() => orch.checkTimers()]
+  })
+  scheduler.start()
   google.start()
 
   const storeWarnings = [config, memory].map(storeWarning).filter((w) => w !== null)
@@ -972,6 +994,7 @@ app.on('before-quit', (e) => {
   quitting = true
   if (recentTimer) clearTimeout(recentTimer)
   if (gameBarTimer) clearInterval(gameBarTimer)
+  scheduler?.stop()
   google?.stop()
   // A hung taskkill must not keep Haru from quitting.
   let timer: NodeJS.Timeout | undefined

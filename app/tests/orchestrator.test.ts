@@ -3,6 +3,8 @@ import { matchIntent as matchIntentReal } from '../src/main/commands/matcher'
 import { Orchestrator, type Deps, type HaruState } from '../src/main/orchestrator'
 import type { Intent, Presentation, ToolOutcome } from '../src/main/commands/types'
 import type { Project } from '../src/main/context/projects'
+import { TimerBook, type TimerEntry } from '../src/main/routine/timers'
+import { HOLD_MS } from '../src/main/commands/types'
 
 const bubble = (text: string): Presentation => ({ kind: 'bubble', text })
 const proj: Project = { name: 'blog', path: 'C:\\p\\blog' }
@@ -2595,4 +2597,98 @@ test('a missed file search keeps no sentence in the history', async () => {
     expect(l.record).toHaveBeenCalled()
     for (const c of l.record.mock.calls) expect((c[0] as { text: unknown }).text).toBeNull()
   }
+})
+
+describe('timers (stage 3.5-4)', () => {
+  function timerSetup(start = new Date(2026, 11, 7, 10, 0).getTime()) {
+    const clock = { t: start }
+    let saved: TimerEntry[] = []
+    const timers = new TimerBook({ get: () => saved, set: (t) => (saved = t) }, () => clock.t)
+    const interpret = vi.fn()
+    const record = vi.fn()
+    const s = setup({
+      match: (t) => matchIntentReal(t, new Date(clock.t)),
+      now: () => clock.t,
+      timers,
+      ai: { interpreter: { interpret }, context: async () => ({ apps: [], projects: [] }) },
+      learning: {
+        match: () => [],
+        learn: () => null,
+        used: vi.fn(),
+        forget: vi.fn(),
+        candidates: async () => [],
+        record,
+        stats: () => ({ phrases: 0, noAiRate: null })
+      }
+    })
+    return { ...s, clock, timers, interpret, record }
+  }
+
+  test('setting one: a bubble, no AI, the history keeps only the kind', async () => {
+    const { orch, presented, interpret, record } = timerSetup()
+    await orch.handleTranscript('10분 뒤에 라면 알려줘')
+    expect(presented).toEqual([bubble('10:10에 알려 드릴게요: 라면')])
+    expect(interpret).not.toHaveBeenCalled()
+    expect(record).toHaveBeenCalledWith(expect.objectContaining({ text: null, kind: 'setReminder', by: 'rule' }))
+  })
+
+  test('when the time comes: a held priority notice; a label-less timer says how long', async () => {
+    const { orch, presented, clock } = timerSetup()
+    await orch.handleTranscript('10분 뒤에 라면 알려줘')
+    await orch.handleTranscript('30초 타이머')
+    const spy = vi.spyOn(orch, 'notifyWhenFree')
+    clock.t += 30_000
+    orch.checkTimers()
+    expect(spy).toHaveBeenLastCalledWith({ kind: 'bubble', text: '30초 됐어요', holdMs: HOLD_MS }, { priority: true })
+    clock.t += 10 * 60_000
+    orch.checkTimers()
+    expect(presented.at(-1)).toEqual({ kind: 'bubble', text: '알림: 라면 (10:00에 맞춤)', holdMs: HOLD_MS })
+    orch.checkTimers()
+    expect(spy).toHaveBeenCalledTimes(2)
+  })
+
+  test('missed while Haru was off: one bubble for all of them, a day-old one dropped', async () => {
+    const { orch, presented, clock, timers } = timerSetup()
+    timers.add(new Date(2026, 11, 7, 10, 10).getTime(), '라면')
+    timers.add(new Date(2026, 11, 7, 15, 0).getTime(), '회의')
+    timers.add(new Date(2026, 11, 6, 9, 0).getTime(), '어제 것')
+    clock.t = new Date(2026, 11, 7, 16, 0).getTime()
+    orch.checkTimers()
+    expect(presented).toEqual([{ kind: 'bubble', text: '놓친 알림: 라면(10:10), 회의(15:00)', holdMs: HOLD_MS }])
+    expect(timers.list()).toEqual([])
+  })
+
+  test('show, cancel, too far, and a command for later', async () => {
+    const { orch, presented, deps } = timerSetup()
+    await orch.handleTranscript('타이머 보여줘')
+    expect(presented.at(-1)).toEqual(bubble('맞춰 둔 알림이 없어요'))
+    await orch.handleTranscript('10분 뒤에 라면 알려줘')
+    await orch.handleTranscript('3시에 회의 알려줘')
+    await orch.handleTranscript('타이머 보여줘')
+    expect(presented.at(-1)).toMatchObject({
+      kind: 'card',
+      title: '알림 2개',
+      rows: [
+        { label: '1번', value: '10:10 라면 · 10분 남음' },
+        { label: '2번', value: '15:00 회의 · 5시간 남음' }
+      ]
+    })
+    await orch.handleTranscript('타이머 취소해줘')
+    expect(presented.at(-1)).toEqual(bubble('15:00 회의 알림을 취소했어요'))
+    await orch.handleTranscript('1번 타이머 취소해줘')
+    expect(presented.at(-1)).toEqual(bubble('10:10 라면 알림을 취소했어요'))
+    await orch.handleTranscript('타이머 취소해줘')
+    expect(presented.at(-1)).toEqual(bubble('취소할 알림이 없어요'))
+    await orch.handleTranscript('다음 달 1일 9시에 알려줘')
+    expect(presented.at(-1)).toEqual(bubble('일주일 안의 알림만 맞출 수 있어요. 더 먼 것은 일정으로 넣어 주세요'))
+    await orch.handleTranscript('10분 뒤에 서버 켜줘')
+    expect(presented.at(-1)).toEqual(bubble("나중에 하는 명령은 아직 못 해요. '10분 뒤에 알려줘'는 돼요"))
+    expect(deps.servers.start).not.toHaveBeenCalled()
+  })
+
+  test('a reminder for tomorrow says the date', async () => {
+    const { orch, presented } = timerSetup()
+    await orch.handleTranscript('오전 9시에 깨워줘')
+    expect(presented).toEqual([bubble('12/8 09:00에 알려 드릴게요')])
+  })
 })

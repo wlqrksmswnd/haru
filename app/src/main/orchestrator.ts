@@ -1,5 +1,6 @@
 import {
   CONFIRM_TTL_MS,
+  HOLD_MS,
   type ActionId,
   type CardRow,
   type Intent,
@@ -25,6 +26,7 @@ import type { AskText } from './ai/oneShot'
 import type { DockerTools } from './tools/docker'
 import type { FileTools } from './tools/files'
 import { siteFor } from './commands/sites'
+import type { TimerBook, TimerEntry } from './routine/timers'
 
 export type HaruState = 'idle' | 'listening' | 'working'
 export type AliasKind = 'app' | 'project'
@@ -105,6 +107,8 @@ export type Deps = {
    * exe name (null when nothing is known about the window in front). mode: the menu's switch.
    */
   games?: { mark: (game: boolean) => string | null; mode: (on: boolean) => void }
+  /** Reminders and timers (stage 3.5-4); without it those sentences say they can't. */
+  timers?: Pick<TimerBook, 'add' | 'list' | 'cancel' | 'due'>
   present: (p: Presentation) => void
   setState: (s: HaruState) => void
   now?: () => number
@@ -240,6 +244,11 @@ const said = (text: string): string =>
 
 const NO_DESKTOP = '창을 다룰 수 없어요'
 const NO_FILES = '파일을 다룰 수 없어요'
+const NO_TIMERS = '알림을 맞출 수 없어요'
+/** A reminder missed while Haru was off longer than this ago is dropped, not shown. */
+const MISSED_MAX_MS = 24 * 3_600_000
+/** Shown this much late (Haru was off or asleep), a reminder is "missed". */
+const LATE_MS = 60_000
 const NOT_CONNECTED = "Google에 연결되지 않았어요. 트레이에서 'Google 연결'을 눌러 주세요"
 /** Commands that do not run on a project. */
 const NO_PROJECT = new Set<string>([
@@ -258,7 +267,11 @@ const NO_PROJECT = new Set<string>([
   'docker',
   'findFiles',
   'openFolder',
-  'recentFiles'
+  'recentFiles',
+  'setReminder',
+  'showTimers',
+  'cancelTimer',
+  'laterCommand'
 ])
 /** Google commands carry a title and a date: no one-slot phrase template fits them, and the
  * history keeps no sentence for them. */
@@ -275,11 +288,27 @@ const NOT_LEARNED = new Set<string>([
   'docker',
   // search words may say what the file holds: kept out of the history like a question
   'findFiles',
-  'recentFiles'
+  'recentFiles',
+  // what to be reminded of stays out of the history
+  'setReminder',
+  'showTimers',
+  'cancelTimer',
+  'laterCommand'
 ])
 
 /** A miss of these says what was looked for: other commands as candidates would only hide it. */
 const NO_CANDIDATES_ON_MISS = new Set<string>(['findFiles', 'openFolder', 'recentFiles'])
+
+/** "10분", "1시간 30분", "3분 30초", "5시간". */
+function spanText(ms: number): string {
+  const s = Math.max(0, Math.round(ms / 1000))
+  const h = Math.floor(s / 3600)
+  const m = Math.floor((s % 3600) / 60)
+  const sec = s % 60
+  if (h > 0) return m ? `${h}시간 ${m}분` : `${h}시간`
+  if (m > 0) return sec ? `${m}분 ${sec}초` : `${m}분`
+  return `${sec}초`
+}
 
 const isMiss = (o: ToolOutcome): boolean => 'present' in o && o.miss === true
 const resultOf = (o: ToolOutcome): HistoryResult =>
@@ -1117,6 +1146,75 @@ export class Orchestrator {
     card(text.length > CLIPBOARD_MAX_CHARS ? [...lines, '앞부분만 봤어요'] : lines, result)
   }
 
+  /** Reminders and timers (stage 3.5-4): set, show, cancel; a command for later is refused. */
+  private timer(intent: Extract<ExecIntent, { kind: 'setReminder' | 'showTimers' | 'cancelTimer' | 'laterCommand' }>): ToolOutcome {
+    const say = (text: string): ToolOutcome => ({ present: bubble(text) })
+    if (intent.kind === 'laterCommand') return say("나중에 하는 명령은 아직 못 해요. '10분 뒤에 알려줘'는 돼요")
+    const book = this.deps.timers
+    if (!book) return say(NO_TIMERS)
+    switch (intent.kind) {
+      case 'setReminder': {
+        if (intent.tooFar) return say('일주일 안의 알림만 맞출 수 있어요. 더 먼 것은 일정으로 넣어 주세요')
+        const t = book.add(intent.at, intent.label)
+        if (t === 'full') return say('알림이 20개라 더 맞출 수 없어요')
+        return { present: bubble(`${this.clock(t.at)}에 알려 드릴게요${t.label ? `: ${t.label}` : ''}`), ok: true }
+      }
+      case 'showTimers': {
+        const list = book.list()
+        if (list.length === 0) return say('맞춰 둔 알림이 없어요')
+        return {
+          present: {
+            kind: 'card',
+            title: `알림 ${list.length}개`,
+            rows: list.map((t, i) => ({
+              label: `${i + 1}번`,
+              value: `${this.clock(t.at)}${t.label ? ` ${t.label}` : ''} · ${spanText(t.at - this.now())} 남음`
+            }))
+          }
+        }
+      }
+      case 'cancelTimer': {
+        const t = book.cancel(intent.index)
+        if (!t) return say('취소할 알림이 없어요')
+        return say(`${this.clock(t.at)}${t.label ? ` ${t.label}` : ''} 알림을 취소했어요`)
+      }
+    }
+  }
+
+  /** "10:10", or "12/8 09:00" when not today. */
+  private clock(at: number): string {
+    const d = new Date(at)
+    const today = new Date(this.now())
+    const hm = `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`
+    return d.toDateString() === today.toDateString() ? hm : `${d.getMonth() + 1}/${d.getDate()} ${hm}`
+  }
+
+  /**
+   * Called every second (Scheduler): reminders whose time has come. Those shown late (Haru was
+   * off or asleep) are gathered in one bubble; a day-old one is dropped. Held and pushed past
+   * an open card (priority), like a verification code.
+   */
+  checkTimers(): void {
+    const book = this.deps.timers
+    if (!book) return
+    const now = this.now()
+    const due = book.due().filter((t) => now - t.at <= MISSED_MAX_MS)
+    if (due.length === 0) return
+    const late = due.some((t) => now - t.at > LATE_MS)
+    let text: string
+    if (late) text = `놓친 알림: ${due.map((t) => `${t.label || '알림'}(${this.clock(t.at)})`).join(', ')}`
+    else if (due.length > 1) text = `알림: ${due.map((t) => t.label || '시간 됐어요').join(', ')}`
+    else text = this.reminderText(due[0])
+    this.notifyWhenFree({ kind: 'bubble', text, holdMs: HOLD_MS }, { priority: true })
+  }
+
+  private reminderText(t: TimerEntry): string {
+    if (t.label) return `알림: ${t.label} (${this.clock(t.createdAt)}에 맞춤)`
+    const span = t.at - t.createdAt
+    // a timer says how long; a clock-time reminder set hours before says the time
+    return span < 3 * 3_600_000 ? `${spanText(span)} 됐어요` : `알림 시간이에요 (${this.clock(t.at)})`
+  }
+
   /** "16 곱하기 5는?": a card with a copy button. The history keeps neither the sentence nor the sum. */
   private showCalc(c: Extract<Intent, { kind: 'calc' }>, source: SpeechSource): void {
     this.pending = null
@@ -1420,6 +1518,11 @@ export class Orchestrator {
         return d.files ? d.files.openFolder(intent.folder, intent.name) : { present: bubble(NO_FILES) }
       case 'recentFiles':
         return d.files ? d.files.recent() : { present: bubble(NO_FILES) }
+      case 'setReminder':
+      case 'showTimers':
+      case 'cancelTimer':
+      case 'laterCommand':
+        return this.timer(intent)
       case 'openSite':
         if (!isWebUrl(intent.url)) return { present: bubble('열 수 없는 주소예요') }
         d.openUrl(intent.url)

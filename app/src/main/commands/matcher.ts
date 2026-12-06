@@ -7,10 +7,15 @@ import { parseArrange, parseCloseApp } from './windowParse'
 import { parseMedia, parseVolume } from './mediaParse'
 import { parseSite } from './sites'
 import { parseCalc } from './calc'
+import { parseLaterCommand, parseReminder } from '../routine/timeParse'
 import { isRecentFiles, parseFind, parseOpenFolder } from './fileParse'
 
 // "음": Whisper often writes a short "응" that way (PC test 2026-12-05)
 const YES = /^(응|음|어|네|예|넵|그래|좋아|맞아|웅)(\s*(그래|좋아|해|해줘))?$/
+/** "타이머 보여줘", "알림 뭐 있어?" (stage 3.5-4). */
+const SHOW_TIMERS = /^(타이머|알림|알람|리마인더)\s*(목록)?\s*(뭐|있|보여|확인|알려)/
+/** "타이머 취소해줘", "2번 알림 취소해줘". */
+const CANCEL_TIMER = /^(?:(\S+?)\s*번\s*)?(타이머|알림|알람|리마인더)\s*(을|를)?\s*(취소|지워|없애|삭제)/
 const MISHEARD = /^(잘못\s*(알아\s*)?들었(어|어요|네|잖아)?|그거\s*아니(야|에요|라고))$/
 const LEARNING_STATS = /^(얼마나|뭐|뭘|뭐뭐)\s*배웠(어|어요|니|나)?$/
 const IS_GAME = /^(이것도|이거|이건|이것은|얘도|얘)\s*게임(이야|이에요|이다|임|이라고)?$/
@@ -161,6 +166,14 @@ export function matchIntent(text: string, now: Date = new Date()): Intent | null
       : { kind: 'clipboard', op: 'transform', instruction: t }
   }
 
+  // Timers, before the choice rule ("2번 알림 취소해줘")
+  if (SHOW_TIMERS.test(t)) return { kind: 'showTimers' }
+  const cancelTimer = t.match(CANCEL_TIMER)
+  if (cancelTimer) {
+    const n = cancelTimer[1] ? parseKoreanNumber(cancelTimer[1]) : null
+    return { kind: 'cancelTimer', index: n !== null && n > 0 ? n : null }
+  }
+
   const choice = matchChoice(t)
   if (choice) return choice
 
@@ -173,6 +186,13 @@ export function matchIntent(text: string, now: Date = new Date()): Intent | null
   if (isMailQuery(t)) return { kind: 'showMail' }
   const ev = parseAddEvent(t, now)
   if (ev) return 'event' in ev ? { kind: 'addEvent', event: ev.event } : null // null: the AI reads the date
+  // Reminders after the calendar ("3시에 회의 잡아줘" is an event), before every command rule
+  const reminder = parseReminder(t, now)
+  if (reminder)
+    return 'tooFar' in reminder
+      ? { kind: 'setReminder', at: 0, label: '', tooFar: true }
+      : { kind: 'setReminder', at: reminder.at, label: reminder.label }
+  if (parseLaterCommand(t)) return { kind: 'laterCommand' }
 
   if (t.includes('포트')) {
     const port = matchPort(t)
