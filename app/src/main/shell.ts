@@ -11,8 +11,10 @@ export const realExec: Exec = (file, args, opts) =>
       { cwd: opts?.cwd, windowsHide: true, encoding: 'utf8', maxBuffer: 10 * 1024 * 1024 },
       (err, stdout, stderr) => {
         if (!err) return resolve({ stdout, stderr, code: 0 })
-        const code = typeof err.code === 'number' ? err.code : 1
-        resolve({ stdout: stdout ?? '', stderr: stderr || err.message, code })
+        // A numeric code: the program ran and exited non-zero, its stderr is the whole story (an
+        // empty one stays empty). Otherwise it never started (ENOENT…): say why.
+        if (typeof err.code === 'number') return resolve({ stdout: stdout ?? '', stderr: stderr ?? '', code: err.code })
+        resolve({ stdout: stdout ?? '', stderr: stderr || err.message, code: 1 })
       }
     )
   })

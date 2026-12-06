@@ -50,6 +50,11 @@ test('killPortTool lookup failure -> bubble, no confirm, no taskkill', async () 
   expect(exec.calls.some((c) => c.file === 'taskkill')).toBe(false)
 })
 
+test('findPortOwner: no listener exits 1 with nothing on stderr (PowerShell 5.1) -> null', async () => {
+  // Get-NetTCPConnection -ErrorAction SilentlyContinue still sets $? = false when nothing matches
+  expect(await findPortOwner(fakeExec({ code: 1, stdout: '', stderr: '' }), 3000)).toBeNull()
+})
+
 test('findPortOwner throws when powershell fails with empty output', async () => {
   await expect(findPortOwner(fakeExec({ code: 1, stderr: 'x' }), 3000)).rejects.toThrow()
 })

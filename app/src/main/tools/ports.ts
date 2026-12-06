@@ -19,7 +19,9 @@ export async function findPortOwner(exec: Exec, port: number): Promise<PortOwner
   const res = await runPowerShell(exec, script)
   const out = res.stdout.trim()
   if (!out) {
-    if (res.code !== 0) throw new Error(`powershell failed (${res.code}): ${res.stderr}`)
+    // No listener: SilentlyContinue still leaves $? false, so PowerShell 5.1 exits 1 with an
+    // empty stderr. Only an error message means the check itself failed.
+    if (res.code !== 0 && res.stderr.trim()) throw new Error(`powershell failed (${res.code}): ${res.stderr}`)
     return null
   }
   let parsed: { Id?: unknown; ProcessName?: unknown }
