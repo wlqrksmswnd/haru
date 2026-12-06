@@ -7,7 +7,11 @@ const FIXES: [RegExp, string][] = [
   [/(?<=포트\s*)삼촌|삼촌(?=\s*(?:번|포트))/g, '삼천'],
   // Short answers, only as the whole sentence (bench set 2026-12-05, every setting)
   [/^최소$/, '취소'],
-  [/^일본$/, '1번']
+  [/^일본$/, '1번'],
+  // Whisper writes the task words in English (bench 2026-12-06 ③): whole words only, so
+  // "latest", "contest", "Build-Tools" and "test2" stay as they are
+  [/(?<![A-Za-z0-9-])build(?![A-Za-z0-9-])/gi, '빌드'],
+  [/(?<![A-Za-z0-9-])tests?(?![A-Za-z0-9-])/gi, '테스트']
 ]
 
 export function fixMishearing(text: string): string {
