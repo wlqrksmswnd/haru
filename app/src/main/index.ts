@@ -85,6 +85,7 @@ import { GoogleService } from './google/service'
 import { FollowUp } from './voice/followUp'
 import { buildHints } from './voice/hints'
 import { routeTranscript } from './voice/transcriptRoute'
+import { heardFor } from './voice/heard'
 import {
   realVoiceProcess,
   VoiceClient,
@@ -809,6 +810,10 @@ function start(): void {
 
   const followUp = new FollowUp(() => voice?.followUp() ?? false)
   const onVoice = (e: VoiceEvent): void => {
+    const showHeard = (ignored = false): void => {
+      const h = heardFor(e, { hidden, ignored })
+      if (h !== undefined) send('haru:heard', h)
+    }
     switch (e.type) {
       case 'ready':
         console.log(`[haru] voice ready (${e.device})`)
@@ -825,6 +830,8 @@ function start(): void {
         return setState('listening')
       case 'wake':
         return setState('listening')
+      case 'partial':
+        return showHeard()
       case 'transcript': {
         setState('idle')
         const route = routeTranscript(
@@ -833,6 +840,8 @@ function start(): void {
           (t) => phrases.match(t).length > 0 || macroBook.find(t) !== null,
           orch.waitingCard !== null
         )
+        // Before the result, so the line is there when the bubble or card shows
+        showHeard(route.kind === 'ignore')
         if (route.kind === 'ignore') {
           console.log(`[haru] ${e.source} ignored: ${route.reason} ${e.text}`)
           return
@@ -856,13 +865,16 @@ function start(): void {
           console.log(`[haru] wake word unavailable: ${e.reason ?? ''}`)
         return refreshTray()
       case 'error':
+        showHeard()
         notify(bubble(`음성 인식에 문제가 생겼어요: ${e.message}`))
         return setState('idle')
       case 'crashed':
+        showHeard()
         notify(bubble('음성 인식이 멈춰서 다시 켜는 중이에요'))
         refreshTray() // wake state went back to 'off'
         return setState('idle')
       case 'gaveUp':
+        showHeard()
         announceReady = false
         notify(bubble(VOICE_GAVE_UP))
         refreshTray() // wake state went back to 'off'
