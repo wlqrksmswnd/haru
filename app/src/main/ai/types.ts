@@ -13,6 +13,9 @@ export type ExecIntent = Exclude<
       | 'remember'
       | 'showRules'
       | 'forgetRule'
+      | 'defineMacro'
+      | 'showMacros'
+      | 'forgetMacro'
   }
 >
 

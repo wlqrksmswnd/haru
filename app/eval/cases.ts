@@ -126,6 +126,37 @@ export const CASES: Case[] = [
   { text: '블로그 서버 켜줘', expect: { do: 'startServer', project: 'bookdam' }, layer: 'ai', rules: ['블로그는 bookdam 프로젝트를 말하는 거야'] },
   { text: '노트 앱 켜줘', expect: { do: 'launchApp', app: 'Obsidian' }, layer: 'ai', rules: ['노트 앱은 옵시디언이야'] },
 
+  // ── 묶음: 만들기(카드에 "응")와 실행
+  {
+    text: "'집중 모드'라고 하면 크롬 켜고 bookdam 서버 켜줘",
+    expect: { do: 'saveMacro', name: '집중 모드', steps: '크롬 켜기, bookdam 서버 켜기' },
+    layer: 'rule'
+  },
+  {
+    text: "'회의 모드'라고 하면 디코 좀 띄우고 클로드 보여줘",
+    expect: { do: 'saveMacro', name: '회의 모드', steps: 'Discord 켜기, Claude 창 보기' },
+    layer: 'ai',
+    note: '디코 좀 띄워: 규칙이 못 읽어 그 단계만 AI가'
+  },
+  {
+    text: '집중 모드 켜줘',
+    expect: { do: 'startServer', project: 'bookdam' },
+    expectAll: [
+      { do: 'launchApp', app: 'Google Chrome' },
+      { do: 'startServer', project: 'bookdam' }
+    ],
+    layer: 'rule',
+    macros: [
+      {
+        name: '집중 모드',
+        steps: [
+          { kind: 'launchApp', app: '크롬' },
+          { kind: 'startServer', project: 'bookdam' }
+        ]
+      }
+    ]
+  },
+
   // ── 배운 표현: 앞 문장을 AI가 알아들어 배운 뒤 (키 없이도 맞아야 함)
   { text: '5173 날려', expect: { do: 'killPort', port: 5173 }, layer: 'learned', learned: [KILL_8081] },
   { text: '3000번 날려', expect: { do: 'killPort', port: 3000 }, layer: 'learned', learned: [KILL_8081], note: "포트 빈칸 뒤 '번'(D ㉡)" },

@@ -35,6 +35,12 @@ export type Intent =
   /** "2번 잊어줘" (0-based index as listed) or "블로그 잊어줘" (words in the rule) */
   | { kind: 'forgetRule'; index: number }
   | { kind: 'forgetRule'; text: string }
+  /** "'집중 모드'라고 하면 크롬 켜고 서버 켜줘": the steps as sentences, read one by one later */
+  | { kind: 'defineMacro'; name: string; steps: string[] }
+  /** "묶음 보여줘" */
+  | { kind: 'showMacros' }
+  /** "집중 모드 묶음 지워줘" */
+  | { kind: 'forgetMacro'; name: string }
 export type CardRow = { label: string; value: string }
 /**
  * Card buttons: yes/no, `pick:<i>` for the i-th (0-based) choice, and on an AI answer card

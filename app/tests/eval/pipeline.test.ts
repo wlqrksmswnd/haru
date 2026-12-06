@@ -13,9 +13,11 @@ describe('eval set without AI', () => {
   for (const c of CASES.filter((c) => c.layer === 'rule' && !c.known)) {
     test(`rule: ${name(c)}`, async () => {
       const r = await runCase(c)
+      // Making a macro is no command run, so it leaves no history line
+      const anyone = c.expect.do === 'nothing' || c.expect.do === 'saveMacro'
       expect({ actual: r.actions.map(show), handledBy: r.handledBy }).toEqual({
-        actual: c.expect.do === 'nothing' ? [] : [show(c.expect)],
-        handledBy: c.expect.do === 'nothing' ? r.handledBy : 'rule'
+        actual: c.expectAll ? c.expectAll.map(show) : c.expect.do === 'nothing' ? [] : [show(c.expect)],
+        handledBy: anyone ? r.handledBy : 'rule'
       })
     })
   }
@@ -48,7 +50,7 @@ describe('eval set without AI', () => {
   test('no duplicate sentences with the same options', () => {
     const keys = CASES.map(
       (c) =>
-        `${c.text}|${JSON.stringify(c.opts ?? {})}|${JSON.stringify(c.learned ?? [])}|${JSON.stringify(c.rules ?? [])}`
+        `${c.text}|${JSON.stringify(c.opts ?? {})}|${JSON.stringify(c.learned ?? [])}|${JSON.stringify(c.rules ?? [])}|${JSON.stringify(c.macros ?? [])}`
     )
     expect(keys.length).toBe(new Set(keys).size)
   })

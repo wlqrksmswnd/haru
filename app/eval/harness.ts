@@ -17,6 +17,7 @@ import { createClaudeInterpreter } from '../src/main/ai/claudeInterpreter'
 import type { AiContext, AiResult, AiUsage, Interpreter } from '../src/main/ai/types'
 import type { HandledBy, HistoryEntry } from '../src/main/learn/history'
 import { PhraseBook } from '../src/main/learn/phrases'
+import { MacroBook, stepLabel } from '../src/main/learn/macros'
 import { DEFAULT_MEMORY, JsonStore } from '../src/main/store/jsonStore'
 import type { ExecIntent } from '../src/main/ai/types'
 import {
@@ -49,6 +50,8 @@ export type Action =
   | { do: 'showSchedule'; day: 'today' | 'tomorrow' }
   /** time: checked only when given ("" for an all-day event) */
   | { do: 'addEvent'; date: string; time?: string }
+  /** A macro saved ("'집중 모드'라고 하면 …"): its name and step labels, joined by ", ". */
+  | { do: 'saveMacro'; name: string; steps: string }
   /** An AI answer card or bubble, and no tool run. */
   | { do: 'answer' }
   /** No tool run (an answer is fine too: small talk may get one). */
@@ -67,6 +70,10 @@ export type EvalCase = {
   rules?: string[]
   /** Sentences learned before this one, as if the AI had understood them (spoken: the name said). */
   learned?: { text: string; intent: ExecIntent; spoken?: string }[]
+  /** Macros made before this sentence. */
+  macros?: { name: string; steps: ExecIntent[] }[]
+  /** Several tool calls in this order (a macro); `expect` is then the last of them. */
+  expectAll?: Action[]
   /** How the sentence arrived; 'wake' with ai:false is speech without the wake word. */
   opts?: { ai?: boolean; aiOnNameMiss?: boolean; source?: SpeechSource }
   note?: string
@@ -132,6 +139,16 @@ function learnedBook(c: EvalCase): PhraseBook {
   return book
 }
 
+/** A macro book in a temp folder holding only the case's `macros`. */
+function macroBook(c: EvalCase): MacroBook {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'haru-eval-macros-'))
+  const book = new MacroBook(new JsonStore(path.join(dir, 'memory.json'), DEFAULT_MEMORY), () =>
+    NOW.getTime()
+  )
+  for (const m of c.macros ?? []) book.save(m.name, m.steps)
+  return book
+}
+
 const say = (text: string): ToolOutcome => ({ present: { kind: 'bubble', text } })
 
 function same(a: Action, b: Action): boolean {
@@ -176,7 +193,17 @@ export async function runCase(
     record: (e) => void records.push(e),
     stats: () => ({ phrases: book.count(), noAiRate: null })
   }
+  const macros = macroBook(c)
   const deps: Deps = {
+    macros: {
+      find: (t) => macros.find(t),
+      list: () => macros.list(),
+      remove: (n) => macros.remove(n),
+      save: (name, steps) => {
+        actions.push({ do: 'saveMacro', name, steps: steps.map(stepLabel).join(', ') })
+        macros.save(name, steps)
+      }
+    },
     match: (t) => matchIntent(t, NOW),
     launchApp: async (name) => {
       const lnk = await findShortcut(name, [dir])
@@ -279,9 +306,14 @@ export async function runCase(
   const actual: Action =
     actions.length > 0 ? actions[actions.length - 1] : answered ? { do: 'answer' } : { do: 'nothing' }
   let correct: boolean
-  if (c.expect.do === 'nothing') correct = actions.length === 0
-  else correct = actions.length === 1 ? same(c.expect, actions[0]) : same(c.expect, actual)
-  if (actions.length > 1) correct = false
+  if (c.expectAll) {
+    correct =
+      actions.length === c.expectAll.length && c.expectAll.every((a, i) => same(a, actions[i]))
+  } else if (c.expect.do === 'nothing') correct = actions.length === 0
+  else {
+    correct = actions.length === 1 ? same(c.expect, actions[0]) : same(c.expect, actual)
+    if (actions.length > 1) correct = false
+  }
   const wrongAction = actions.length > 0 && !correct
   return {
     text: c.text,

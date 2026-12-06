@@ -1,4 +1,5 @@
 import { describe, expect, test, vi } from 'vitest'
+import { matchIntent as matchIntentReal } from '../src/main/commands/matcher'
 import { Orchestrator, type Deps, type HaruState } from '../src/main/orchestrator'
 import type { Intent, Presentation, ToolOutcome } from '../src/main/commands/types'
 import type { Project } from '../src/main/context/projects'
@@ -2048,5 +2049,119 @@ describe('"기억해" rules (Task E)', () => {
     vi.mocked(deps.match).mockReturnValueOnce({ kind: 'forgetRule', text: '없는' })
     await orch.handleTranscript('없는 거 잊어줘')
     expect(presented[5]).toEqual(bubble("'없는'에 대한 기억은 없어요"))
+  })
+})
+
+describe('macros (Task F)', () => {
+  type MacroT = import('../src/main/learn/macros').Macro
+  function macroSetup(results: AiResult[] = [], over: Partial<Deps> = {}) {
+    const saved: Record<string, MacroT> = {}
+    const macros = {
+      find: vi.fn((t: string): MacroT | null => saved[t.replace(/ 켜줘$/, '')] ?? null),
+      list: vi.fn(() => Object.values(saved)),
+      save: vi.fn((name: string, steps: import('../src/main/ai/types').ExecIntent[]) => {
+        saved[name] = { name, steps, at: 0 }
+      }),
+      remove: vi.fn((name: string) => {
+        const m = saved[name]
+        delete saved[name]
+        return m ? m.name : null
+      })
+    }
+    const s = learnSetup(results, { macros, launchApp: launcher(), ...over })
+    // the real rules read each step
+    vi.mocked(s.deps.match).mockImplementation((t: string) => realMatch(t))
+    return { ...s, macros, saved }
+  }
+  const realMatch = (t: string) => matchIntentReal(t)
+
+  test('define: steps read by the rules, a card to confirm, saved on yes', async () => {
+    const { orch, presented, macros } = macroSetup()
+    await orch.handleTranscript("'집중 모드'라고 하면 크롬 켜고 blog 서버 켜줘")
+    expect(presented[0]).toMatchObject({
+      kind: 'card',
+      title: "'집중 모드'로 이렇게 할까요?",
+      rows: [
+        { label: '1', value: '크롬 켜기' },
+        { label: '2', value: 'blog 서버 켜기' }
+      ]
+    })
+    expect(macros.save).not.toHaveBeenCalled()
+    await orch.handleAction('yes')
+    expect(macros.save).toHaveBeenCalledWith('집중 모드', [
+      { kind: 'launchApp', app: '크롬' },
+      { kind: 'startServer', project: 'blog' }
+    ])
+    expect(presented[1]).toEqual(bubble("'집중 모드' 묶음을 만들었어요. '집중 모드'라고 하면 돼요"))
+  })
+
+  test('a step the rules cannot read goes to the AI alone', async () => {
+    const { orch, presented, interpret } = macroSetup([aiLaunch('Discord', '디코')])
+    await orch.handleTranscript("'출근'이라고 하면 디코 좀 띄우고 메일 보여줘")
+    expect(interpret).toHaveBeenCalledTimes(1)
+    expect(interpret.mock.calls[0][0]).toBe('디코 좀 띄워')
+    expect(presented[0]).toMatchObject({
+      rows: [
+        { label: '1', value: 'Discord 켜기' },
+        { label: '2', value: '메일 보기' }
+      ]
+    })
+  })
+
+  test('a step nobody understands: nothing is made', async () => {
+    const { orch, presented, macros } = macroSetup([{ kind: 'unknown' }, { kind: 'unknown' }])
+    await orch.handleTranscript("'출근'이라고 하면 이상한 거 하고 메일 보여줘")
+    expect(presented[0]).toEqual(bubble("'이상한 거 해'를 알아듣지 못해서 묶음을 만들지 않았어요"))
+    expect(macros.save).not.toHaveBeenCalled()
+  })
+
+  test('commands that ask first cannot be in a macro; a name that is a command is refused', async () => {
+    const { orch, presented } = macroSetup()
+    await orch.handleTranscript("'정리'라고 하면 3000번 포트 꺼주고 크롬 켜줘")
+    expect(presented[0]).toEqual(bubble('확인이 필요한 명령(포트 끄기)은 묶을 수 없어요'))
+    await orch.handleTranscript("'크롬 켜'라고 하면 메일 보여주고 크롬 켜줘")
+    expect(presented[1]).toEqual(bubble("'크롬 켜'는 다른 명령과 겹쳐서 이름으로 쓸 수 없어요"))
+  })
+
+  test('run: every step in order, one card with each result; a miss does not stop the rest', async () => {
+    const { orch, presented, saved, deps } = macroSetup()
+    saved['집중 모드'] = {
+      name: '집중 모드',
+      steps: [
+        { kind: 'launchApp', app: '없는앱' },
+        { kind: 'launchApp', app: '크롬' },
+        { kind: 'startServer', project: 'blog' }
+      ],
+      at: 0
+    }
+    await orch.handleTranscript('집중 모드 켜줘')
+    expect(deps.launchApp).toHaveBeenCalledTimes(2)
+    expect(deps.servers.start).toHaveBeenCalled()
+    expect(presented[0]).toEqual({
+      kind: 'card',
+      title: "'집중 모드' 실행했어요",
+      rows: [
+        { label: '1', value: "없는앱 켜기 — '없는앱' 바로가기를 못 찾았어요" },
+        { label: '2', value: '크롬 켜기 — 크롬 켰어요' },
+        { label: '3', value: 'blog 서버 켜기 — started' }
+      ]
+    })
+  })
+
+  test('show and forget', async () => {
+    const { orch, presented, saved } = macroSetup()
+    await orch.handleTranscript('묶음 보여줘')
+    expect(presented[0]).toEqual(bubble('만든 묶음이 없어요'))
+    saved['집중 모드'] = { name: '집중 모드', steps: [{ kind: 'showMail' }, { kind: 'showClaude' }], at: 0 }
+    await orch.handleTranscript('묶음 보여줘')
+    expect(presented[1]).toMatchObject({
+      kind: 'card',
+      title: '묶음 1개',
+      rows: [{ label: '집중 모드', value: '메일 보기, Claude 창 보기' }]
+    })
+    await orch.handleTranscript('집중 모드 묶음 지워줘')
+    expect(presented[2]).toEqual(bubble("'집중 모드' 묶음을 지웠어요"))
+    await orch.handleTranscript('집중 모드 묶음 지워줘')
+    expect(presented[3]).toEqual(bubble("'집중 모드' 묶음은 없어요"))
   })
 })

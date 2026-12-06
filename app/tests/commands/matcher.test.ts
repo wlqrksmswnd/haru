@@ -152,3 +152,14 @@ test('"기억해" alone, and "잘못 알아들었어", stay what they were', () 
   expect(matchIntent('잘못 알아들었어')).toEqual({ kind: 'misheard' })
   expect(matchIntent('2번')).toEqual({ kind: 'choose', index: 1 })
 })
+
+test('macros: define, show, forget', () => {
+  expect(matchIntent("'집중 모드'라고 하면 크롬 켜고 bookdam 서버 켜줘")).toEqual({
+    kind: 'defineMacro',
+    name: '집중 모드',
+    steps: ['크롬 켜', 'bookdam 서버 켜줘']
+  })
+  expect(matchIntent('묶음 보여줘')).toEqual({ kind: 'showMacros' })
+  expect(matchIntent('묶음 뭐 있어?')).toEqual({ kind: 'showMacros' })
+  expect(matchIntent('집중 모드 묶음 지워줘')).toEqual({ kind: 'forgetMacro', name: '집중 모드' })
+})

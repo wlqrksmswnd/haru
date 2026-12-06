@@ -1,6 +1,7 @@
 import { parseKoreanNumber } from './koreanNumber'
 import { fixMishearing } from './mishearing'
 import type { Intent } from './types'
+import { parseMacroDefinition } from './macroParse'
 import { isMailQuery, parseAddEvent, parseScheduleQuery } from '../google/dateParse'
 
 // "음": Whisper often writes a short "응" that way (PC test 2026-12-05)
@@ -18,6 +19,8 @@ const SHOW_RULES =
 const FORGET_RULE_N = /^(\S+?)\s*번\s*(?:기억\s*)?(?:잊어|지워|삭제)/
 const FORGET_RULE_TEXT =
   /^(.+?)\s*(?:(?:이)?라는\s*거|(?:이)?란\s*거)?\s*(?:잊어|기억\s*(?:에서\s*)?(?:지워|삭제))/
+const SHOW_MACROS = /^(?:묶음|매크로)\s*(?:목록|들)?\s*(?:보여|알려|뭐)/
+const FORGET_MACRO = /^(.+?)\s*(?:묶음|매크로)\s*(?:지워|삭제|없애)/
 const NO = /^(아니|아니요|아니에요|아니야|아냐|아뇨|싫어|취소|취소해|취소해줘|하지\s*마|그만|됐어)$/
 
 function normalize(text: string): string {
@@ -111,6 +114,11 @@ export function matchIntent(text: string, now: Date = new Date()): Intent | null
   if (MISHEARD.test(t)) return { kind: 'misheard' }
   if (LEARNING_STATS.test(t)) return { kind: 'learningStats' }
   if (AI_BUDGET.test(t)) return { kind: 'aiBudget' }
+  if (SHOW_MACROS.test(t)) return { kind: 'showMacros' }
+  const forgetMacro = t.match(FORGET_MACRO)?.[1]?.trim()
+  if (forgetMacro) return { kind: 'forgetMacro', name: forgetMacro.replace(/^['"‘“]|['"’”]$/g, '') }
+  const macro = parseMacroDefinition(t)
+  if (macro) return { kind: 'defineMacro', ...macro }
   const rule = matchRule(t)
   if (rule) return rule
 

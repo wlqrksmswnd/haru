@@ -46,6 +46,7 @@ import { buildCandidates } from './learn/candidates'
 import { HistoryLog } from './learn/history'
 import { PhraseBook } from './learn/phrases'
 import { RuleBook } from './learn/rules'
+import { MacroBook } from './learn/macros'
 import { Orchestrator, type HaruState } from './orchestrator'
 import { createOverlayWindow, initialLayout, OverlayMover } from './overlayWindow'
 import { realExec } from './shell'
@@ -393,6 +394,8 @@ function start(): void {
   const phrases = new PhraseBook(memory)
   // "기억해" rules: the user's own words, sent to the AI with each sentence it reads.
   const ruleBook = new RuleBook(memory)
+  // Macros: one name that runs several commands ("집중 모드").
+  const macroBook = new MacroBook(memory)
   const history = new HistoryLog(path.join(app.getPath('userData'), 'history.jsonl'))
   let shortcutNames: { names: string[]; at: number } | null = null
   const appNames = async (): Promise<string[]> => {
@@ -489,6 +492,7 @@ function start(): void {
     tasks: taskRunner,
     ai: { interpreter, context: aiContext },
     rules: ruleBook,
+    macros: macroBook,
     learning: {
       match: (text) => phrases.match(text),
       learn: (text, intent, spokenName) => phrases.learn(text, intent, spokenName),
@@ -545,7 +549,7 @@ function start(): void {
         const route = routeTranscript(
           e.text,
           e.source,
-          (t) => phrases.match(t).length > 0,
+          (t) => phrases.match(t).length > 0 || macroBook.find(t) !== null,
           orch.waitingCard !== null
         )
         if (route.kind === 'ignore') {

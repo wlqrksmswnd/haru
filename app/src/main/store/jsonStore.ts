@@ -3,6 +3,7 @@ import path from 'node:path'
 import { defaultShortcutDirs } from '../tools/apps'
 import type { LearnedPhrase } from '../learn/phrases'
 import type { RuleEntry } from '../learn/rules'
+import type { Macro } from '../learn/macros'
 
 export type Config = {
   hotkey: string
@@ -46,6 +47,8 @@ export type Memory = {
   projectDescriptions: Record<string, { text: string | null; mtime: number }>
   /** "기억해: …": what the user asked Haru to keep in mind, oldest first (sent to the AI). */
   rules: RuleEntry[]
+  /** Macros: macroKey(name) -> the commands it runs in order ("집중 모드"). */
+  macros: Record<string, Macro>
   /**
    * Google, when connected (the token itself is in google-token.bin, encrypted): the account,
    * mail ids already looked at (null until the first check), reminders already shown
@@ -71,6 +74,7 @@ export const DEFAULT_MEMORY: Memory = {
   learnedPhrases: {},
   projectDescriptions: {},
   rules: [],
+  macros: {},
   google: null
 }
 

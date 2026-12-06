@@ -15,6 +15,7 @@ import type { TaskRunner } from './tools/taskRunner'
 import { normalizePhrase, type LearnedMatch } from './learn/phrases'
 import { REPEAT_WINDOW_MS, shouldEscalate, type Recent, type RecentOutcome } from './ai/escalate'
 import { SONNET } from './ai/models'
+import { NEEDS_CONFIRM, stepLabel, type Macro } from './learn/macros'
 import type { AiBudget, AiSpend, HandledBy, HistoryEntry, HistoryResult } from './learn/history'
 import type { Candidate } from './learn/candidates'
 import type { GoogleTools } from './google/tools'
@@ -46,6 +47,14 @@ export type Rules = {
   removeText: (part: string) => string | null
 }
 
+/** Macros (learn/macros.ts MacroBook). */
+export type Macros = {
+  find: (text: string) => Macro | null
+  list: () => Macro[]
+  save: (name: string, steps: ExecIntent[]) => void
+  remove: (name: string) => string | null
+}
+
 export type Deps = {
   match: (t: string) => Intent | null
   launchApp: (app: string) => Promise<ToolOutcome>
@@ -63,6 +72,8 @@ export type Deps = {
   learnAlias: (kind: AliasKind, spoken: string, target: string) => void
   /** "기억해" rules; without it those sentences say nothing can be kept. */
   rules?: Rules
+  /** Macros; without it "○○라고 하면 …" cannot make one. */
+  macros?: Macros
   /** The one known app/project name close to a misspelled one (fuzzyName.guessName), or null. */
   guessName?: (kind: 'app' | 'project', spoken: string) => Promise<string | null>
   copy: (text: string) => void
@@ -107,6 +118,32 @@ const eul = (w: string): string => {
 const euro = (w: string): string => {
   const b = batchim(w)
   return b ? (b.has && !b.rieul ? '으로' : '로') : '(으)로'
+}
+
+const eun = (w: string): string => {
+  const b = batchim(w)
+  return b ? (b.has ? '은' : '는') : '은(는)'
+}
+
+/** Intents that run something (not a card answer or a rules/macro sentence). */
+const NOT_EXEC = new Set<string>([
+  'confirm',
+  'choose',
+  'misheard',
+  'learningStats',
+  'aiBudget',
+  'remember',
+  'showRules',
+  'forgetRule',
+  'defineMacro',
+  'showMacros',
+  'forgetMacro'
+])
+const isExec = (i: Intent): i is ExecIntent => !NOT_EXEC.has(i.kind)
+
+/** The text of what a step showed, for the macro's result card. */
+function presentationText(p: Presentation): string {
+  return p.kind === 'bubble' ? p.text : p.title
 }
 
 const isWebUrl = (url: string): boolean => {
@@ -329,6 +366,12 @@ export class Orchestrator {
     if (intent?.kind === 'remember') return this.keepRule(intent.text)
     if (intent?.kind === 'showRules') return this.showRules()
     if (intent?.kind === 'forgetRule') return this.forgetRule(intent)
+    if (intent?.kind === 'defineMacro') return this.guarded(() => this.defineMacro(intent.name, intent.steps, opts.ai !== false))
+    if (intent?.kind === 'showMacros') return this.showMacros()
+    if (intent?.kind === 'forgetMacro') return this.forgetMacro(intent.name)
+    // A macro's name, before the rules (which would read "집중 모드 켜줘" as an app)
+    const macro = this.deps.macros ? this.safely(() => this.deps.macros!.find(text)) : null
+    if (macro) return this.guarded(() => this.runMacro(macro, opts.source ?? 'hotkey'))
     const correction = matchCorrection(text)
     if (correction && this.pending) {
       // A confirm card is waiting: "아니, …" is a no before it is anything else.
@@ -763,6 +806,87 @@ export class Orchestrator {
     if (gone) return this.notify(bubble(`'${gone}' 잊었어요`))
     if ('index' in i) return this.notify(bubble(`${i.index + 1}번 기억은 없어요`))
     this.notify(bubble(`'${i.text}'에 대한 기억은 없어요`))
+  }
+
+  /**
+   * "'집중 모드'라고 하면 A하고 B": each step read by the rules, else by the AI alone (Haiku), then a
+   * card listing the steps; yes saves. Steps that ask first (port kill, event) are refused.
+   */
+  private async defineMacro(name: string, steps: string[], allowAi: boolean): Promise<void> {
+    this.pending = null
+    const m = this.deps.macros
+    if (!m) return this.notify(bubble('묶음을 만들 수 없어요'))
+    if (this.deps.match(name)) {
+      return this.notify(bubble(`'${name}'${name.endsWith('켜') ? '는' : eun(name)} 다른 명령과 겹쳐서 이름으로 쓸 수 없어요`))
+    }
+    const intents: ExecIntent[] = []
+    for (const step of steps) {
+      const read = this.deps.match(step)
+      let intent: ExecIntent | null = read && isExec(read) ? read : null
+      if (!intent && allowAi && this.deps.ai) {
+        const r = await this.deps.ai.interpreter.interpret(step, await this.deps.ai.context())
+        if (r.kind === 'intent') intent = r.intent
+      }
+      if (!intent) {
+        return this.notify(bubble(`'${step}'${eul(step)} 알아듣지 못해서 묶음을 만들지 않았어요`))
+      }
+      intents.push(intent)
+    }
+    const asks = intents.filter((i) => NEEDS_CONFIRM.has(i.kind))
+    if (asks.length > 0) {
+      const what = asks.map((i) => (i.kind === 'killPort' ? '포트 끄기' : '일정 저장')).join(', ')
+      return this.notify(bubble(`확인이 필요한 명령(${what})은 묶을 수 없어요`))
+    }
+    const prompt: Presentation = {
+      kind: 'card',
+      title: `'${name}'${euro(name)} 이렇게 할까요?`,
+      rows: intents.map((i, n) => ({ label: `${n + 1}`, value: stepLabel(i) })),
+      actions: [
+        { id: 'yes', label: '만들기' },
+        { id: 'no', label: '취소' }
+      ]
+    }
+    const run = async (): Promise<Presentation> => {
+      m.save(name, intents)
+      return bubble(`'${name}' 묶음을 만들었어요. '${name}'라고 하면 돼요`)
+    }
+    this.show({ confirm: { prompt, run } })
+  }
+
+  /** Runs every step in order; one that misses or asks first does not stop the rest. */
+  private async runMacro(macro: Macro, source: SpeechSource): Promise<void> {
+    this.pending = null
+    const rows: CardRow[] = []
+    for (const [n, step] of macro.steps.entries()) {
+      let result: string
+      try {
+        const o = await this.run(step)
+        result = 'confirm' in o ? '확인이 필요해서 건너뛰었어요 — 따로 말해 주세요' : presentationText(o.present)
+      } catch (e) {
+        result = `문제가 생겼어요: ${e instanceof Error ? e.message : String(e)}`
+      }
+      rows.push({ label: `${n + 1}`, value: `${stepLabel(step)} — ${result}` })
+    }
+    const l = this.deps.learning
+    if (l) this.safely(() => l.record({ text: macro.name, source, by: 'rule', kind: 'macro', result: 'ok' }))
+    this.notify({ kind: 'card', title: `'${macro.name}' 실행했어요`, rows })
+  }
+
+  private showMacros(): void {
+    const list = this.deps.macros ? (this.safely(() => this.deps.macros!.list()) ?? []) : []
+    if (list.length === 0) return this.notify(bubble('만든 묶음이 없어요'))
+    this.notify({
+      kind: 'card',
+      title: `묶음 ${list.length}개`,
+      rows: list.map((m) => ({ label: m.name, value: m.steps.map(stepLabel).join(', ') })),
+      holdMs: ANSWER_HOLD_MS,
+      dismiss: true
+    })
+  }
+
+  private forgetMacro(name: string): void {
+    const gone = this.deps.macros ? this.safely(() => this.deps.macros!.remove(name)) : null
+    this.notify(bubble(gone ? `'${gone}' 묶음을 지웠어요` : `'${name}' 묶음은 없어요`))
   }
 
   /** "잘못 알아들었어", the forget button, or a bare "아니" right after a learned phrase. */

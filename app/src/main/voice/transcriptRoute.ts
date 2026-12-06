@@ -59,7 +59,10 @@ export function routeTranscript(
       intent.kind === 'aiBudget' ||
       intent.kind === 'remember' ||
       intent.kind === 'showRules' ||
-      intent.kind === 'forgetRule'
+      intent.kind === 'forgetRule' ||
+      intent.kind === 'defineMacro' ||
+      intent.kind === 'showMacros' ||
+      intent.kind === 'forgetMacro'
     if (isAnswer && !(intent === null && learned(text))) {
       return { kind: 'ignore', reason: 'no wake word, not a command' }
     }
