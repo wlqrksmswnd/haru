@@ -76,7 +76,8 @@ export class GoogleService {
   /** Bumped on stop so a loop still awaiting a request does not schedule itself again. */
   private generation = 0
   private lastRefresh = -Infinity
-  private connecting = false
+  /** The sign-in being waited for; a new connect replaces it (Google's error pages never come back). */
+  private signIn: { cancel(): void } | null = null
 
   constructor(private readonly d: ServiceDeps) {
     const store = new TokenStore(path.join(d.dir, TOKEN_FILE), d.crypt, d.io)
@@ -166,7 +167,6 @@ export class GoogleService {
   }
 
   async connect(): Promise<void> {
-    if (this.connecting) return this.d.notify(bubble('브라우저에서 Google 로그인을 기다리고 있어요'))
     const r = this.readClient()
     if ('missing' in r) {
       return this.d.notify(bubble(`${CLIENT_FILE}이 없어요. 준비 방법은 문서를 봐 주세요`))
@@ -177,11 +177,13 @@ export class GoogleService {
       )
     }
     const client = r.client
-    this.connecting = true
+    this.signIn?.cancel()
+    const { verifier, challenge } = pkcePair()
+    const state = randomBytes(16).toString('hex')
+    const wait = waitForCode(this.d.listen, state, SIGN_IN_MS)
+    this.signIn = wait
+    const current = (): boolean => this.signIn === wait
     try {
-      const { verifier, challenge } = pkcePair()
-      const state = randomBytes(16).toString('hex')
-      const wait = waitForCode(this.d.listen, state, SIGN_IN_MS)
       const redirectUri = await wait.redirectUri
       this.d.openExternal(authUrl(client, redirectUri, challenge, state))
       this.d.notify(bubble('브라우저에서 Google 로그인을 마쳐 주세요'))
@@ -189,7 +191,9 @@ export class GoogleService {
       try {
         code = await wait.code
       } catch {
-        return this.d.notify(bubble('Google 연결을 취소했어요'))
+        // replaced by a newer connect: that one speaks
+        if (current()) this.d.notify(bubble('Google 연결을 취소했어요'))
+        return
       }
       const tokens = await exchangeCode(this.d.fetch, client, code, verifier, redirectUri, this.d.now())
       // The consent screen lets each permission be unticked: without both, every call is a 403.
@@ -215,7 +219,7 @@ export class GoogleService {
       console.error('[haru] google connect failed:', e instanceof Error ? e.message : e)
       this.d.notify(bubble('Google에 연결하지 못했어요'))
     } finally {
-      this.connecting = false
+      if (current()) this.signIn = null
       this.d.onChange()
     }
   }

@@ -161,6 +161,22 @@ describe('GoogleService', () => {
     expect(s.deps.onChange).toHaveBeenCalled()
   })
 
+  it('connect again while waiting (Google showed an error page): drops the old wait, opens the browser again', async () => {
+    const s = setup()
+    const first = s.svc.connect()
+    await flush()
+    const second = s.svc.connect()
+    await first
+    await flush()
+    expect(s.opened).toHaveLength(2)
+    expect(texts(s.shown)).not.toContain('Google 연결을 취소했어요')
+    const auth = new URL(s.opened[1])
+    s.redirect(`?state=${auth.searchParams.get('state')}&code=c0de`)
+    await second
+    expect(s.svc.state).toBe('connected')
+    expect(texts(s.shown)).toContain('Google에 연결했어요 (me@gmail.com)')
+  })
+
   it('a permission left unticked: says so and keeps nothing', async () => {
     const s = setup({ scope: 'https://www.googleapis.com/auth/gmail.readonly' })
     const done = s.svc.connect()
