@@ -74,7 +74,8 @@ export const realHostSpawner: HostSpawner = (file, args) => {
   }
 }
 
-type Waiting = { resolve: (r: HostReply) => void; timer: ReturnType<typeof setTimeout> }
+/** A request waits on the helper it was written to: a late exit of an old helper fails only its own. */
+type Waiting = { resolve: (r: HostReply) => void; timer: ReturnType<typeof setTimeout>; child: HostChild }
 
 export class DesktopHost {
   private child: HostChild | null = null
@@ -98,7 +99,7 @@ export class DesktopHost {
     child.onLine((l) => this.onLine(l))
     child.onExit(() => {
       if (this.child === child) this.child = null
-      this.failAll('exited')
+      this.failAll('exited', child)
     })
   }
 
@@ -122,7 +123,7 @@ export class DesktopHost {
           child.kill()
         }
       }, this.timeoutMs)
-      this.waiting.set(id, { resolve, timer })
+      this.waiting.set(id, { resolve, timer, child })
       child.write(JSON.stringify({ id, ...r }))
     })
   }
@@ -152,8 +153,9 @@ export class DesktopHost {
     w.resolve(rest as HostReply)
   }
 
-  private failAll(error: string): void {
+  private failAll(error: string, child?: HostChild): void {
     for (const [id, w] of this.waiting) {
+      if (child && w.child !== child) continue
       clearTimeout(w.timer)
       w.resolve({ ok: false, error })
       this.waiting.delete(id)

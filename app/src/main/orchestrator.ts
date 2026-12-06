@@ -490,7 +490,7 @@ export class Orchestrator {
         }
         miss = o // a learned phrase or the AI may know the name the rules could not find
       }
-      const learned = await this.viaLearned(u)
+      const learned = await this.viaLearned(u, opts.ai !== false)
       if (learned === true) return
       miss ??= learned
       if (ai) return this.viaAi(ai, u, miss, intent?.kind, bigFirst)
@@ -574,11 +574,16 @@ export class Orchestrator {
    * Learned phrases that fit the sentence, tried in order. True when one ran; otherwise the
    * first app/project miss they gave (or null), for the AI or the miss message.
    */
-  private async viaLearned(u: Utterance): Promise<true | ToolOutcome | null> {
+  /**
+   * `heard`: the wake word was heard or the hotkey pressed. Without it a learned closeApp phrase
+   * does not run, the same rule transcriptRoute keeps for "○○ 꺼줘" (a video's speech).
+   */
+  private async viaLearned(u: Utterance, heard: boolean): Promise<true | ToolOutcome | null> {
     const l = this.deps.learning
     if (!l) return null
     let firstMiss: ToolOutcome | null = null
     for (const m of this.safely(() => l.match(u.text)) ?? []) {
+      if (!heard && m.intent.kind === 'closeApp') continue
       const o = await this.run(m.intent)
       if (isMiss(o)) {
         firstMiss ??= o

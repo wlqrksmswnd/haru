@@ -58,6 +58,7 @@ public static class HaruNative {
   [DllImport("user32.dll")] static extern bool BringWindowToTop(IntPtr h);
   [DllImport("user32.dll")] static extern bool PostMessage(IntPtr h, uint msg, IntPtr w, IntPtr l);
   [DllImport("user32.dll")] static extern void keybd_event(byte vk, byte scan, uint flags, UIntPtr extra);
+  [DllImport("user32.dll")] static extern IntPtr MonitorFromWindow(IntPtr h, uint flags);
   [DllImport("dwmapi.dll")] static extern int DwmGetWindowAttribute(IntPtr h, int attr, out RECT r, int size);
 
   const int SW_MAXIMIZE = 3, SW_MINIMIZE = 6, SW_RESTORE = 9;
@@ -77,10 +78,17 @@ public static class HaruNative {
   }
 
   // x, y, w, h: the visible frame. Windows 10/11 windows carry invisible resize borders
-  // outside it, so the window rect is grown by those borders.
+  // outside it, so the window rect is grown by those borders. A window that lands on a monitor
+  // with another scale resizes itself (WM_DPICHANGED) and its borders change: place it again.
   public static void Move(long hwnd, int x, int y, int w, int h) {
     IntPtr win = Win(hwnd);
     if (IsIconic(win) || IsZoomed(win)) ShowWindow(win, SW_RESTORE);
+    IntPtr before = MonitorFromWindow(win, 2);
+    Place(win, x, y, w, h);
+    if (MonitorFromWindow(win, 2) != before) Place(win, x, y, w, h);
+  }
+
+  static void Place(IntPtr win, int x, int y, int w, int h) {
     RECT outer, frame;
     int l = 0, t = 0, r = 0, b = 0;
     if (GetWindowRect(win, out outer) && DwmGetWindowAttribute(win, 9, out frame, Marshal.SizeOf(typeof(RECT))) == 0) {

@@ -58,7 +58,7 @@ const exeKey = (s: string): string => key(path.parse(s).name || s)
  * The windows a spoken name means, front first. The exe table and the shortcut's target come
  * before any title: "코드" must not pick a Chrome tab titled "code review".
  */
-export function findWindows(name: string, wins: Win[], lnkExe?: string): Win[] {
+export function findWindows(name: string, wins: Win[], lnkExe?: string, byTitle = true): Win[] {
   const k = key(name)
   const table = WINDOW_EXES[k]
   if (table) {
@@ -75,7 +75,7 @@ export function findWindows(name: string, wins: Win[], lnkExe?: string): Win[] {
   }
   const same = byExe(k) // "figma", "notepad": the exe name said as is
   if (same.length > 0) return same
-  if (k.length < 2) return []
+  if (!byTitle || k.length < 2) return []
   return wins.filter((w) => key(w.title).includes(k))
 }
 
@@ -235,14 +235,18 @@ export function createWindowTools(deps: {
     return (await deps.listWindows()).filter((w) => w.title.trim() !== '' && !self.has(w.pid))
   }
 
-  /** Windows for a name; the shortcut is only looked up when the table has no entry. */
-  const windowsFor = async (name: string, wins: Win[]): Promise<Win[]> => {
-    const direct = findWindows(name, wins)
+  /**
+   * Windows for a name; the shortcut is only looked up when the table has no entry. `byTitle`
+   * false for closing: a title that mentions the name ("… - bookdam - Visual Studio Code") is a
+   * miss, so the learned phrase or the AI reads the sentence next.
+   */
+  const windowsFor = async (name: string, wins: Win[], byTitle = true): Promise<Win[]> => {
+    const direct = findWindows(name, wins, undefined, byTitle)
     if (direct.length > 0 || WINDOW_EXES[key(name)]) return direct
     const lnk = await deps.findShortcut(name)
     if (!lnk) return direct
     const r = await host.request({ op: 'lnkTarget', path: lnk })
-    return r.ok && r.target ? findWindows(name, wins, r.target) : direct
+    return r.ok && r.target ? findWindows(name, wins, r.target, byTitle) : direct
   }
 
   const arrange = async (placements: Placement[]): Promise<ToolOutcome> => {
@@ -298,7 +302,7 @@ export function createWindowTools(deps: {
   }
 
   const closeApp = async (app: string): Promise<ToolOutcome> => {
-    const wins = await windowsFor(app, await userWindows())
+    const wins = await windowsFor(app, await userWindows(), false)
     if (wins.length === 0) return { present: bubble(missText([app])), miss: true }
     for (const w of wins) {
       const r = await host.request({ op: 'close', hwnd: w.hwnd })

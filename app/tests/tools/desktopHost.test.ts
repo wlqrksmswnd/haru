@@ -81,6 +81,20 @@ describe('DesktopHost', () => {
     expect(f.spawned).toHaveLength(2)
   })
 
+  // Review: a killed helper reports its exit later; that must not fail the new helper's request.
+  it('a late exit of the old helper leaves the new helper\'s requests alone', async () => {
+    const f = fakeSpawner()
+    const host = new DesktopHost(f.spawn, { scriptPath: 'h.ps1' })
+    const a = host.request({ op: 'volume' })
+    vi.advanceTimersByTime(5_000)
+    await expect(a).resolves.toEqual({ ok: false, error: 'timeout' })
+    const b = host.request({ op: 'volume' })
+    f.children[0].exit(1) // the old one's exit arrives now
+    f.children[1].emit('{"id":2,"ok":true,"level":40,"muted":false}')
+    await expect(b).resolves.toEqual({ ok: true, level: 40, muted: false })
+    expect(host.pid()).toBe(1001)
+  })
+
   it('fails waiting requests when the helper exits', async () => {
     const f = fakeSpawner()
     const host = new DesktopHost(f.spawn, { scriptPath: 'h.ps1' })

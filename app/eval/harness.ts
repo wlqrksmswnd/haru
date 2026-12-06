@@ -307,7 +307,7 @@ export async function runCase(
         return { ...say(`놓았어요 ${places}`), ok: true }
       },
       closeApp: async (app) => {
-        const w = findWindows(app, WINDOWS)[0]
+        const w = findWindows(app, WINDOWS, undefined, false)[0] // closing never goes by title, like windows.ts
         if (!w) return { ...say(`열린 '${app}' 창이 없어요`), miss: true }
         actions.push({ do: 'closeApp', app: w.exe })
         return { ...say(`${app} 껐어요`), ok: true }

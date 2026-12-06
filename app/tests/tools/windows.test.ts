@@ -182,6 +182,18 @@ describe('createWindowTools', () => {
     })
   })
 
+  // Review: "bookdam 꺼줘" (a learned "stop the bookdam server") closed the VS Code window titled
+  // "… - bookdam - Visual Studio Code". Closing is not undone, so a title alone is a miss.
+  test('closeApp never closes a window matched only by its title', async () => {
+    const code = win(11, 'Code', 'DESIGN.md - bookdam - Visual Studio Code')
+    const tab = win(12, 'chrome', 'bookdam – localhost:5173')
+    const { t, sent } = tools([code, tab])
+    expect(await t.closeApp('bookdam')).toMatchObject({ miss: true })
+    expect(sent.filter((q) => q.op === 'close')).toEqual([])
+    // placing by title still works: moving a window is undone by moving it back
+    expect(await t.arrange([{ app: 'bookdam', place: 'left', screen: 'current' }])).toMatchObject({ ok: true })
+  })
+
   test('a name not in the table goes through its shortcut target', async () => {
     const figma = win(6, 'Figma', 'Untitled')
     const sent: HostRequest[] = []

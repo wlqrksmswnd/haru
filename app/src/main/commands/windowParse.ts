@@ -107,6 +107,9 @@ const CLOSE = /^(.+?)\s*(?:을|를)?\s*(?:꺼|닫아|종료해|종료)(?:\s*(?:�
 const NOT_CLOSABLE =
   /(?:서버|포트|테스트|빌드|게임\s*모드|모드|소리|볼륨|음량|음악|노래|곡|컨테이너|도커|docker|컴퓨터|피시|pc|화면|모니터|알림|불|와이파이|블루투스|음소거)$/i
 
+/** "모두 꺼줘", "이 창 닫아줘", "탭 닫아줘": no app name; closing every window titled 모두 is wrong. */
+const GENERIC = /^(?:다|모두|전부|전체|탭|이|그|저|지금|여기|이번)$/
+
 /** "슬랙 꺼줘" → 슬랙; null for "서버 꺼줘", "소리 꺼줘" and other things that are no window. */
 export function parseCloseApp(t: string): string | null {
   const m = t.trim().match(CLOSE)
@@ -115,7 +118,7 @@ export function parseCloseApp(t: string): string | null {
     .trim()
     .replace(/\s*창$/, '')
     .trim()
-  if (name === '' || NOT_CLOSABLE.test(name) || NOT_AN_APP.test(name) || tooLong(name)) return null
+  if (name === '' || NOT_CLOSABLE.test(name) || NOT_AN_APP.test(name) || GENERIC.test(name) || tooLong(name)) return null
   if (/\d/.test(name) && /^\S*\d+\s*번?$/.test(name)) return null // "3000번 꺼줘" is a port
   return name
 }

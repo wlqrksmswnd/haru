@@ -200,5 +200,7 @@ export const CASES: Case[] = [
   { text: '크롬을 띄워줘', expect: { do: 'launchApp', app: 'Google Chrome' }, layer: 'learned', learned: [CHROME_UP], note: '조사 떼기(D)' },
   { text: '서버 올려', expect: { do: 'startServer', project: H }, layer: 'learned', learned: [{ text: '서버 올려줘', intent: { kind: 'startServer' } }] },
   { text: 'scheduler 서버 올려줘', expect: { do: 'startServer', project: 'scheduler' }, layer: 'learned', learned: [{ text: 'bookdam 서버 올려줘', intent: { kind: 'startServer', project: 'bookdam' } }] },
+  // Review: the VS Code window is titled "index.ts - Haru - Visual Studio Code"; closing never goes by title
+  { text: 'Haru 꺼줘', expect: { do: 'stopServer', project: H }, layer: 'ai', note: '제목에 이름이 든 VS Code 창을 끄지 않음' },
   { text: '지금 scheduler 띄워줘', expect: { do: 'openProject', project: 'scheduler' }, layer: 'learned', learned: [{ text: 'bookdam 지금 띄워줘', intent: { kind: 'openProject', project: 'bookdam' } }], note: '어순(D)' }
 ]

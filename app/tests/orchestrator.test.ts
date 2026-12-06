@@ -2287,6 +2287,25 @@ describe('windows (stage 3.5-2)', () => {
     expect(presented).toEqual([bubble("closed · '슬랙'으로 알아들었어요")])
   })
 
+  // Review: the no-wake-word gate let a learned "{} 나가줘" = closeApp through ("회의 나가줘" on a video)
+  test('a learned closeApp phrase does not run from speech without the wake word', async () => {
+    const d = desktop()
+    const learning = {
+      match: () => [{ key: 'app|{} 나가줘', intent: { kind: 'closeApp' as const, app: '슬랙' }, spoken: '슬랙' }],
+      learn: () => null,
+      used: vi.fn(),
+      forget: vi.fn(),
+      candidates: async () => [],
+      record: vi.fn(),
+      stats: () => ({ phrases: 0, noAiRate: null })
+    }
+    const { orch } = setup({ desktop: d, match: () => null, learning })
+    await orch.handleTranscript('슬랙 나가줘', { ai: false })
+    expect(d.closeApp).not.toHaveBeenCalled()
+    await orch.handleTranscript('슬랙 나가줘') // hotkey, or the wake word heard
+    expect(d.closeApp).toHaveBeenCalledWith('슬랙')
+  })
+
   test('without the desktop tools: says so', async () => {
     const { presented, orch } = setup({}, { kind: 'closeApp', app: '슬랙' })
     await orch.handleTranscript('슬랙 꺼줘')
