@@ -35,7 +35,7 @@ export const CASES: Case[] = [
   { text: '스포티파이 틀어줘', expect: { do: 'launchApp', app: 'Spotify' }, layer: 'ai' },
   { text: '옵시디언 열어줘', expect: { do: 'launchApp', app: 'Obsidian' }, layer: 'ai' },
   { text: '포토샵 켜줘', expect: { do: 'nothing' }, layer: 'ai', note: '없는 앱' },
-  { text: '넷플릭스 열어줘', expect: { do: 'nothing' }, layer: 'ai', note: '없는 앱' },
+  { text: '넷플릭스 열어줘', expect: { do: 'openSite', host: 'netflix.com' }, layer: 'rule', note: '앱이 없으면 사이트 (3.5-2)' },
 
   // ── 프로젝트 열기
   { text: '하루 프로젝트 열어줘', expect: { do: 'openProject', project: H }, layer: 'rule', note: '로마자 비교로 Haru' },
@@ -112,6 +112,32 @@ export const CASES: Case[] = [
   { text: '크리스마스 이브 저녁 7시 파티 일정 잡아줘', expect: { do: 'addEvent', date: '2026-12-24', time: '19:00' }, layer: 'ai' },  { text: '다음 달 첫째 월요일 오전 9시 회의 잡아줘', expect: { do: 'addEvent', date: '2027-01-04', time: '09:00' }, layer: 'ai' },
   { text: '오늘 뭐 있었지', expect: { do: 'showSchedule', day: 'today' }, layer: 'ai' },
 
+  // ── 즉시 명령 (3.5단계 2번): 창·볼륨·미디어·사이트·계산·Docker
+  { text: '크롬 왼쪽, VS Code 오른쪽', expect: { do: 'arrangeWindows', places: 'chrome:left:current, Code:right:current' }, layer: 'rule' },
+  { text: '터미널 왼쪽으로', expect: { do: 'arrangeWindows', places: 'WindowsTerminal:left:current' }, layer: 'rule' },
+  {
+    text: '코드는 큰 화면에, 크롬이랑 터미널은 노트북 화면에',
+    expect: { do: 'arrangeWindows', places: 'Code:full:big, chrome:left:laptop, WindowsTerminal:right:laptop' },
+    layer: 'rule'
+  },
+  { text: '슬랙 꺼줘', expect: { do: 'closeApp', app: 'slack' }, layer: 'rule' },
+  { text: '볼륨 30으로', expect: { do: 'volume', op: 'set', level: 30 }, layer: 'rule' },
+  { text: '다음 곡', expect: { do: 'media', op: 'next' }, layer: 'rule' },
+  { text: '유튜브 들어가줘', expect: { do: 'openSite', host: 'youtube.com' }, layer: 'rule' },
+  { text: '지메일 열어줘', expect: { do: 'openSite', host: 'mail.google.com' }, layer: 'rule', note: '앱이 없으면 사이트' },
+  { text: '16 곱하기 5는?', expect: { do: 'calc', result: '80' }, layer: 'rule' },
+  { text: '컨테이너 뭐 떠 있어?', expect: { do: 'nothing' }, layer: 'rule', note: '목록 카드만(도구 실행 없음)' },
+  { text: 'postgres 컨테이너 꺼줘', expect: { do: 'docker', op: 'stop', name: 'postgres' }, layer: 'rule', note: '확인 카드' },
+  {
+    text: "'집중 모드'라고 하면 슬랙 끄고 크롬 켜줘",
+    expect: { do: 'saveMacro', name: '집중 모드', steps: '슬랙 끄기, 크롬 켜기' },
+    layer: 'rule'
+  },
+  { text: '크롬 창 좀 반으로 나눠서 왼쪽에 둬', expect: { do: 'arrangeWindows', places: 'chrome:left:current' }, layer: 'ai' },
+  { text: '소리 좀 확 줄여줘', expect: { do: 'volume', op: 'down' }, layer: 'ai' },
+  { text: '애플 홈페이지 열어줘', expect: { do: 'openSite', host: 'apple.com' }, layer: 'ai' },
+  { text: '레디스 좀 꺼 줘 도커에 있는 거', expect: { do: 'docker', op: 'stop', name: 'redis' }, layer: 'ai' },
+
   // ── 질문 (AI 답)
   { text: '리액트 최신 버전 알려줘', expect: { do: 'answer' }, layer: 'ai' },
   { text: 'git에서 마지막 커밋 취소하는 명령어 뭐야', expect: { do: 'answer' }, layer: 'ai' },
@@ -174,5 +200,7 @@ export const CASES: Case[] = [
   { text: '크롬을 띄워줘', expect: { do: 'launchApp', app: 'Google Chrome' }, layer: 'learned', learned: [CHROME_UP], note: '조사 떼기(D)' },
   { text: '서버 올려', expect: { do: 'startServer', project: H }, layer: 'learned', learned: [{ text: '서버 올려줘', intent: { kind: 'startServer' } }] },
   { text: 'scheduler 서버 올려줘', expect: { do: 'startServer', project: 'scheduler' }, layer: 'learned', learned: [{ text: 'bookdam 서버 올려줘', intent: { kind: 'startServer', project: 'bookdam' } }] },
+  // Review: the VS Code window is titled "index.ts - Haru - Visual Studio Code"; closing never goes by title
+  { text: 'Haru 꺼줘', expect: { do: 'stopServer', project: H }, layer: 'ai', note: '제목에 이름이 든 VS Code 창을 끄지 않음' },
   { text: '지금 scheduler 띄워줘', expect: { do: 'openProject', project: 'scheduler' }, layer: 'learned', learned: [{ text: 'bookdam 지금 띄워줘', intent: { kind: 'openProject', project: 'bookdam' } }], note: '어순(D)' }
 ]

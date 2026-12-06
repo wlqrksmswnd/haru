@@ -3,6 +3,10 @@ import { fixMishearing } from './mishearing'
 import type { Intent } from './types'
 import { parseMacroDefinition } from './macroParse'
 import { isMailQuery, parseAddEvent, parseScheduleQuery } from '../google/dateParse'
+import { parseArrange, parseCloseApp } from './windowParse'
+import { parseMedia, parseVolume } from './mediaParse'
+import { parseSite } from './sites'
+import { parseCalc } from './calc'
 
 // "음": Whisper often writes a short "응" that way (PC test 2026-12-05)
 const YES = /^(응|음|어|네|예|넵|그래|좋아|맞아|웅)(\s*(그래|좋아|해|해줘))?$/
@@ -26,6 +30,10 @@ const SHOW_MACROS = /^(?:묶음|매크로)\s*(?:목록|들)?\s*(?:보여|알려|
 const FORGET_MACRO = /^(.+?)\s*(?:묶음|매크로)\s*(?:지워|삭제|없애)/
 const VS_CODE_OPEN =
   /^(?:vs\s*코드|vscode|브이에스\s*코드|비주얼\s*스튜디오\s*코드)(?:로|에서)\s*(?:(.+?)\s+)?열/i
+// The copied text: "복사한 거 보여줘", "클립보드에 있는 거 요약해줘" (stage 3.5-2)
+const CLIPBOARD =
+  /^(?:지금\s*)?(?:복사한\s*(?:거|것|글|내용)|클립보드(?:에\s*있는\s*(?:거|것|글|내용))?)(?:을|를|은|는|이|가|에|좀)?\s*(.*)$/
+const CLIPBOARD_SHOW = /^(?:좀\s*)?(?:보여|뭐|확인|읽어|알려|띄워)/
 const NO = /^(아니|아니요|아니에요|아니야|아냐|아뇨|싫어|취소|취소해|취소해줘|하지\s*마|그만|됐어)$/
 
 function normalize(text: string): string {
@@ -93,6 +101,19 @@ function matchChoice(t: string): Intent | null {
   return { kind: 'choose', index: n - 1 }
 }
 
+const CONTAINER_DO = /^(?:(?:도커|docker)\s+)?(.+?)\s*컨테이너\s*(?:을|를)?\s*(켜|시작|실행|돌려|꺼|중지|멈춰|정지|종료|내려)/i
+const CONTAINER_LIST = /(?:컨테이너|도커|docker).*(?:뭐|뭘|목록|보여|떠\s*있|돌고\s*있|켜져\s*있|리스트|있어|확인)|^(?:도커|docker)\s*(?:컨테이너)?$/i
+
+/** "postgres 컨테이너 켜줘" → start postgres; "컨테이너 뭐 떠 있어?" → list. */
+function matchDocker(t: string): Intent | null {
+  const m = t.match(CONTAINER_DO)
+  if (m && !/^(?:도커|docker)$/i.test(m[1].trim())) {
+    const op = /켜|시작|실행|돌려/.test(m[2]) ? 'start' : 'stop'
+    return { kind: 'docker', op, name: m[1].trim() }
+  }
+  return CONTAINER_LIST.test(t) ? { kind: 'docker', op: 'list' } : null
+}
+
 /** "기억해" rules: keep, show or forget one. */
 function matchRule(t: string): Intent | null {
   if (SHOW_RULES.test(t)) return { kind: 'showRules' }
@@ -131,8 +152,19 @@ export function matchIntent(text: string, now: Date = new Date()): Intent | null
   const rule = matchRule(t)
   if (rule) return rule
 
+  const copied = t.match(CLIPBOARD)
+  if (copied) {
+    const rest = copied[1].trim()
+    return rest === '' || CLIPBOARD_SHOW.test(rest)
+      ? { kind: 'clipboard', op: 'show' }
+      : { kind: 'clipboard', op: 'transform', instruction: t }
+  }
+
   const choice = matchChoice(t)
   if (choice) return choice
+
+  const calc = parseCalc(t)
+  if (calc) return { kind: 'calc', expr: calc.expr, value: 'value' in calc ? calc.value : null }
 
   // Google, before the app rule: "일정 만들어줘" is no app called 일정
   const day = parseScheduleQuery(t)
@@ -144,6 +176,12 @@ export function matchIntent(text: string, now: Date = new Date()): Intent | null
   if (t.includes('포트')) {
     const port = matchPort(t)
     if (port) return port
+  }
+
+  // Docker, before the server rule: "레디스 컨테이너 꺼줘" (stage 3.5-2)
+  if (/컨테이너|도커|docker/i.test(t)) {
+    const docker = matchDocker(t)
+    if (docker) return docker
   }
 
   // "개발 서버" is the dev server, not a project called 개발 (bench 2026-12-06 ②). A project
@@ -175,6 +213,21 @@ export function matchIntent(text: string, now: Date = new Date()): Intent | null
   const logs = t.match(/^(?:(.*?)\s+)?로그(?:\s*(?:보여|보기|확인|줘|열어)|$)/)
   if (logs) return withProject('showLogs', logs[1]?.replace(/\s*(?:개발\s*)?서버$/, '').replace(/^개발$/, ''))
 
+  // "유튜브 들어가줘", "네이버 사이트 열어줘", "○○ 검색해줘". "유튜브 열어줘" stays an app: the
+  // orchestrator opens the site when no such app is installed.
+  const site = parseSite(t)
+  if (site) return { kind: 'openSite', ...site }
+
+  // Volume and media keys, before windows: "소리 꺼줘" is no app (stage 3.5-2)
+  const volume = parseVolume(t)
+  if (volume) return { kind: 'volume', ...volume }
+  const media = parseMedia(t)
+  if (media) return { kind: 'media', op: media }
+
+  // Windows: "크롬 왼쪽, VS Code 오른쪽", "크롬 최대화해줘" (stage 3.5-2)
+  const placements = parseArrange(t)
+  if (placements) return { kind: 'arrangeWindows', placements }
+
   // "VS 코드로 (하루) 열어줘": open a project in VS Code; "VS 코드를 열어줘" is the app
   const inCode = t.match(VS_CODE_OPEN)
   if (inCode) return withProject('openProject', inCode[1]?.replace(/\s*프로젝트$/, ''))
@@ -183,6 +236,11 @@ export function matchIntent(text: string, now: Date = new Date()): Intent | null
   if (project) return withProject('openProject', project[1])
 
   if (/^(클로드|claude)\s*(보여|열어|띄워)/i.test(t)) return { kind: 'showClaude' }
+
+  // "슬랙 꺼줘": the app's windows, like their X button. Servers, tests, ports, game mode were
+  // taken above; volume and other things one turns off are no app (parseCloseApp says null).
+  const close = parseCloseApp(t)
+  if (close) return { kind: 'closeApp', app: close }
 
   // "열어줘" too: "프로젝트 열어"·"로그 열어"·"클로드 열어" were taken above.
   const app = t.match(/^(.+?)\s*(켜|실행|열어)/)

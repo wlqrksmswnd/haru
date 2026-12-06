@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'vitest'
-import { guardExec, guardSpawner } from '../../src/main/safety/guard'
+import { guardExec, guardHostSpawner, guardSpawner } from '../../src/main/safety/guard'
+import { hostArgs } from '../../src/main/tools/desktopHost'
 import type { ActionEntry } from '../../src/main/safety/actionLog'
 import { runPowerShell, type Exec, type ExecResult } from '../../src/main/shell'
 import type { ChildLike, Spawner } from '../../src/main/tools/devServer'
@@ -90,5 +91,38 @@ describe('guardSpawner', () => {
     expect(exits).toEqual([126])
     expect(spawned).toEqual([])
     expect(f.logged[0]).toMatchObject({ result: 'blocked' })
+  })
+})
+
+describe('guardHostSpawner', () => {
+  const child = { pid: 7, write: () => {}, onLine: () => {}, onExit: () => {}, kill: () => {} }
+
+  test('the desktop helper starts and its command is logged', () => {
+    const f = fakes()
+    const spawned: string[][] = []
+    const g = guardHostSpawner((file, args) => (spawned.push([file, ...args]), child), f.log, 'haru')
+    expect(g('powershell.exe', hostArgs('C:\d\desktop-host.ps1'))).toBe(child)
+    expect(spawned).toHaveLength(1)
+    expect(f.logged).toEqual([
+      {
+        by: 'haru',
+        command: 'powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File C:\d\desktop-host.ps1',
+        class: 'ask',
+        result: 'ok'
+      }
+    ])
+  })
+
+  test('a blocked command never starts', () => {
+    const f = fakes()
+    let n = 0
+    const g = guardHostSpawner(() => (n++, child), f.log, 'haru')
+    const c = g('powershell.exe', ['-Command', 'Remove-Item x'])
+    expect(n).toBe(0)
+    expect(c.pid).toBeUndefined()
+    let code: number | null = 0
+    c.onExit((x) => (code = x))
+    expect(code).toBe(126)
+    expect(f.logged[0]).toMatchObject({ class: 'block', result: 'blocked' })
   })
 })

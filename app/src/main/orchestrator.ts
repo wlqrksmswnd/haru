@@ -16,10 +16,14 @@ import { normalizePhrase, type LearnedMatch } from './learn/phrases'
 import { REPEAT_WINDOW_MS, shouldEscalate, type Recent, type RecentOutcome } from './ai/escalate'
 import { SONNET } from './ai/models'
 import { plainText } from './ai/plainText'
-import { NEEDS_CONFIRM, macroKey, stepLabel, type Macro } from './learn/macros'
+import { confirmStepLabel, isConfirmStep, macroKey, stepLabel, type Macro } from './learn/macros'
 import type { AiBudget, AiSpend, HandledBy, HistoryEntry, HistoryResult } from './learn/history'
 import type { Candidate } from './learn/candidates'
 import type { GoogleTools } from './google/tools'
+import type { DesktopTools } from './tools/windows'
+import type { AskText } from './ai/oneShot'
+import type { DockerTools } from './tools/docker'
+import { siteFor } from './commands/sites'
 
 export type HaruState = 'idle' | 'listening' | 'working'
 export type AliasKind = 'app' | 'project'
@@ -81,6 +85,16 @@ export type Deps = {
   openUrl: (url: string) => void
   /** Brings the Claude app window to the front (a Claude Code notice was clicked). */
   showClaude: () => Promise<ToolOutcome>
+  /** Windows, volume and media keys (stage 3.5-2); without it those commands say they can't. */
+  desktop?: DesktopTools
+  /** Docker containers; without it those commands say Docker is not there. */
+  docker?: DockerTools
+  /** The copied text ("복사한 거 영어로"); without it those sentences say there is none. */
+  clipboard?: { read(): string | Promise<string> }
+  /** One short AI call (the clipboard rework); null when it failed or there is no key. */
+  askText?: AskText
+  /** Whether the last AI call found no key (to say so instead of "AI가 답하지 못했어요"). */
+  noAiKey?: () => boolean
   /** Gmail and Calendar; without it those commands say how to connect. */
   google?: GoogleTools
   /**
@@ -105,6 +119,11 @@ export const FLUSH_DELAY_MS = 5_000
  * common speech that may be meant for someone else.
  */
 export const FORGET_TTL_MS = 5 * 60_000
+/** The copied text sent to the AI is cut here (the card says so); a shown one at 500. */
+export const CLIPBOARD_MAX_CHARS = 4_000
+const CLIPBOARD_SHOW_CHARS = 500
+const CLIPBOARD_SYSTEM =
+  '사용자가 복사한 글을 사용자의 지시대로 바꾸거나 요약하거나 설명한다. 결과 글만 쓴다. 머리말·설명·마크다운 없이.'
 /** Answers longer than this, with sources, or with a command go on a card. */
 const ANSWER_BUBBLE_MAX = 40
 /** A short answer bubble stays this long (as long as an answer card), and a click closes it. */
@@ -143,7 +162,9 @@ const NOT_EXEC = new Set<string>([
   'forgetRule',
   'defineMacro',
   'showMacros',
-  'forgetMacro'
+  'forgetMacro',
+  'calc',
+  'clipboard'
 ])
 const isExec = (i: Intent): i is ExecIntent => !NOT_EXEC.has(i.kind)
 
@@ -213,6 +234,7 @@ const said = (text: string): string =>
     .replace(/[.?!~]+$/, '')
     .trim()
 
+const NO_DESKTOP = '창을 다룰 수 없어요'
 const NOT_CONNECTED = "Google에 연결되지 않았어요. 트레이에서 'Google 연결'을 눌러 주세요"
 /** Commands that do not run on a project. */
 const NO_PROJECT = new Set<string>([
@@ -222,11 +244,28 @@ const NO_PROJECT = new Set<string>([
   'showClaude',
   'addEvent',
   'showSchedule',
-  'showMail'
+  'showMail',
+  'arrangeWindows',
+  'closeApp',
+  'volume',
+  'media',
+  'openSite',
+  'docker'
 ])
 /** Google commands carry a title and a date: no one-slot phrase template fits them, and the
  * history keeps no sentence for them. */
-const NOT_LEARNED = new Set<string>(['addEvent', 'showSchedule', 'showMail'])
+const NOT_LEARNED = new Set<string>([
+  'addEvent',
+  'showSchedule',
+  'showMail',
+  // several windows and places, an op or a level: no one-slot template holds them
+  'arrangeWindows',
+  'volume',
+  'media',
+  // a search page's address holds what was searched: kept out of the history like a question
+  'openSite',
+  'docker'
+])
 
 const isMiss = (o: ToolOutcome): boolean => 'present' in o && o.miss === true
 const resultOf = (o: ToolOutcome): HistoryResult =>
@@ -238,6 +277,7 @@ function valueOf(intent: ExecIntent): string | number | undefined {
     case 'killPort':
       return intent.port
     case 'launchApp':
+    case 'closeApp':
       return intent.app
     default:
       return undefined
@@ -379,6 +419,8 @@ export class Orchestrator {
     if (intent?.kind === 'learningStats') return this.showStats()
     if (intent?.kind === 'markGame' || intent?.kind === 'gameMode') return this.game(intent, source)
     if (intent?.kind === 'aiBudget') return this.showBudget()
+    if (intent?.kind === 'calc') return this.showCalc(intent, source)
+    if (intent?.kind === 'clipboard') return this.guarded(() => this.copied(intent, opts.ai !== false, source))
     if (intent?.kind === 'remember') return this.keepRule(intent.text)
     if (intent?.kind === 'showRules') return this.showRules()
     if (intent?.kind === 'forgetRule') return this.forgetRule(intent)
@@ -416,6 +458,14 @@ export class Orchestrator {
           this.log(u, 'rule', resultOf(o), intent)
           return this.show(o)
         }
+        // "유튜브 열어줘" with no YouTube app: the site, before projects
+        const site = intent.kind === 'launchApp' ? siteFor(intent.app) : null
+        if (site) {
+          const asSite: ExecIntent = { kind: 'openSite', ...site }
+          const s = await this.run(asSite)
+          this.log(u, 'rule', resultOf(s), asSite)
+          return this.show(s)
+        }
         // "패스믹스 열어줘": the rules read "열어" as an app, but it may be a project
         if (intent.kind === 'launchApp' && /열어/.test(text)) {
           const asProject: ExecIntent = { kind: 'openProject', project: intent.app }
@@ -440,7 +490,7 @@ export class Orchestrator {
         }
         miss = o // a learned phrase or the AI may know the name the rules could not find
       }
-      const learned = await this.viaLearned(u)
+      const learned = await this.viaLearned(u, opts.ai !== false)
       if (learned === true) return
       miss ??= learned
       if (ai) return this.viaAi(ai, u, miss, intent?.kind, bigFirst)
@@ -465,7 +515,7 @@ export class Orchestrator {
     let kind: AliasKind = 'app'
     let spoken = ''
     let name = ''
-    if (intent.kind === 'launchApp') {
+    if (intent.kind === 'launchApp' || intent.kind === 'closeApp') {
       const g = await guess('app', intent.app)
       if (g) [retry, spoken, name] = [{ ...intent, app: g }, intent.app, g]
     } else if ('project' in intent && typeof intent.project === 'string') {
@@ -524,11 +574,16 @@ export class Orchestrator {
    * Learned phrases that fit the sentence, tried in order. True when one ran; otherwise the
    * first app/project miss they gave (or null), for the AI or the miss message.
    */
-  private async viaLearned(u: Utterance): Promise<true | ToolOutcome | null> {
+  /**
+   * `heard`: the wake word was heard or the hotkey pressed. Without it a learned closeApp phrase
+   * does not run, the same rule transcriptRoute keeps for "○○ 꺼줘" (a video's speech).
+   */
+  private async viaLearned(u: Utterance, heard: boolean): Promise<true | ToolOutcome | null> {
     const l = this.deps.learning
     if (!l) return null
     let firstMiss: ToolOutcome | null = null
     for (const m of this.safely(() => l.match(u.text)) ?? []) {
+      if (!heard && m.intent.kind === 'closeApp') continue
       const o = await this.run(m.intent)
       if (isMiss(o)) {
         firstMiss ??= o
@@ -864,9 +919,9 @@ export class Orchestrator {
       intents.push(intent)
     }
     keep()
-    const asks = intents.filter((i) => NEEDS_CONFIRM.has(i.kind))
+    const asks = intents.filter(isConfirmStep)
     if (asks.length > 0) {
-      const what = asks.map((i) => (i.kind === 'killPort' ? '포트 끄기' : '일정 저장')).join(', ')
+      const what = [...new Set(asks.map(confirmStepLabel))].join(', ')
       return this.notify(bubble(`확인이 필요한 명령(${what})은 묶을 수 없어요`))
     }
     const prompt: Presentation = {
@@ -978,6 +1033,86 @@ export class Orchestrator {
     this.notify(
       bubble(intent.game ? `게임으로 기억할게요: ${exe}` : `게임이 아닌 걸로 기억할게요: ${exe}`)
     )
+  }
+
+  /**
+   * "복사한 거 보여줘" / "복사한 거 영어로". The text goes to the AI only for this one sentence, said
+   * with the wake word or hotkey; it is never kept, and the history has neither text nor instruction.
+   */
+  private async copied(
+    c: Extract<Intent, { kind: 'clipboard' }>,
+    allowAi: boolean,
+    source: SpeechSource
+  ): Promise<void> {
+    this.pending = null
+    let text = ''
+    try {
+      text = this.deps.clipboard ? await this.deps.clipboard.read() : ''
+    } catch (e) {
+      console.error('[haru] clipboard read failed:', e)
+    }
+    const l = this.deps.learning
+    const record = (by: HandledBy, result: HistoryResult): void => {
+      if (l) this.safely(() => l.record({ text: null, source, by, kind: 'clipboard', result }))
+    }
+    if (text.trim() === '') {
+      record('rule', 'miss')
+      return this.notify(bubble('복사한 글이 없어요'))
+    }
+    const card = (lines: string[], copyText: string): void => {
+      const p: Presentation = {
+        kind: 'card',
+        title: '복사한 글',
+        rows: lines.map((value) => ({ label: '', value })),
+        actions: [{ id: 'copy', label: '복사' }],
+        holdMs: ANSWER_HOLD_MS,
+        dismiss: true
+      }
+      this.notify(p)
+      this.lastAnswer = { copyText, urls: [], shown: p }
+    }
+    if (c.op === 'show') {
+      record('rule', 'ok')
+      const shown = text.length > CLIPBOARD_SHOW_CHARS ? text.slice(0, CLIPBOARD_SHOW_CHARS) + '…' : text
+      return card([shown], text)
+    }
+    const ask = this.deps.askText
+    if (!allowAi || !ask) {
+      record('none', 'unknown')
+      return this.notify(bubble(allowAi ? NO_KEY : '이 말은 "하루야"라고 부르고 말해 주세요'))
+    }
+    const sent = text.slice(0, CLIPBOARD_MAX_CHARS)
+    const answer = await ask(CLIPBOARD_SYSTEM, `지시: ${c.instruction}\n\n글:\n${sent}`, 2_000)
+    if (answer === null) {
+      record('none', 'error')
+      return this.notify(bubble(this.deps.noAiKey?.() ? NO_KEY : 'AI가 답하지 못했어요'))
+    }
+    record('ai', 'ok')
+    const result = plainText(answer)
+    const lines = result
+      .split('\n')
+      .map((s) => s.trim())
+      .filter((s) => s !== '')
+    card(text.length > CLIPBOARD_MAX_CHARS ? [...lines, '앞부분만 봤어요'] : lines, result)
+  }
+
+  /** "16 곱하기 5는?": a card with a copy button. The history keeps neither the sentence nor the sum. */
+  private showCalc(c: Extract<Intent, { kind: 'calc' }>, source: SpeechSource): void {
+    this.pending = null
+    const l = this.deps.learning
+    if (l) this.safely(() => l.record({ text: null, source, by: 'rule', kind: 'calc', result: 'ok' }))
+    if (c.value === null) return this.notify(bubble('0으로 나눌 수 없어요'))
+    const result = String(c.value)
+    const card: Presentation = {
+      kind: 'card',
+      title: `${c.expr} = ${result}`,
+      rows: [],
+      actions: [{ id: 'copy', label: '복사' }],
+      holdMs: ANSWER_HOLD_MS,
+      dismiss: true
+    }
+    this.notify(card)
+    this.lastAnswer = { copyText: result, urls: [], shown: card }
   }
 
   private showStats(): void {
@@ -1232,6 +1367,23 @@ export class Orchestrator {
         return d.google ? d.google.showSchedule(intent.day) : { present: bubble(NOT_CONNECTED) }
       case 'showMail':
         return d.google ? d.google.showMail() : { present: bubble(NOT_CONNECTED) }
+      case 'arrangeWindows':
+        return d.desktop ? d.desktop.arrange(intent.placements) : { present: bubble(NO_DESKTOP) }
+      case 'closeApp':
+        return d.desktop ? d.desktop.closeApp(intent.app) : { present: bubble(NO_DESKTOP) }
+      case 'volume':
+        return d.desktop ? d.desktop.volume(intent.op, intent.level) : { present: bubble(NO_DESKTOP) }
+      case 'media':
+        return d.desktop ? d.desktop.media(intent.op) : { present: bubble(NO_DESKTOP) }
+      case 'docker': {
+        const k = d.docker
+        if (!k) return { present: bubble('Docker가 없거나 꺼져 있어요') }
+        return intent.op === 'list' ? k.list() : intent.op === 'start' ? k.start(intent.name) : k.stop(intent.name)
+      }
+      case 'openSite':
+        if (!isWebUrl(intent.url)) return { present: bubble('열 수 없는 주소예요') }
+        d.openUrl(intent.url)
+        return { present: bubble(`${intent.label} 열었어요`), ok: true }
       case 'openProject':
       case 'startServer':
       case 'stopServer':

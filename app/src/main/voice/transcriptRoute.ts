@@ -65,7 +65,13 @@ export function routeTranscript(
       intent.kind === 'showMacros' ||
       intent.kind === 'forgetMacro' ||
       intent.kind === 'markGame' ||
-      intent.kind === 'gameMode'
+      intent.kind === 'gameMode' ||
+      // closing an app cannot be undone, and Whisper writes "켜줘" as "꺼줘" now and then
+      intent.kind === 'closeApp' ||
+      // a video saying "2 더하기 2" would get an answer card
+      intent.kind === 'calc' ||
+      // the copied text goes to the AI only when the user really asked
+      intent.kind === 'clipboard'
     if (isAnswer && !(intent === null && learned(text))) {
       return { kind: 'ignore', reason: 'no wake word, not a command' }
     }

@@ -2238,3 +2238,255 @@ describe('macros (Task F)', () => {
     expect(presented[3]).toEqual(bubble("'집중 모드' 묶음은 없어요"))
   })
 })
+
+describe('windows (stage 3.5-2)', () => {
+  const desktop = () => ({
+    arrange: vi.fn(async (): Promise<ToolOutcome> => ({ present: bubble('arranged'), ok: true })),
+    closeApp: vi.fn(async (app: string): Promise<ToolOutcome> =>
+      app === '슬랙' ? { present: bubble('closed'), ok: true } : { present: bubble('no window'), miss: true }
+    ),
+    volume: vi.fn(async (): Promise<ToolOutcome> => ({ present: bubble('vol') })),
+    media: vi.fn(async (): Promise<ToolOutcome> => ({ present: bubble('media') }))
+  })
+
+  test('arrangeWindows and closeApp go to the desktop tools, recorded by rule', async () => {
+    const d = desktop()
+    const record = vi.fn()
+    const placements = [{ app: '크롬', place: 'left', screen: 'current' }] as const
+    const { presented, orch } = setup(
+      {
+        desktop: d,
+        match: matchIntentReal,
+        learning: {
+          match: () => [],
+          learn: () => null,
+          used: vi.fn(),
+          forget: vi.fn(),
+          candidates: async () => [],
+          record,
+          stats: () => ({ phrases: 0, noAiRate: null })
+        }
+      }
+    )
+    await orch.handleTranscript('크롬 왼쪽으로')
+    expect(d.arrange).toHaveBeenCalledWith([...placements])
+    await orch.handleTranscript('슬랙 꺼줘')
+    expect(d.closeApp).toHaveBeenCalledWith('슬랙')
+    expect(presented).toEqual([bubble('arranged'), bubble('closed')])
+    expect(record.mock.calls.map((c) => [c[0].by, c[0].kind, c[0].result, c[0].value])).toEqual([
+      ['rule', 'arrangeWindows', 'ok', undefined],
+      ['rule', 'closeApp', 'ok', '슬랙']
+    ])
+  })
+
+  test('closeApp with a misheard name tries the one close name', async () => {
+    const d = desktop()
+    const { presented, orch } = setup({ desktop: d, match: matchIntentReal, guessName: async () => '슬랙' })
+    await orch.handleTranscript('슬렉 꺼줘')
+    expect(d.closeApp.mock.calls).toEqual([['슬렉'], ['슬랙']])
+    expect(presented).toEqual([bubble("closed · '슬랙'으로 알아들었어요")])
+  })
+
+  // Review: the no-wake-word gate let a learned "{} 나가줘" = closeApp through ("회의 나가줘" on a video)
+  test('a learned closeApp phrase does not run from speech without the wake word', async () => {
+    const d = desktop()
+    const learning = {
+      match: () => [{ key: 'app|{} 나가줘', intent: { kind: 'closeApp' as const, app: '슬랙' }, spoken: '슬랙' }],
+      learn: () => null,
+      used: vi.fn(),
+      forget: vi.fn(),
+      candidates: async () => [],
+      record: vi.fn(),
+      stats: () => ({ phrases: 0, noAiRate: null })
+    }
+    const { orch } = setup({ desktop: d, match: () => null, learning })
+    await orch.handleTranscript('슬랙 나가줘', { ai: false })
+    expect(d.closeApp).not.toHaveBeenCalled()
+    await orch.handleTranscript('슬랙 나가줘') // hotkey, or the wake word heard
+    expect(d.closeApp).toHaveBeenCalledWith('슬랙')
+  })
+
+  test('without the desktop tools: says so', async () => {
+    const { presented, orch } = setup({}, { kind: 'closeApp', app: '슬랙' })
+    await orch.handleTranscript('슬랙 꺼줘')
+    expect(presented).toEqual([bubble('창을 다룰 수 없어요')])
+  })
+})
+
+describe('sites (stage 3.5-2)', () => {
+  const miss = vi.fn(async (): Promise<ToolOutcome> => ({ present: bubble('no shortcut'), miss: true }))
+
+  test('no app called 유튜브: the site opens, by rule, without the sentence in the history', async () => {
+    const record = vi.fn()
+    const openUrl = vi.fn()
+    const { presented, orch } = setup({
+      match: matchIntentReal,
+      launchApp: miss,
+      openUrl,
+      learning: {
+        match: () => [],
+        learn: () => null,
+        used: vi.fn(),
+        forget: vi.fn(),
+        candidates: async () => [],
+        record,
+        stats: () => ({ phrases: 0, noAiRate: null })
+      }
+    })
+    await orch.handleTranscript('유튜브 열어줘')
+    expect(openUrl).toHaveBeenCalledWith('https://www.youtube.com')
+    expect(presented).toEqual([bubble('유튜브 열었어요')])
+    expect(record.mock.calls[0][0]).toMatchObject({ text: null, by: 'rule', kind: 'openSite', result: 'ok' })
+  })
+
+  test('the app wins when it is installed', async () => {
+    const openUrl = vi.fn()
+    const { presented, orch } = setup({ match: matchIntentReal, openUrl })
+    await orch.handleTranscript('유튜브 열어줘')
+    expect(openUrl).not.toHaveBeenCalled()
+    expect(presented).toEqual([bubble('launched')])
+  })
+
+  test('a search page from the rules', async () => {
+    const openUrl = vi.fn()
+    const { presented, orch } = setup({ match: matchIntentReal, openUrl })
+    await orch.handleTranscript('유튜브에서 로파이 음악 검색해줘')
+    expect(openUrl).toHaveBeenCalledWith(expect.stringMatching(/^https:\/\/www\.youtube\.com\/results\?search_query=/))
+    expect(presented).toEqual([bubble('유튜브 검색: 로파이 음악 열었어요')])
+  })
+
+  test('not in the table and no project: on to the AI as before', async () => {
+    const interpret = vi.fn(async () => ({ kind: 'unknown' as const }))
+    const { orch } = setup({
+      match: matchIntentReal,
+      launchApp: miss,
+      resolveProject: vi.fn(async () => ({ error: 'no project', miss: true as const })),
+      ai: { interpreter: { interpret }, context: async () => ({ apps: [], projects: [] }) }
+    })
+    await orch.handleTranscript('애플 열어줘')
+    expect(interpret).toHaveBeenCalled()
+  })
+})
+
+describe('calc (stage 3.5-2)', () => {
+  test('a card with the result and a copy button; no AI; recorded without the sum', async () => {
+    const interpret = vi.fn()
+    const record = vi.fn()
+    const copy = vi.fn()
+    const { presented, orch } = setup({
+      match: matchIntentReal,
+      copy,
+      ai: { interpreter: { interpret }, context: async () => ({ apps: [], projects: [] }) },
+      learning: {
+        match: () => [],
+        learn: () => null,
+        used: vi.fn(),
+        forget: vi.fn(),
+        candidates: async () => [],
+        record,
+        stats: () => ({ phrases: 0, noAiRate: null })
+      }
+    })
+    await orch.handleTranscript('16 곱하기 5는?')
+    expect(presented[0]).toMatchObject({
+      kind: 'card',
+      title: '16 × 5 = 80',
+      actions: [{ id: 'copy', label: '복사' }]
+    })
+    await orch.handleAction('copy')
+    expect(copy).toHaveBeenCalledWith('80')
+    expect(interpret).not.toHaveBeenCalled()
+    expect(record).toHaveBeenCalledWith({ text: null, source: 'hotkey', by: 'rule', kind: 'calc', result: 'ok' })
+  })
+
+  test('division by zero', async () => {
+    const { presented, orch } = setup({ match: matchIntentReal })
+    await orch.handleTranscript('7 나누기 0')
+    expect(presented).toEqual([bubble('0으로 나눌 수 없어요')])
+  })
+})
+
+describe('clipboard (stage 3.5-2)', () => {
+  const learning = (record = vi.fn()) => ({
+    match: () => [],
+    learn: () => null,
+    used: vi.fn(),
+    forget: vi.fn(),
+    candidates: async () => [],
+    record,
+    stats: () => ({ phrases: 0, noAiRate: null })
+  })
+
+  test('transform: one call with the instruction and the text, a card to copy from, no text in the history', async () => {
+    const askText = vi.fn(async () => 'Hello')
+    const copy = vi.fn()
+    const record = vi.fn()
+    const { presented, orch } = setup({
+      match: matchIntentReal,
+      clipboard: { read: () => '안녕하세요' },
+      askText,
+      copy,
+      learning: learning(record)
+    })
+    await orch.handleTranscript('복사한 거 영어로')
+    expect(askText).toHaveBeenCalledTimes(1)
+    const [system, user] = askText.mock.calls[0] as unknown as [string, string]
+    expect(system).toContain('복사한 글')
+    expect(user).toBe('지시: 복사한 거 영어로\n\n글:\n안녕하세요')
+    expect(presented).toEqual([
+      {
+        kind: 'card',
+        title: '복사한 글',
+        rows: [{ label: '', value: 'Hello' }],
+        actions: [{ id: 'copy', label: '복사' }],
+        holdMs: 30_000,
+        dismiss: true
+      }
+    ])
+    await orch.handleAction('copy')
+    expect(copy).toHaveBeenCalledWith('Hello')
+    expect(record).toHaveBeenCalledWith({ text: null, source: 'hotkey', by: 'ai', kind: 'clipboard', result: 'ok' })
+  })
+
+  test('empty clipboard: no AI call', async () => {
+    const askText = vi.fn(async () => 'x')
+    const { presented, orch } = setup({ match: matchIntentReal, clipboard: { read: () => '  ' }, askText })
+    await orch.handleTranscript('복사한 거 요약해줘')
+    expect(askText).not.toHaveBeenCalled()
+    expect(presented).toEqual([bubble('복사한 글이 없어요')])
+  })
+
+  test('only the first 4,000 characters are sent, and the card says so', async () => {
+    const askText = vi.fn(async () => '요약')
+    const { presented, orch } = setup({ match: matchIntentReal, clipboard: { read: () => 'a'.repeat(5000) }, askText })
+    await orch.handleTranscript('복사한 거 요약해줘')
+    const user = (askText.mock.calls[0] as unknown as [string, string])[1]
+    expect(user.endsWith('a'.repeat(4000))).toBe(true)
+    expect(user).not.toContain('a'.repeat(4001))
+    expect(presented[0]).toMatchObject({ rows: [{ value: '요약' }, { value: '앞부분만 봤어요' }] })
+  })
+
+  test('the AI gives nothing back; or there is no key', async () => {
+    const a = setup({ match: matchIntentReal, clipboard: { read: () => 'x' }, askText: async () => null })
+    await a.orch.handleTranscript('복사한 거 영어로')
+    expect(a.presented).toEqual([bubble('AI가 답하지 못했어요')])
+    const b = setup({ match: matchIntentReal, clipboard: { read: () => 'x' }, askText: async () => null, noAiKey: () => true })
+    await b.orch.handleTranscript('복사한 거 영어로')
+    expect(b.presented).toEqual([bubble('AI 키가 없어서 이 말은 못 알아들어요 (ANTHROPIC_API_KEY)')])
+  })
+
+  test('show: the first 500 characters, no AI', async () => {
+    const askText = vi.fn()
+    const { presented, orch } = setup({ match: matchIntentReal, clipboard: { read: () => 'b'.repeat(600) }, askText })
+    await orch.handleTranscript('복사한 거 보여줘')
+    expect(askText).not.toHaveBeenCalled()
+    expect(presented[0]).toMatchObject({ kind: 'card', title: '복사한 글', rows: [{ label: '', value: 'b'.repeat(500) + '…' }] })
+  })
+
+  test('speech without the wake word never sends the clipboard', async () => {
+    const askText = vi.fn(async () => 'x')
+    const { orch } = setup({ match: matchIntentReal, clipboard: { read: () => '비밀' }, askText })
+    await orch.handleTranscript('복사한 거 영어로', { ai: false, source: 'wake' })
+    expect(askText).not.toHaveBeenCalled()
+  })
+})

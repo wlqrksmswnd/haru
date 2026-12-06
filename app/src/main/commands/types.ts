@@ -1,5 +1,13 @@
 import type { NewEvent } from '../google/calendar'
 
+/** Where a window goes on its screen (stage 3.5-2). min/front have no place on screen. */
+export type Place = 'left' | 'right' | 'top' | 'bottom' | 'full' | 'min' | 'front'
+/** Which screen: the window's own, or one named ("큰 화면", "노트북 화면", "다른 화면"). */
+export type ScreenWord = 'current' | 'big' | 'laptop' | 'main' | 'other' | 'left' | 'right'
+export type Placement = { app: string; place: Place; screen: ScreenWord }
+export type VolumeOp = 'up' | 'down' | 'set' | 'mute' | 'unmute'
+export type MediaOp = 'playPause' | 'next' | 'previous'
+
 export type Intent =
   | { kind: 'launchApp'; app: string }
   | { kind: 'checkPort'; port: number }
@@ -45,6 +53,24 @@ export type Intent =
   | { kind: 'showMacros' }
   /** "집중 모드 묶음 지워줘" */
   | { kind: 'forgetMacro'; name: string }
+  /** "크롬 왼쪽, VS Code 오른쪽": move, maximize, minimize or bring windows forward */
+  | { kind: 'arrangeWindows'; placements: Placement[] }
+  /** "슬랙 꺼줘": close the app's windows like their X button (the app asks about unsaved work) */
+  | { kind: 'closeApp'; app: string }
+  /** "볼륨 30으로", "소리 줄여", "음소거": the default speaker; up/down are 10 points */
+  | { kind: 'volume'; op: VolumeOp; level?: number }
+  /** "다음 곡", "노래 멈춰": the media keys, heard by whatever player is playing */
+  | { kind: 'media'; op: MediaOp }
+  /** "유튜브 들어가줘", "○○ 검색해줘": a known site or a search page in the browser */
+  | { kind: 'openSite'; url: string; label: string }
+  /** "16 곱하기 5는?": answered on a card, no AI; value null for a division by zero */
+  | { kind: 'calc'; expr: string; value: number | null }
+  /** "복사한 거 보여줘" / "복사한 거 영어로": the copied text, shown or reworked by the AI once */
+  /** "컨테이너 뭐 떠 있어?", "postgres 컨테이너 켜줘/꺼줘" (stopping asks first in safe mode) */
+  | { kind: 'docker'; op: 'list' }
+  | { kind: 'docker'; op: 'start' | 'stop'; name: string }
+  | { kind: 'clipboard'; op: 'show' }
+  | { kind: 'clipboard'; op: 'transform'; instruction: string }
 export type CardRow = { label: string; value: string }
 /**
  * Card buttons: yes/no, `pick:<i>` for the i-th (0-based) choice, and on an AI answer card

@@ -198,3 +198,77 @@ test('English task words (bench ③)', () => {
   expect(matchIntent('test 돌려줘')).toEqual({ kind: 'runTests' })
   expect(matchIntent('latest 열어줘')).toEqual({ kind: 'launchApp', app: 'latest' })
 })
+
+test('windows: arrange and close (stage 3.5-2)', () => {
+  expect(matchIntent('크롬 왼쪽, VS Code 오른쪽')).toEqual({
+    kind: 'arrangeWindows',
+    placements: [
+      { app: '크롬', place: 'left', screen: 'current' },
+      { app: 'VS Code', place: 'right', screen: 'current' }
+    ]
+  })
+  expect(matchIntent('터미널 왼쪽으로')).toEqual({
+    kind: 'arrangeWindows',
+    placements: [{ app: '터미널', place: 'left', screen: 'current' }]
+  })
+  expect(matchIntent('크롬 최대화해줘')).toMatchObject({ kind: 'arrangeWindows' })
+  expect(matchIntent('크롬 앞으로 가져와')).toMatchObject({ kind: 'arrangeWindows' })
+  expect(matchIntent('슬랙 꺼줘')).toEqual({ kind: 'closeApp', app: '슬랙' })
+  expect(matchIntent('크롬 닫아줘')).toEqual({ kind: 'closeApp', app: '크롬' })
+  // unchanged
+  expect(matchIntent('테스트 멈춰')).toEqual({ kind: 'stopTests' })
+  expect(matchIntent('서버 꺼줘')).toEqual({ kind: 'stopServer' })
+  expect(matchIntent('게임 모드 꺼줘')).toEqual({ kind: 'gameMode', on: false })
+  expect(matchIntent('포트 3000 꺼줘')).toEqual({ kind: 'killPort', port: 3000 })
+  expect(matchIntent('크롬 켜줘')).toEqual({ kind: 'launchApp', app: '크롬' })
+  expect(matchIntent('2번')).toEqual({ kind: 'choose', index: 1 })
+  expect(matchIntent('소리 꺼줘')?.kind).not.toBe('closeApp')
+})
+
+test('volume and media keys (stage 3.5-2)', () => {
+  expect(matchIntent('볼륨 좀 올려줘')).toEqual({ kind: 'volume', op: 'up' })
+  expect(matchIntent('소리 줄여')).toEqual({ kind: 'volume', op: 'down' })
+  expect(matchIntent('볼륨 30으로 해줘')).toEqual({ kind: 'volume', op: 'set', level: 30 })
+  expect(matchIntent('음량 삼십 퍼센트')).toEqual({ kind: 'volume', op: 'set', level: 30 })
+  expect(matchIntent('볼륨 50%로')).toEqual({ kind: 'volume', op: 'set', level: 50 })
+  expect(matchIntent('소리 꺼줘')).toEqual({ kind: 'volume', op: 'mute' })
+  expect(matchIntent('음소거')).toEqual({ kind: 'volume', op: 'mute' })
+  expect(matchIntent('음소거 풀어줘')).toEqual({ kind: 'volume', op: 'unmute' })
+  expect(matchIntent('소리 켜줘')).toEqual({ kind: 'volume', op: 'unmute' })
+  expect(matchIntent('다음 곡')).toEqual({ kind: 'media', op: 'next' })
+  expect(matchIntent('이전 노래 틀어줘')).toEqual({ kind: 'media', op: 'previous' })
+  expect(matchIntent('노래 멈춰')).toEqual({ kind: 'media', op: 'playPause' })
+  expect(matchIntent('일시정지')).toEqual({ kind: 'media', op: 'playPause' })
+  expect(matchIntent('음악 다시 틀어줘')).toEqual({ kind: 'media', op: 'playPause' })
+  expect(matchIntent('영상 멈춰줘')).toEqual({ kind: 'media', op: 'playPause' })
+  // unchanged
+  expect(matchIntent('테스트 멈춰')).toEqual({ kind: 'stopTests' })
+  expect(matchIntent('스포티파이 틀어줘')).toBeNull() // the AI: launchApp (eval set)
+  expect(matchIntent('아이유 좋은 날 틀어줘')).toBeNull() // the Spotify plan's, the AI for now
+  expect(matchIntent('볼륨 200으로')).toBeNull() // outside 0..100
+  expect(matchIntent('서버 멈춰')).toEqual({ kind: 'stopServer' })
+})
+
+test('clipboard (stage 3.5-2)', () => {
+  expect(matchIntent('복사한 거 보여줘')).toEqual({ kind: 'clipboard', op: 'show' })
+  expect(matchIntent('클립보드 보여줘')).toEqual({ kind: 'clipboard', op: 'show' })
+  expect(matchIntent('복사한 거 영어로')).toEqual({ kind: 'clipboard', op: 'transform', instruction: '복사한 거 영어로' })
+  expect(matchIntent('클립보드에 있는 거 요약해줘')).toEqual({
+    kind: 'clipboard',
+    op: 'transform',
+    instruction: '클립보드에 있는 거 요약해줘'
+  })
+  expect(matchIntent('복사해줘')?.kind).not.toBe('clipboard')
+  expect(matchIntent('크롬 켜줘')).toEqual({ kind: 'launchApp', app: '크롬' })
+})
+
+test('docker (stage 3.5-2)', () => {
+  expect(matchIntent('컨테이너 뭐 떠 있어?')).toEqual({ kind: 'docker', op: 'list' })
+  expect(matchIntent('도커 컨테이너 보여줘')).toEqual({ kind: 'docker', op: 'list' })
+  expect(matchIntent('도커 목록')).toEqual({ kind: 'docker', op: 'list' })
+  expect(matchIntent('postgres 컨테이너 켜줘')).toEqual({ kind: 'docker', op: 'start', name: 'postgres' })
+  expect(matchIntent('레디스 컨테이너 꺼줘')).toEqual({ kind: 'docker', op: 'stop', name: '레디스' })
+  expect(matchIntent('도커 postgres 컨테이너 멈춰')).toEqual({ kind: 'docker', op: 'stop', name: 'postgres' })
+  expect(matchIntent('서버 꺼줘')).toEqual({ kind: 'stopServer' })
+  expect(matchIntent('도커 켜줘')).toEqual({ kind: 'launchApp', app: '도커' })
+})

@@ -131,11 +131,17 @@ function valueOf(intent: ExecIntent): { slot: SlotKind; value: string | number }
     case 'killPort':
       return { slot: 'port', value: intent.port }
     case 'launchApp':
+    case 'closeApp':
       return { slot: 'app', value: intent.app }
     case 'showClaude':
     case 'addEvent':
     case 'showSchedule':
     case 'showMail':
+    case 'arrangeWindows':
+    case 'volume':
+    case 'media':
+    case 'openSite':
+    case 'docker':
       return null
     default:
       return intent.project ? { slot: 'project', value: intent.project } : null
@@ -172,7 +178,9 @@ export function makeTemplate(text: string, intent: ExecIntent, spokenName?: stri
   const t = stripParticles(normalizePhrase(text))
   if (t === '') return null
   const rule = matchIntent(text)
-  if (rule && rule.kind !== intent.kind) return null
+  // "○○ 꺼줘" reads as closing an app, which falls through when no such window is open: a
+  // phrase learned for it ("블로그 꺼줘" = stop the blog server) is what runs then.
+  if (rule && rule.kind !== intent.kind && rule.kind !== 'closeApp') return null
 
   const v = valueOf(intent)
   let out: Template
@@ -232,6 +240,7 @@ function intentFor(kind: ExecIntent['kind'], value: string | number | undefined)
       return { kind, port }
     }
     case 'launchApp':
+    case 'closeApp':
       return value === undefined || String(value).trim() === ''
         ? null
         : { kind, app: String(value).trim() }

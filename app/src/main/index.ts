@@ -57,7 +57,7 @@ import type { Look } from './overlay'
 import { createOverlayWindow, initialLayout, OverlayMover } from './overlayWindow'
 import { realExec } from './shell'
 import { ActionLog } from './safety/actionLog'
-import { guardExec, guardSpawner } from './safety/guard'
+import { guardExec, guardHostSpawner, guardSpawner } from './safety/guard'
 import {
   DEFAULT_CONFIG,
   DEFAULT_MEMORY,
@@ -69,8 +69,12 @@ import {
   type Config,
   type Memory
 } from './store/jsonStore'
-import { APP_ALIASES, launchAppTool, listShortcutNames } from './tools/apps'
+import { APP_ALIASES, findShortcut, launchAppTool, listShortcutNames } from './tools/apps'
+import { createWindowTools, toDisplays, type Win } from './tools/windows'
+import { createDockerTools } from './tools/docker'
 import { DevServerManager, realSpawner } from './tools/devServer'
+import { DesktopHost, realHostSpawner } from './tools/desktopHost'
+import { HOST_SCRIPT } from './tools/desktopNative'
 import { checkPortTool, killPortTool, type PortContext } from './tools/ports'
 import { TaskRunner } from './tools/taskRunner'
 import { openProjectTool } from './tools/vscode'
@@ -100,6 +104,8 @@ let overlay: BrowserWindow | null = null
 let tray: Tray | null = null
 let servers: DevServerManager | null = null
 let tasks: TaskRunner | null = null
+/** The resident PowerShell helper for windows, keys and volume (stage 3.5-2). */
+let desktopHost: DesktopHost | null = null
 let voice: VoiceClient | null = null
 let orchestrator: Orchestrator | null = null
 let notifyServer: NotifyServer | null = null
@@ -146,6 +152,24 @@ const listenLoopback: Listen = (handler) =>
 
 /** Walking the Start Menu on every AI call is slow; shortcuts rarely change. */
 const SHORTCUT_NAMES_TTL_MS = 60_000
+/** The desktop helper starts this long after the voice is ready (both load at start-up). */
+const HOST_START_DELAY_MS = 5_000
+/** Open windows, front first, for the window tools (get-windows, no PowerShell). */
+async function listWindows(): Promise<Win[]> {
+  const { openWindows } = await import('get-windows')
+  const list = await openWindows()
+  return list.map((w) => {
+    const full = 'path' in w.owner && w.owner.path ? w.owner.path : ''
+    return {
+      hwnd: w.id,
+      pid: w.owner.processId,
+      exe: full ? path.parse(full).name : w.owner.name,
+      title: w.title,
+      bounds: { ...w.bounds }
+    }
+  })
+}
+
 /** Most used first; names used equally keep their order. */
 function byUse(names: string[], uses: Map<string, number>): string[] {
   return names
@@ -523,6 +547,17 @@ function start(): void {
   const actionLog = new ActionLog(path.join(app.getPath('userData'), 'actions.jsonl'))
   const exec = guardExec(realExec, actionLog, 'haru')
   const spawner = guardSpawner(realSpawner, actionLog, 'haru')
+  // Written each start so an update of the helper's code takes effect; run with -File.
+  const hostScript = path.join(app.getPath('userData'), 'desktop-host.ps1')
+  try {
+    fs.writeFileSync(hostScript, HOST_SCRIPT, 'utf8')
+  } catch (e) {
+    console.error('[haru] desktop helper script not written:', e)
+  }
+  const host = new DesktopHost(guardHostSpawner(realHostSpawner, actionLog, 'haru'), {
+    scriptPath: hostScript
+  })
+  desktopHost = host
   // SDK default credentials (ANTHROPIC_API_KEY, or an `ant auth login` profile). Never stored
   // by Haru. A constructor that finds no key throws, which the interpreter reports as noKey.
   const interpreter = createClaudeInterpreter(() => new Anthropic())
@@ -633,6 +668,25 @@ function start(): void {
     (lines) => summarizeFailure(askText, lines)
   )
   tasks = taskRunner
+  // Windows, volume, media keys (stage 3.5-2): Haru's own windows and processes are left alone
+  const desktop = createWindowTools({
+    host,
+    listWindows,
+    displays: () =>
+      toDisplays(
+        screen.getAllDisplays(),
+        (r) => screen.dipToScreenRect(null, r),
+        screen.getPrimaryDisplay().id
+      ),
+    findShortcut: (name) =>
+      findShortcut(name, config.get().shortcutDirs, memory.get().appAliases[normalizeAlias(name)]),
+    selfPids: () => [
+      process.pid,
+      ...app.getAppMetrics().map((m) => m.pid),
+      ...(host.pid() !== null ? [host.pid() as number] : []),
+      ...devServers.ownedPids().keys()
+    ]
+  })
   const orch = new Orchestrator({
     match: matchIntent,
     launchApp: (name) =>
@@ -686,6 +740,11 @@ function start(): void {
     openUrl: openWebUrl,
     showClaude: () => showClaudeTool(exec),
     google: google.tools,
+    desktop,
+    docker: createDockerTools(exec, { safeMode: () => config.get().safeMode }),
+    clipboard: { read: () => clipboard.readText() },
+    askText,
+    noAiKey: () => noKey,
     games: {
       mark: markGame,
       mode: (on) => {
@@ -708,6 +767,10 @@ function start(): void {
     switch (e.type) {
       case 'ready':
         console.log(`[haru] voice ready (${e.device})`)
+        // Its C# compiles in about a second: started ahead so the first window command is quick
+        setTimeout(() => {
+          if (!quitting) host.start()
+        }, HOST_START_DELAY_MS)
         if (announceReady) {
           announceReady = false
           notify(bubble('다시 듣고 있어요'))
@@ -877,6 +940,7 @@ app.on('before-quit', (e) => {
   void stopped.finally(() => {
     clearTimeout(timer)
     voice?.dispose()
+    desktopHost?.dispose()
     void notifyServer?.close()
     cleanup = 'done'
     app.quit()

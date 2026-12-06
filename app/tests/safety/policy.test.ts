@@ -106,3 +106,10 @@ describe('askOrRun', () => {
     expect(await askOrRun('send', false, prompt, async () => out)).toBe(out)
   })
 })
+
+test('docker: stopping or removing asks, listing and starting are reads', () => {
+  for (const a of [['stop', 'x'], ['kill', 'x'], ['rm', 'x'], ['restart', 'x'], ['rmi', 'x']])
+    expect(classifyCommand('docker', a).class).toBe('ask')
+  expect(classifyCommand('docker', ['ps']).class).toBe('read')
+  expect(classifyCommand('docker', ['start', 'x']).class).toBe('read')
+})

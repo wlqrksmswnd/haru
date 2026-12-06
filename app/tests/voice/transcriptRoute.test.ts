@@ -145,3 +145,20 @@ test('wake without wake word: game phrases are ignored (a video must not mark th
   expect(routeTranscript('게임 모드 켜줘', 'wake')).toMatchObject({ kind: 'ignore' })
   expect(routeTranscript('하루야 이것도 게임이야', 'wake')).toMatchObject({ kind: 'handle', text: '이것도 게임이야' })
 })
+
+test('wake without wake word: closing an app is not taken (video speech)', () => {
+  expect(routeTranscript('슬랙 꺼줘', 'wake').kind).toBe('ignore')
+  expect(routeTranscript('하루야 슬랙 꺼줘', 'wake')).toEqual({ kind: 'handle', text: '슬랙 꺼줘', ai: true })
+  // windows can be put back: taken like other commands
+  expect(routeTranscript('크롬 왼쪽으로', 'wake').kind).toBe('handle')
+})
+
+test('wake without wake word: arithmetic is not answered (a video saying "2 더하기 2")', () => {
+  expect(routeTranscript('2 더하기 2', 'wake').kind).toBe('ignore')
+  expect(routeTranscript('하루야 2 더하기 2', 'wake')).toEqual({ kind: 'handle', text: '2 더하기 2', ai: true })
+})
+
+test('wake without wake word: the clipboard is not sent anywhere', () => {
+  expect(routeTranscript('복사한 거 영어로', 'wake').kind).toBe('ignore')
+  expect(routeTranscript('복사한 거 보여줘', 'wake').kind).toBe('ignore')
+})
