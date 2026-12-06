@@ -1,3 +1,4 @@
+import type { HostRows } from './fileSearch'
 import { spawn } from 'node:child_process'
 import readline from 'node:readline'
 
@@ -15,9 +16,11 @@ export type HostRequest =
   | { op: 'setVolume'; level: number }
   | { op: 'mute'; on: boolean }
   | { op: 'lnkTarget'; path: string }
+  /** Windows Search SQL, built by tools/fileSearch.ts searchSql */
+  | { op: 'search'; sql: string }
 
 export type HostReply =
-  | { ok: true; level?: number; muted?: boolean; target?: string }
+  | { ok: true; level?: number; muted?: boolean; target?: string; rows?: HostRows }
   | { ok: false; error: string }
 
 /** A child with stdin: the dev-server Spawner has none (it only reads output). */

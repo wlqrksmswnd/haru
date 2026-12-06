@@ -67,7 +67,7 @@ function tool(
   }
 }
 
-/** `bundles`: window/media/web/docker tools for this sentence (toolBundles.bundlesFor). */
+/** `bundles`: window/media/web/docker/file tools for this sentence (toolBundles.bundlesFor). */
 export function buildTools(
   input: AiContext,
   model: string = MODEL,
@@ -164,7 +164,7 @@ export function systemPrompt(): string {
     '8) 일정을 넣으라는 말이면 addEvent를 쓴다. 날짜는 메시지 첫 줄의 오늘 날짜를 기준으로 계산한다.',
     '9) 메시지 앞에 "(사용자가 기억해 달라고 한 것)"이 있으면 그 내용과 맞게 고른다(예: 별명, 어떤 프로젝트를 말하는지).',
     '10) "하루"는 네 이름이지만, 목록에 같은 소리의 프로젝트·앱(예: Haru)이 있으면 "하루 열어줘"·"하루 서버 켜줘"의 하루는 그 이름이다. 영어 이름을 한글로 읽은 말(예: 패스믹스 → Path Mix)도 같은 이름으로 본다.',
-    '11) 창·앱 끄기·볼륨·미디어·사이트·도커 도구는 말과 관련 있을 때만 주어진다. 그 도구의 app·name에는 사용자가 말한 이름을 그대로 넣는다.'
+    '11) 창·앱 끄기·볼륨·미디어·사이트·도커·파일 도구는 말과 관련 있을 때만 주어진다. 그 도구의 app·name에는 사용자가 말한 이름을 그대로 넣는다.'
   ].join('\n')
 }
 

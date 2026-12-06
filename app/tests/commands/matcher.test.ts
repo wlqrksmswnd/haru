@@ -272,3 +272,23 @@ test('docker (stage 3.5-2)', () => {
   expect(matchIntent('서버 꺼줘')).toEqual({ kind: 'stopServer' })
   expect(matchIntent('도커 켜줘')).toEqual({ kind: 'launchApp', app: '도커' })
 })
+
+test('files (stage 3.5-3)', () => {
+  expect(matchIntent('도쿄 여행 메모 찾아줘')).toEqual({
+    kind: 'findFiles',
+    query: { words: ['도쿄', '여행', '메모'], kind: 'any' }
+  })
+  expect(matchIntent('사진 찾아줘')).toEqual({ kind: 'findFiles', query: { words: [], kind: 'picture' } })
+  expect(matchIntent('다운로드 폴더 열어줘')).toEqual({ kind: 'openFolder', folder: 'downloads', name: '다운로드' })
+  expect(matchIntent('다운로드 열어줘')).toEqual({ kind: 'openFolder', folder: 'downloads', name: '다운로드' })
+  expect(matchIntent('Haru 폴더 열어줘')).toEqual({ kind: 'openFolder', folder: null, name: 'Haru' })
+  expect(matchIntent('최근 파일 보여줘')).toEqual({ kind: 'recentFiles' })
+  // unchanged
+  expect(matchIntent('포트 3000 찾아줘')).toEqual({ kind: 'checkPort', port: 3000 })
+  expect(matchIntent('유튜브에서 고양이 찾아줘')).toMatchObject({ kind: 'openSite', label: '유튜브 검색: 고양이' })
+  expect(matchIntent('Haru 열어줘')).toEqual({ kind: 'launchApp', app: 'Haru' })
+  expect(matchIntent('사진 열어줘')).toEqual({ kind: 'launchApp', app: '사진' })
+  expect(matchIntent('크롬 켜줘')).toEqual({ kind: 'launchApp', app: '크롬' })
+  expect(matchIntent('오늘 일정 알려줘')).toEqual({ kind: 'showSchedule', day: 'today' })
+  expect(matchIntent('블로그 서버 켜줘')).toEqual({ kind: 'startServer', project: '블로그' })
+})

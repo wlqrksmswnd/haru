@@ -174,6 +174,7 @@ Add-Type -TypeDefinition @'
 '@
 [HaruNative]::Init()
 $shell = $null
+$search = $null
 while ($true) {
   $line = [Console]::In.ReadLine()
   if ($line -eq $null) { break }
@@ -195,6 +196,29 @@ while ($true) {
         if ($shell -eq $null) { $shell = New-Object -ComObject WScript.Shell }
         $out.target = [string]$shell.CreateShortcut([string]$r.path).TargetPath
       }
+      'search' {
+        if ($search -eq $null) {
+          $c = New-Object -ComObject ADODB.Connection
+          try { $c.Open("Provider=Search.CollatorDSO;Extended Properties='Application=Windows';") } catch { throw 'no index' }
+          $search = $c
+        }
+        $rs = New-Object -ComObject ADODB.Recordset
+        try { $rs.Open([string]$r.sql, $search) } catch { throw 'no index' }
+        $rows = New-Object System.Collections.ArrayList
+        while (-not $rs.EOF) {
+          $m = $rs.Fields.Item('System.DateModified').Value
+          $k = $rs.Fields.Item('System.Kind').Value
+          [void]$rows.Add(@{
+            path = ([string]$rs.Fields.Item('System.ItemUrl').Value -replace '^file:', '' -replace '/', [string][char]92)
+            name = [string]$rs.Fields.Item('System.ItemNameDisplay').Value
+            modified = $(if ($m -ne $null -and $m -isnot [DBNull]) { ([datetime]$m).ToUniversalTime().ToString('o') } else { '' })
+            kind = $(if ($k -ne $null -and $k -isnot [DBNull]) { (@($k) -join ',') } else { '' })
+          })
+          $rs.MoveNext()
+        }
+        $rs.Close()
+        $out.rows = $rows.ToArray()
+      }
       default { throw 'unknown op' }
     }
   } catch {
@@ -202,7 +226,7 @@ while ($true) {
     if ($e.InnerException -ne $null) { $e = $e.InnerException }
     $out = @{ id = $id; ok = $false; error = [string]$e.Message }
   }
-  [Console]::Out.WriteLine((ConvertTo-Json $out -Compress))
+  [Console]::Out.WriteLine((ConvertTo-Json $out -Compress -Depth 4))
   [Console]::Out.Flush()
 }
 `

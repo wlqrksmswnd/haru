@@ -138,6 +138,16 @@ export const CASES: Case[] = [
   { text: '애플 홈페이지 열어줘', expect: { do: 'openSite', host: 'apple.com' }, layer: 'ai' },
   { text: '레디스 좀 꺼 줘 도커에 있는 거', expect: { do: 'docker', op: 'stop', name: 'redis' }, layer: 'ai' },
 
+  // ── 파일 (3.5단계 3번)
+  { text: '도쿄 여행 메모 찾아줘', expect: { do: 'findFiles', words: '도쿄 여행 메모', kind: 'any' }, layer: 'rule' },
+  { text: '계약서 들어간 문서 찾아줘', expect: { do: 'findFiles', words: '계약서', kind: 'document' }, layer: 'rule' },
+  { text: '다운로드 폴더 열어줘', expect: { do: 'openFolder', folder: 'downloads', name: '다운로드' }, layer: 'rule' },
+  { text: 'Haru 폴더 열어줘', expect: { do: 'openFolder', folder: null, name: 'Haru' }, layer: 'rule' },
+  { text: '최근 파일 보여줘', expect: { do: 'recentFiles' }, layer: 'rule' },
+  { text: '작년에 쓴 제주도 여행 계획 파일 어디 있지', expect: { do: 'findFiles', words: '제주도 여행 계획' }, layer: 'ai' },
+  { text: '내려받은 거 모아 둔 데 열어줘', expect: { do: 'openFolder', folder: 'downloads' }, layer: 'ai' },
+  { text: '찾아줘', expect: { do: 'nothing' }, layer: 'ai' },
+
   // ── 질문 (AI 답)
   { text: '리액트 최신 버전 알려줘', expect: { do: 'answer' }, layer: 'ai' },
   { text: 'git에서 마지막 커밋 취소하는 명령어 뭐야', expect: { do: 'answer' }, layer: 'ai' },
