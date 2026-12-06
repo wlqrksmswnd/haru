@@ -32,7 +32,7 @@ class PartialReader:
 
     def feed(self, frame: np.ndarray) -> Optional[str]:
         rec, s = self._rec, self._stream
-        rec.accept_waveform(SAMPLE_RATE, frame)
+        s.accept_waveform(SAMPLE_RATE, frame)
         text = ""
         while rec.is_ready(s):
             rec.decode_stream(s)

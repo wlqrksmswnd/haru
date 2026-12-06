@@ -22,10 +22,13 @@ class FakeRec:
 
     def create_stream(self):
         self.streams += 1
-        return object()
+        rec = self
 
-    def accept_waveform(self, rate, samples):
-        self.ready = True
+        class Stream:  # sherpa처럼 소리는 스트림이 받는다
+            def accept_waveform(self, rate, samples):
+                rec.ready = True
+
+        return Stream()
 
     def is_ready(self, s):
         r, self.ready = self.ready, False
