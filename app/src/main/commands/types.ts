@@ -1,4 +1,6 @@
 import type { NewEvent } from '../google/calendar'
+import type { FileQuery } from '../tools/fileSearch'
+import type { KnownFolder } from './fileParse'
 
 /** Where a window goes on its screen (stage 3.5-2). min/front have no place on screen. */
 export type Place = 'left' | 'right' | 'top' | 'bottom' | 'full' | 'min' | 'front'
@@ -71,6 +73,12 @@ export type Intent =
   | { kind: 'docker'; op: 'start' | 'stop'; name: string }
   | { kind: 'clipboard'; op: 'show' }
   | { kind: 'clipboard'; op: 'transform'; instruction: string }
+  /** "도쿄 여행 메모 찾아줘": Windows Search's index, by name and content (stage 3.5-3) */
+  | { kind: 'findFiles'; query: FileQuery }
+  /** "다운로드 폴더 열어줘" (folder: a known folder) or "Haru 폴더 열어줘" (folder null: a project's) */
+  | { kind: 'openFolder'; folder: KnownFolder | null; name: string }
+  /** "최근 파일 보여줘": the files Windows lists as recently used */
+  | { kind: 'recentFiles' }
 export type CardRow = { label: string; value: string }
 /**
  * Card buttons: yes/no, `pick:<i>` for the i-th (0-based) choice, and on an AI answer card

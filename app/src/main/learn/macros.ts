@@ -74,6 +74,12 @@ export function stepLabel(i: ExecIntent): string {
         : { up: '볼륨 올리기', down: '볼륨 내리기', mute: '음소거', unmute: '음소거 풀기' }[i.op]
     case 'openSite':
       return `${i.label} 열기`
+    case 'findFiles':
+      return i.query.words.length > 0 ? `'${i.query.words.join(' ')}' 파일 찾기` : '파일 찾기'
+    case 'openFolder':
+      return `${i.name} 폴더 열기`
+    case 'recentFiles':
+      return '최근 파일 보기'
     case 'docker':
       return i.op === 'list' ? '컨테이너 보기' : `${i.name} 컨테이너 ${i.op === 'start' ? '켜기' : '끄기'}`
     case 'media':

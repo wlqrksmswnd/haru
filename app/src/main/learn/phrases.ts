@@ -142,6 +142,9 @@ function valueOf(intent: ExecIntent): { slot: SlotKind; value: string | number }
     case 'media':
     case 'openSite':
     case 'docker':
+    case 'findFiles':
+    case 'openFolder':
+    case 'recentFiles':
       return null
     default:
       return intent.project ? { slot: 'project', value: intent.project } : null

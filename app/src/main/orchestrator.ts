@@ -1380,6 +1380,10 @@ export class Orchestrator {
         if (!k) return { present: bubble('Docker가 없거나 꺼져 있어요') }
         return intent.op === 'list' ? k.list() : intent.op === 'start' ? k.start(intent.name) : k.stop(intent.name)
       }
+      case 'findFiles':
+      case 'openFolder':
+      case 'recentFiles':
+        return { present: bubble('파일을 다룰 수 없어요') }
       case 'openSite':
         if (!isWebUrl(intent.url)) return { present: bubble('열 수 없는 주소예요') }
         d.openUrl(intent.url)
