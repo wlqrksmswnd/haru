@@ -344,3 +344,10 @@ test('Google Tasks (stage 3.5-4)', () => {
   expect(matchIntent('할 일 보여줘')).toEqual({ kind: 'showTasks' })
   expect(matchIntent('내일 3시 회의 일정 추가해줘')).toMatchObject({ kind: 'addEvent' })
 })
+
+test('"…마다" the rules cannot read as a routine is no question now: the AI reads it (stage 3.5-4)', () => {
+  expect(matchIntent('매주 월요일 아침마다 메일 확인해줘')).toBeNull()
+  expect(matchIntent('아침마다 일정 알려줘')).toBeNull()
+  expect(matchIntent('메일 온 거 있어?')).toEqual({ kind: 'showMail' })
+  expect(matchIntent('오늘 일정 알려줘')).toEqual({ kind: 'showSchedule', day: 'today' })
+})

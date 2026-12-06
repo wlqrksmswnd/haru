@@ -2,7 +2,7 @@ import Anthropic from '@anthropic-ai/sdk'
 import type { AiContext, AiResult, AiSource, AiUsage, ExecIntent, Interpreter } from './types'
 import { HAIKU, SONNET, costOf } from './models'
 import { relevantRules } from '../learn/rules'
-import { bundleIntent, bundlesFor, bundleTools, type Bundle } from './toolBundles'
+import { bundleIntent, bundlesFor, bundleTools, nowText, type Bundle } from './toolBundles'
 
 export const MODEL = HAIKU
 /** web_search_20260209 is not listed for Haiku 5.5; the basic version is. Checked live in Task 5. */
@@ -164,7 +164,8 @@ export function systemPrompt(): string {
     '8) 일정을 넣으라는 말이면 addEvent를 쓴다. 날짜는 메시지 첫 줄의 오늘 날짜를 기준으로 계산한다.',
     '9) 메시지 앞에 "(사용자가 기억해 달라고 한 것)"이 있으면 그 내용과 맞게 고른다(예: 별명, 어떤 프로젝트를 말하는지).',
     '10) "하루"는 네 이름이지만, 목록에 같은 소리의 프로젝트·앱(예: Haru)이 있으면 "하루 열어줘"·"하루 서버 켜줘"의 하루는 그 이름이다. 영어 이름을 한글로 읽은 말(예: 패스믹스 → Path Mix)도 같은 이름으로 본다.',
-    '11) 창·앱 끄기·볼륨·미디어·사이트·도커·파일 도구는 말과 관련 있을 때만 주어진다. 그 도구의 app·name에는 사용자가 말한 이름을 그대로 넣는다.'
+    '11) 창·앱 끄기·볼륨·미디어·사이트·도커·파일·알림·지켜보기·루틴·일정 고치기·할 일 도구는 말과 관련 있을 때만 주어진다. 그 도구의 app·name에는 사용자가 말한 이름을 그대로 넣는다.',
+    '12) 알림·루틴의 시각은 메시지 첫 줄의 지금 시각을 기준으로 한다. "10분 뒤에 서버 켜줘"처럼 나중에 명령을 하라는 말은 하루가 못 하니 모르겠음으로 답한다.'
   ].join('\n')
 }
 
@@ -193,7 +194,7 @@ function spoken(input: Record<string, unknown>): { spokenName?: string } {
 function toIntent(block: Anthropic.Messages.ToolUseBlock, ctx: AiContext): AiResult {
   const input = (block.input ?? {}) as Record<string, unknown>
   const unknown: AiResult = { kind: 'unknown' }
-  const bundled = bundleIntent(block.name, input)
+  const bundled = bundleIntent(block.name, input, new Date(ctx.now ?? Date.now()))
   if (bundled) return bundled
   switch (block.name) {
     case 'launchApp': {
@@ -304,7 +305,8 @@ export function createClaudeInterpreter(make: () => Pick<Anthropic, 'messages'>)
       }
       const model = opts.model ?? MODEL
       const big = model !== MODEL
-      const tools = buildTools(ctx, model, bundlesFor(text))
+      const bundles = bundlesFor(text, ctx.google !== undefined)
+      const tools = buildTools(ctx, model, bundles)
       // The breakpoint on the system block caches tools + system (they render first). 1h, not 5m:
       // spoken commands are often more than five minutes apart.
       // Sonnet only on escalation, which is rare: a 1h write (2x) would cost more than the call.
@@ -323,7 +325,13 @@ export function createClaudeInterpreter(make: () => Pick<Anthropic, 'messages'>)
         rules.length > 0
           ? `(사용자가 기억해 달라고 한 것)\n${rules.map((r) => `- ${r}`).join('\n')}\n\n`
           : ''
-      const content = remembered + (ctx.google ? `(오늘: ${ctx.google.today})\n${text}` : text)
+      // Reminders and routines need the time; events only the day
+      const stamp = bundles.includes('watch')
+        ? `(지금: ${nowText(new Date(ctx.now ?? Date.now()))})\n`
+        : ctx.google
+          ? `(오늘: ${ctx.google.today})\n`
+          : ''
+      const content = remembered + stamp + text
       const messages: Anthropic.MessageParam[] = [{ role: 'user', content }]
       const started = Date.now()
       const usage: AiUsage = {

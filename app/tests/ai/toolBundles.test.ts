@@ -54,7 +54,8 @@ describe('buildTools with bundles', () => {
   })
 
   test('the system prompt says when these tools are given', () => {
-    expect(systemPrompt()).toContain('11) 창·앱 끄기·볼륨·미디어·사이트·도커·파일 도구는 말과 관련 있을 때만 주어진다.')
+    expect(systemPrompt()).toContain('11) 창·앱 끄기·볼륨·미디어·사이트·도커·파일·알림·지켜보기·루틴·일정 고치기·할 일 도구는 말과 관련 있을 때만 주어진다.')
+    expect(systemPrompt()).toContain('12) 알림·루틴의 시각은 메시지 첫 줄의 지금 시각을 기준으로 한다.')
   })
 })
 
@@ -137,5 +138,99 @@ describe('file bundle (stage 3.5-3)', () => {
     })
     expect(bundleIntent('openFolder', { folder: 'system32', name: 'x' })).toEqual({ kind: 'unknown' })
     expect(bundleIntent('recentFiles', {})).toEqual({ kind: 'intent', intent: { kind: 'recentFiles' } })
+  })
+})
+
+describe('watch and gcal bundles (stage 3.5-4)', () => {
+  const now = new Date(2026, 11, 7, 10, 0)
+  const at = (h: number, m: number, d = 7) => new Date(2026, 11, d, h, m).getTime()
+
+  test('sent only for their words; gcal only with Google', () => {
+    expect(bundlesFor('세탁기 다 돌면 알려줘')).toContain('watch')
+    expect(bundlesFor('크롬 켜줘')).toEqual([])
+    expect(bundlesFor('치과 약속 하루 미뤄줘')).not.toContain('gcal')
+    expect(bundlesFor('치과 약속 하루 미뤄줘', true)).toContain('gcal')
+    expect(names(buildTools(ctx, undefined, ['watch']))).toEqual(expect.arrayContaining(['setReminder', 'watch', 'defineRoutine']))
+    expect(names(buildTools(ctx, undefined, ['gcal']))).toEqual(expect.arrayContaining(['moveEvent', 'deleteEvent', 'addTask', 'showTasks']))
+  })
+
+  test('setReminder: minutes from now, or a time within a week', () => {
+    expect(bundleIntent('setReminder', { minutesFromNow: 15, at: '', label: '빨래' }, now)).toEqual({
+      kind: 'intent',
+      intent: { kind: 'setReminder', at: at(10, 15), label: '빨래' }
+    })
+    expect(bundleIntent('setReminder', { minutesFromNow: -1, at: '2026-12-07 15:00', label: '' }, now)).toEqual({
+      kind: 'intent',
+      intent: { kind: 'setReminder', at: at(15, 0), label: '' }
+    })
+    for (const bad of [
+      { minutesFromNow: -1, at: '', label: '' },
+      { minutesFromNow: 0, at: '', label: '' },
+      { minutesFromNow: 8 * 24 * 60, at: '', label: '' },
+      { minutesFromNow: -1, at: '2026-12-07 09:00', label: '' },
+      { minutesFromNow: -1, at: '2026-12-20 09:00', label: '' },
+      { minutesFromNow: -1, at: '내일 아침', label: '' }
+    ])
+      expect(bundleIntent('setReminder', bad, now)).toEqual({ kind: 'unknown' })
+  })
+
+  test('watch: a known kind; a text watch needs the text', () => {
+    expect(bundleIntent('watch', { kind: 'text', text: '품절 해제' }, now)).toEqual({
+      kind: 'intent',
+      intent: { kind: 'watch', spec: { kind: 'text', text: '품절 해제' } }
+    })
+    expect(bundleIntent('watch', { kind: 'windowClosed', text: '' }, now)).toEqual({
+      kind: 'intent',
+      intent: { kind: 'watch', spec: { kind: 'windowClosed', reason: 'task' } }
+    })
+    expect(bundleIntent('watch', { kind: 'download', text: '' }, now)).toMatchObject({ intent: { spec: { kind: 'download' } } })
+    expect(bundleIntent('watch', { kind: 'text', text: '' }, now)).toEqual({ kind: 'unknown' })
+    expect(bundleIntent('watch', { kind: 'x', text: '' }, now)).toEqual({ kind: 'unknown' })
+  })
+
+  test('defineRoutine: days and time checked, the command kept as a step', () => {
+    expect(bundleIntent('defineRoutine', { days: [1, 2, 3, 4, 5], time: '08:00', command: '일정 요약해줘' }, now)).toEqual({
+      kind: 'routine',
+      days: [1, 2, 3, 4, 5],
+      time: '08:00',
+      steps: ['일정 요약해줘']
+    })
+    for (const bad of [
+      { days: [7], time: '08:00', command: 'x' },
+      { days: [1, 1], time: '08:00', command: 'x' },
+      { days: [], time: '08:00', command: 'x' },
+      { days: [1], time: '8시', command: 'x' },
+      { days: [1], time: '08:00', command: '' }
+    ])
+      expect(bundleIntent('defineRoutine', bad, now)).toEqual({ kind: 'unknown' })
+  })
+
+  test('gcal: words needed; a move needs a date or a time', () => {
+    expect(bundleIntent('moveEvent', { words: ['치과'], date: '2026-12-09', time: '' }, now)).toEqual({
+      kind: 'intent',
+      intent: { kind: 'moveEvent', words: ['치과'], date: '2026-12-09', time: null }
+    })
+    expect(bundleIntent('moveEvent', { words: [], date: '2026-12-09', time: '' }, now)).toEqual({ kind: 'unknown' })
+    expect(bundleIntent('moveEvent', { words: ['치과'], date: '', time: '' }, now)).toEqual({ kind: 'unknown' })
+    expect(bundleIntent('moveEvent', { words: ['치과'], date: '', time: '25:00' }, now)).toEqual({ kind: 'unknown' })
+    expect(bundleIntent('deleteEvent', { words: ['치과'] }, now)).toEqual({ kind: 'intent', intent: { kind: 'deleteEvent', words: ['치과'] } })
+    expect(bundleIntent('addTask', { title: '우유 사기' }, now)).toEqual({ kind: 'intent', intent: { kind: 'addTask', title: '우유 사기' } })
+    expect(bundleIntent('addTask', { title: ' ' }, now)).toEqual({ kind: 'unknown' })
+    expect(bundleIntent('showTasks', {}, now)).toEqual({ kind: 'intent', intent: { kind: 'showTasks' } })
+  })
+
+  test('the message starts with the time now when the watch bundle is sent', async () => {
+    const bodies: { messages: { content: string }[] }[] = []
+    const client = {
+      messages: {
+        create: async (body: { messages: { content: string }[] }) => {
+          bodies.push(body)
+          return msg([{ type: 'text', text: '모르겠음' }])
+        }
+      }
+    } as unknown as Pick<Anthropic, 'messages'>
+    const ai = createClaudeInterpreter(() => client)
+    await ai.interpret('세탁기 40분 걸리니까 끝날 때쯤 알려줘', { ...ctx, now: now.getTime() })
+    expect(JSON.stringify(bodies[0].messages)).toContain('(지금: 2026-12-07 10:00 월요일)')
   })
 })

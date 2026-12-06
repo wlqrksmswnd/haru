@@ -405,9 +405,11 @@ test('unknown rule goes to AI and runs its intent', async () => {
     { killPort }
   )
   await orch.handleTranscript('8081에 있는 거 꺼줘')
+  // now: reminders made by the AI count from when the sentence was said (stage 3.5-4)
   expect(interpret).toHaveBeenCalledWith('8081에 있는 거 꺼줘', {
     apps: ['Discord', 'Google Chrome'],
-    projects: ['blog']
+    projects: ['blog'],
+    now: 0
   })
   expect(context).toHaveBeenCalled()
   expect(killPort).toHaveBeenCalledWith(8081)
@@ -2841,4 +2843,16 @@ describe('watching (stage 3.5-4)', () => {
     await orch.handleAction('watch:3')
     expect(watchers.act).toHaveBeenCalledWith(3)
   })
+})
+
+test('an AI routine shows the routine card (stage 3.5-4)', async () => {
+  const add = vi.fn(() => ({}) as never)
+  const { orch, presented } = aiSetup([{ kind: 'routine', days: [1], time: '08:30', steps: ['메일 온 거 있어?'] }], {
+    match: (t) => matchIntentReal(t),
+    routines: { add, list: vi.fn(() => []), remove: vi.fn(), due: vi.fn(() => []) }
+  })
+  await orch.handleTranscript('매주 월요일 아침마다 메일 확인해줘')
+  expect(presented.at(-1)).toMatchObject({ kind: 'card', title: '월요일 08:30마다 이렇게 할까요?' })
+  await orch.handleAction('yes')
+  expect(add).toHaveBeenCalledWith(expect.objectContaining({ days: [1], time: '08:30' }))
 })

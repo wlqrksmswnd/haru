@@ -753,6 +753,9 @@ export class Orchestrator {
       case 'answer':
         this.log(u, 'ai', 'question')
         return this.showAnswer(r)
+      case 'routine':
+        this.log(u, 'ai', 'asked')
+        return this.defineRoutine({ kind: 'defineRoutine', days: r.days, time: r.time, steps: r.steps }, true, u.source)
       case 'unknown':
         return unknown()
       case 'error':
@@ -775,9 +778,8 @@ export class Orchestrator {
     ctx: AiContext,
     model?: string
   ): Promise<AiResult> {
-    const r = model
-      ? await ai.interpreter.interpret(text, ctx, { model })
-      : await ai.interpreter.interpret(text, ctx)
+    const at = { ...ctx, now: this.now() }
+    const r = model ? await ai.interpreter.interpret(text, at, { model }) : await ai.interpreter.interpret(text, at)
     if (r.usage) (u.ai ??= []).push({ model: r.usage.model, ms: r.usage.ms, usd: r.usage.usd })
     if (model) console.log('[haru] escalated to', model, r.kind)
     return r

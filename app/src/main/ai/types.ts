@@ -36,6 +36,8 @@ export type AiContext = {
   google?: { today: string }
   /** "기억해" rules, newest first, in the user's own words; the interpreter sends the relevant ones. */
   rules?: string[]
+  /** When the sentence was said (ms): reminders count from it. Set by the orchestrator. */
+  now?: number
 }
 
 export type AiSource = { host: string; url: string }
@@ -59,6 +61,8 @@ type AiResultKind =
   /** spokenName: the name as the user said it ("디코"), the raw material for an alias. */
   /** unsure: the project was picked from its description, not its name → ask first. */
   | { kind: 'intent'; intent: ExecIntent; spokenName?: string; unsure?: true }
+  /** "평일 8시마다 메일 확인해줘": a routine to make (its card asks first). */
+  | { kind: 'routine'; days: number[]; time: string; steps: string[] }
   | {
       kind: 'answer'
       title: string

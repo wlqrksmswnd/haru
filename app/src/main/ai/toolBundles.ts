@@ -9,18 +9,22 @@ import type { AiResult } from './types'
  * sentence has a word that may need them, so the usual request stays the size it was. Tools are
  * part of the cached prefix: each combination of bundles has its own cache entry.
  */
-export type Bundle = 'window' | 'media' | 'web' | 'docker' | 'file'
+export type Bundle = 'window' | 'media' | 'web' | 'docker' | 'file' | 'watch' | 'gcal'
 
 const WORDS: [Bundle, RegExp][] = [
   ['window', /창|화면|모니터|왼쪽|오른쪽|위쪽|아래쪽|최대|최소|앞으로|꺼|닫아|종료/],
   ['media', /볼륨|소리|음량|노래|음악|곡|재생|멈춰|일시정지|틀어/],
   ['web', /사이트|홈페이지|웹|페이지|검색|주소/],
   ['docker', /도커|docker|컨테이너/i],
-  ['file', /파일|문서|폴더|찾아|사진|메모|다운로드|내려받|다운받|바탕화면|최근/]
+  ['file', /파일|문서|폴더|찾아|사진|메모|다운로드|내려받|다운받|바탕화면|최근/],
+  // stage 3.5-4: reminders, watching, routines; moving or deleting events and to-dos
+  ['watch', /분\s*(뒤|후)|시간\s*(뒤|후)|타이머|알람|깨워|알려|마다|매일|평일|주말|끝나면|뜨면|나오면|닫히면/],
+  ['gcal', /일정|약속|회의|미팅|캘린더|스케줄|할\s*일|투두/]
 ]
 
-export function bundlesFor(text: string): Bundle[] {
-  return WORDS.filter(([, re]) => re.test(text)).map(([b]) => b)
+/** gcal only when Google is connected (its tools would only say "not connected"). */
+export function bundlesFor(text: string, google = false): Bundle[] {
+  return WORDS.filter(([b, re]) => re.test(text) && (b !== 'gcal' || google)).map(([b]) => b)
 }
 
 const PLACES: Place[] = ['left', 'right', 'top', 'bottom', 'full', 'min', 'front']
@@ -32,6 +36,10 @@ const FILE_KINDS: FileKind[] = ['any', 'document', 'picture', 'music', 'video', 
 const FOLDERS: KnownFolder[] = ['downloads', 'desktop', 'documents', 'pictures', 'music', 'videos', 'home']
 const MAX_FILE_WORDS = 10
 const MAX_FILE_WORD = 40
+const WATCH_KINDS = ['download', 'windowClosed', 'text', 'build', 'claude'] as const
+const REMINDER_MAX_MS = 7 * 86_400_000
+const MAX_EVENT_WORDS = 5
+const MAX_TEXT = 60
 
 const NAME_TEXT = '사용자가 말한 이름 그대로(예: "크롬", "슬랙").'
 
@@ -116,10 +124,45 @@ const BUNDLE_TOOLS: Record<Bundle, () => Anthropic.Messages.Tool[]> = {
       name: { type: 'string', description: '사용자가 말한 폴더 이름 그대로' }
     }),
     tool('recentFiles', '최근에 연 파일 목록을 보여 준다.', {})
+  ],
+  watch: () => [
+    tool('setReminder', '정한 때에 알림을 띄운다(일주일 안). 하루가 명령을 나중에 실행하지는 않는다.', {
+      minutesFromNow: { type: 'integer', description: '지금부터 몇 분 뒤. 시각으로 말했으면 -1' },
+      at: { type: 'string', description: "시각으로 말했을 때 'YYYY-MM-DD HH:MM', 아니면 ''" },
+      label: { type: 'string', description: "무엇을 알릴지 짧게(예: '빨래'), 없으면 ''" }
+    }),
+    tool('watch', 'AI 없이 지켜보다 일이 생기면 알린다.', {
+      kind: {
+        type: 'string',
+        enum: [...WATCH_KINDS],
+        description:
+          'download: 다운로드 폴더의 받는 파일, windowClosed: 앞에 있는 창이 닫힘(설치·내보내기 등), text: 앞에 있는 창에 글이 뜸, build: 하루가 돌린 빌드·테스트, claude: Claude Code 작업'
+      },
+      text: { type: 'string', description: "kind가 text일 때 화면에 뜰 글(예: '배송 완료'), 아니면 ''" }
+    }),
+    tool('defineRoutine', '정한 요일·시각마다 명령을 하는 루틴을 만든다(사용자에게 확인을 받는다).', {
+      days: { type: 'array', items: { type: 'integer' }, description: '요일 0(일)~6(토)' },
+      time: { type: 'string', description: "'HH:MM'" },
+      command: { type: 'string', description: "할 명령을 사용자가 말한 대로(예: '일정 요약해줘')" }
+    })
+  ],
+  gcal: () => [
+    tool('moveEvent', 'Google 캘린더 일정을 옮긴다(사용자에게 확인을 받는다).', {
+      words: { type: 'array', items: { type: 'string' }, description: "일정 제목에 들어 있을 낱말(예: ['치과'])" },
+      date: { type: 'string', description: "새 날짜 'YYYY-MM-DD', 그대로면 ''" },
+      time: { type: 'string', description: "새 시각 'HH:MM', 그대로면 ''" }
+    }),
+    tool('deleteEvent', 'Google 캘린더 일정을 지운다(사용자에게 확인을 받는다).', {
+      words: { type: 'array', items: { type: 'string' }, description: '일정 제목에 들어 있을 낱말' }
+    }),
+    tool('addTask', 'Google 할 일(Tasks)에 넣는다(사용자에게 확인을 받는다).', {
+      title: { type: 'string', description: '할 일 제목' }
+    }),
+    tool('showTasks', 'Google 할 일 목록을 보여 준다.', {})
   ]
 }
 
-const ORDER: Bundle[] = ['window', 'media', 'web', 'docker', 'file']
+const ORDER: Bundle[] = ['window', 'media', 'web', 'docker', 'file', 'watch', 'gcal']
 
 /** The tools of the given bundles, always in the same order (a stable cached prefix). */
 export function bundleTools(bundles: Bundle[]): Anthropic.Messages.Tool[] {
@@ -138,8 +181,37 @@ const isWebUrl = (u: unknown): u is string => {
 const nameOf = (v: unknown): string | null => (typeof v === 'string' && v.trim() !== '' ? v.trim().slice(0, 60) : null)
 const oneOf = <T extends string>(list: readonly T[], v: unknown): v is T => typeof v === 'string' && (list as readonly string[]).includes(v)
 
-/** A bundle tool's call as an intent (checked again here); null when `name` is no bundle tool. */
-export function bundleIntent(name: string, input: Record<string, unknown>): AiResult | null {
+const pad = (n: number): string => String(n).padStart(2, '0')
+const HHMM = /^([01]\d|2[0-3]):([0-5]\d)$/
+const textOf = (v: unknown): string | null =>
+  typeof v === 'string' && v.trim() !== '' ? v.trim().slice(0, MAX_TEXT) : null
+const wordsOf = (v: unknown): string[] | null => {
+  if (!Array.isArray(v) || v.length === 0 || v.length > MAX_EVENT_WORDS) return null
+  const words = v.map(textOf)
+  return words.every((w): w is string => w !== null) ? words : null
+}
+/** 'YYYY-MM-DD' that is a real day. */
+function isDay(v: unknown): v is string {
+  if (typeof v !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(v)) return false
+  const [y, m, d] = v.split('-').map(Number)
+  const t = new Date(y, m - 1, d)
+  return t.getMonth() === m - 1 && t.getDate() === d
+}
+/** 'YYYY-MM-DD HH:MM' as local time, or null. */
+function localTime(v: unknown): number | null {
+  if (typeof v !== 'string') return null
+  const m = v.match(/^(\d{4}-\d{2}-\d{2}) (\d{2}:\d{2})$/)
+  if (!m || !isDay(m[1]) || !HHMM.test(m[2])) return null
+  const [y, mo, d] = m[1].split('-').map(Number)
+  const [h, mi] = m[2].split(':').map(Number)
+  return new Date(y, mo - 1, d, h, mi).getTime()
+}
+
+/**
+ * A bundle tool's call as an intent (checked again here); null when `name` is no bundle tool.
+ * `now`: for reminders (the time the sentence was said).
+ */
+export function bundleIntent(name: string, input: Record<string, unknown>, now: Date = new Date()): AiResult | null {
   const unknown: AiResult = { kind: 'unknown' }
   switch (name) {
     case 'arrangeWindows': {
@@ -193,7 +265,59 @@ export function bundleIntent(name: string, input: Record<string, unknown>): AiRe
       if (!n) return unknown
       return { kind: 'intent', intent: { kind: 'docker', op: name === 'dockerStart' ? 'start' : 'stop', name: n } }
     }
+    case 'setReminder': {
+      const mins = input.minutesFromNow
+      const at =
+        typeof mins === 'number' && Number.isInteger(mins) && mins > 0
+          ? now.getTime() + mins * 60_000
+          : mins === -1
+            ? localTime(input.at)
+            : null
+      if (at === null || at <= now.getTime() || at - now.getTime() > REMINDER_MAX_MS) return unknown
+      const label = typeof input.label === 'string' ? input.label.trim().slice(0, MAX_TEXT) : ''
+      return { kind: 'intent', intent: { kind: 'setReminder', at, label } }
+    }
+    case 'watch': {
+      if (!oneOf(WATCH_KINDS, input.kind)) return unknown
+      if (input.kind === 'text') {
+        const text = textOf(input.text)
+        return text ? { kind: 'intent', intent: { kind: 'watch', spec: { kind: 'text', text } } } : unknown
+      }
+      const spec = input.kind === 'windowClosed' ? { kind: 'windowClosed' as const, reason: 'task' as const } : { kind: input.kind }
+      return { kind: 'intent', intent: { kind: 'watch', spec } }
+    }
+    case 'defineRoutine': {
+      const days = input.days
+      const command = textOf(input.command)
+      if (!Array.isArray(days) || days.length === 0 || !command || typeof input.time !== 'string') return unknown
+      if (!days.every((d) => Number.isInteger(d) && d >= 0 && d <= 6) || new Set(days).size !== days.length) return unknown
+      if (!HHMM.test(input.time)) return unknown
+      return { kind: 'routine', days: [...(days as number[])].sort((a, b) => a - b), time: input.time, steps: [command] }
+    }
+    case 'moveEvent': {
+      const words = wordsOf(input.words)
+      const date = input.date === '' ? null : isDay(input.date) ? input.date : undefined
+      const time = input.time === '' ? null : typeof input.time === 'string' && HHMM.test(input.time) ? input.time : undefined
+      if (!words || date === undefined || time === undefined || (date === null && time === null)) return unknown
+      return { kind: 'intent', intent: { kind: 'moveEvent', words, date, time } }
+    }
+    case 'deleteEvent': {
+      const words = wordsOf(input.words)
+      return words ? { kind: 'intent', intent: { kind: 'deleteEvent', words } } : unknown
+    }
+    case 'addTask': {
+      const title = textOf(input.title)
+      return title ? { kind: 'intent', intent: { kind: 'addTask', title } } : unknown
+    }
+    case 'showTasks':
+      return { kind: 'intent', intent: { kind: 'showTasks' } }
     default:
       return null
   }
+}
+
+/** "2026-12-07 10:00 월요일": the time a reminder or routine is counted from. */
+export function nowText(t: Date): string {
+  const day = `${t.getFullYear()}-${pad(t.getMonth() + 1)}-${pad(t.getDate())}`
+  return `${day} ${pad(t.getHours())}:${pad(t.getMinutes())} ${'일월화수목금토'[t.getDay()]}요일`
 }

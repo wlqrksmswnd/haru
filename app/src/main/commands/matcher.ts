@@ -206,6 +206,8 @@ export function matchIntent(text: string, now: Date = new Date()): Intent | null
   const calc = parseCalc(t)
   if (calc) return { kind: 'calc', expr: calc.expr, value: 'value' in calc ? calc.value : null }
 
+  // "아침마다 메일 확인해줘": a routine the rules could not read, not a question now (the AI reads it)
+  if (/마다/.test(t) && (parseScheduleQuery(t) || isMailQuery(t))) return null
   // Google, before the app rule: "일정 만들어줘" is no app called 일정
   const day = parseScheduleQuery(t)
   if (day) return { kind: 'showSchedule', day }
