@@ -208,7 +208,15 @@ function placedText(done: Placement[]): string {
 
 const missText = (names: string[]): string => `열린 ${names.map((n) => `'${n}'`).join(', ')} 창이 없어요`
 const FAILED = '창을 다루지 못했어요'
-const NOT_YET = '아직 못 해요'
+/** One "올려"/"줄여" moves the volume this many points. */
+export const VOLUME_STEP = 10
+/** Virtual-key codes of the media keys. */
+const MEDIA_KEYS: Record<MediaOp, number> = { playPause: 0xb3, next: 0xb0, previous: 0xb1 }
+const MEDIA_TEXT: Record<MediaOp, string> = { playPause: '재생/일시정지', next: '다음 곡', previous: '이전 곡' }
+const soundFailed = (error: string): ToolOutcome => {
+  console.error('[haru] sound helper:', error)
+  return { present: bubble('소리를 다루지 못했어요') }
+}
 
 export function createWindowTools(deps: {
   host: Pick<DesktopHost, 'request'>
@@ -302,10 +310,33 @@ export function createWindowTools(deps: {
     return { present: bubble(`${app}${eul(app)} 껐어요`), ok: true }
   }
 
-  return {
-    arrange,
-    closeApp,
-    volume: async () => ({ present: bubble(NOT_YET) }),
-    media: async () => ({ present: bubble(NOT_YET) })
+  const volume = async (op: VolumeOp, level?: number): Promise<ToolOutcome> => {
+    const said = (text: string): ToolOutcome => ({ present: bubble(text), ok: true })
+    if (op === 'mute' || op === 'unmute') {
+      const r = await host.request({ op: 'mute', on: op === 'mute' })
+      if (!r.ok) return soundFailed(r.error)
+      return said(op === 'mute' ? '음소거했어요' : '음소거를 풀었어요')
+    }
+    const now = await host.request({ op: 'volume' })
+    if (!now.ok || now.level === undefined) return soundFailed(now.ok ? 'no level' : now.error)
+    const want =
+      op === 'set' ? (level ?? now.level) : now.level + (op === 'up' ? VOLUME_STEP : -VOLUME_STEP)
+    const target = Math.max(0, Math.min(100, Math.round(want)))
+    const r = await host.request({ op: 'setVolume', level: target })
+    if (!r.ok) return soundFailed(r.error)
+    // Raising or setting the volume of a muted speaker means to hear it
+    if (now.muted && op !== 'down') {
+      const m = await host.request({ op: 'mute', on: false })
+      if (!m.ok) return soundFailed(m.error)
+    }
+    return said(`볼륨 ${r.level ?? target}%`)
   }
+
+  const media = async (op: MediaOp): Promise<ToolOutcome> => {
+    const r = await host.request({ op: 'key', vk: MEDIA_KEYS[op] })
+    if (!r.ok) return soundFailed(r.error)
+    return { present: bubble(MEDIA_TEXT[op]), ok: true }
+  }
+
+  return { arrange, closeApp, volume, media }
 }

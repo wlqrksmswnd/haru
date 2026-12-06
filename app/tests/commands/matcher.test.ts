@@ -224,3 +224,27 @@ test('windows: arrange and close (stage 3.5-2)', () => {
   expect(matchIntent('2번')).toEqual({ kind: 'choose', index: 1 })
   expect(matchIntent('소리 꺼줘')?.kind).not.toBe('closeApp')
 })
+
+test('volume and media keys (stage 3.5-2)', () => {
+  expect(matchIntent('볼륨 좀 올려줘')).toEqual({ kind: 'volume', op: 'up' })
+  expect(matchIntent('소리 줄여')).toEqual({ kind: 'volume', op: 'down' })
+  expect(matchIntent('볼륨 30으로 해줘')).toEqual({ kind: 'volume', op: 'set', level: 30 })
+  expect(matchIntent('음량 삼십 퍼센트')).toEqual({ kind: 'volume', op: 'set', level: 30 })
+  expect(matchIntent('볼륨 50%로')).toEqual({ kind: 'volume', op: 'set', level: 50 })
+  expect(matchIntent('소리 꺼줘')).toEqual({ kind: 'volume', op: 'mute' })
+  expect(matchIntent('음소거')).toEqual({ kind: 'volume', op: 'mute' })
+  expect(matchIntent('음소거 풀어줘')).toEqual({ kind: 'volume', op: 'unmute' })
+  expect(matchIntent('소리 켜줘')).toEqual({ kind: 'volume', op: 'unmute' })
+  expect(matchIntent('다음 곡')).toEqual({ kind: 'media', op: 'next' })
+  expect(matchIntent('이전 노래 틀어줘')).toEqual({ kind: 'media', op: 'previous' })
+  expect(matchIntent('노래 멈춰')).toEqual({ kind: 'media', op: 'playPause' })
+  expect(matchIntent('일시정지')).toEqual({ kind: 'media', op: 'playPause' })
+  expect(matchIntent('음악 다시 틀어줘')).toEqual({ kind: 'media', op: 'playPause' })
+  expect(matchIntent('영상 멈춰줘')).toEqual({ kind: 'media', op: 'playPause' })
+  // unchanged
+  expect(matchIntent('테스트 멈춰')).toEqual({ kind: 'stopTests' })
+  expect(matchIntent('스포티파이 틀어줘')).toBeNull() // the AI: launchApp (eval set)
+  expect(matchIntent('아이유 좋은 날 틀어줘')).toBeNull() // the Spotify plan's, the AI for now
+  expect(matchIntent('볼륨 200으로')).toBeNull() // outside 0..100
+  expect(matchIntent('서버 멈춰')).toEqual({ kind: 'stopServer' })
+})

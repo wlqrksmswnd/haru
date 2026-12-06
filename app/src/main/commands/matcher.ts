@@ -4,6 +4,7 @@ import type { Intent } from './types'
 import { parseMacroDefinition } from './macroParse'
 import { isMailQuery, parseAddEvent, parseScheduleQuery } from '../google/dateParse'
 import { parseArrange, parseCloseApp } from './windowParse'
+import { parseMedia, parseVolume } from './mediaParse'
 
 // "음": Whisper often writes a short "응" that way (PC test 2026-12-05)
 const YES = /^(응|음|어|네|예|넵|그래|좋아|맞아|웅)(\s*(그래|좋아|해|해줘))?$/
@@ -175,6 +176,12 @@ export function matchIntent(text: string, now: Date = new Date()): Intent | null
 
   const logs = t.match(/^(?:(.*?)\s+)?로그(?:\s*(?:보여|보기|확인|줘|열어)|$)/)
   if (logs) return withProject('showLogs', logs[1]?.replace(/\s*(?:개발\s*)?서버$/, '').replace(/^개발$/, ''))
+
+  // Volume and media keys, before windows: "소리 꺼줘" is no app (stage 3.5-2)
+  const volume = parseVolume(t)
+  if (volume) return { kind: 'volume', ...volume }
+  const media = parseMedia(t)
+  if (media) return { kind: 'media', op: media }
 
   // Windows: "크롬 왼쪽, VS Code 오른쪽", "크롬 최대화해줘" (stage 3.5-2)
   const placements = parseArrange(t)

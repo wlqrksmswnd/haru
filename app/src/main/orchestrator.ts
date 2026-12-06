@@ -228,7 +228,9 @@ const NO_PROJECT = new Set<string>([
   'showSchedule',
   'showMail',
   'arrangeWindows',
-  'closeApp'
+  'closeApp',
+  'volume',
+  'media'
 ])
 /** Google commands carry a title and a date: no one-slot phrase template fits them, and the
  * history keeps no sentence for them. */
@@ -236,8 +238,10 @@ const NOT_LEARNED = new Set<string>([
   'addEvent',
   'showSchedule',
   'showMail',
-  // several windows and places: no one-slot template holds them
-  'arrangeWindows'
+  // several windows and places, an op or a level: no one-slot template holds them
+  'arrangeWindows',
+  'volume',
+  'media'
 ])
 
 const isMiss = (o: ToolOutcome): boolean => 'present' in o && o.miss === true
@@ -1249,6 +1253,10 @@ export class Orchestrator {
         return d.desktop ? d.desktop.arrange(intent.placements) : { present: bubble(NO_DESKTOP) }
       case 'closeApp':
         return d.desktop ? d.desktop.closeApp(intent.app) : { present: bubble(NO_DESKTOP) }
+      case 'volume':
+        return d.desktop ? d.desktop.volume(intent.op, intent.level) : { present: bubble(NO_DESKTOP) }
+      case 'media':
+        return d.desktop ? d.desktop.media(intent.op) : { present: bubble(NO_DESKTOP) }
       case 'openProject':
       case 'startServer':
       case 'stopServer':

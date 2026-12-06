@@ -138,6 +138,8 @@ function valueOf(intent: ExecIntent): { slot: SlotKind; value: string | number }
     case 'showSchedule':
     case 'showMail':
     case 'arrangeWindows':
+    case 'volume':
+    case 'media':
       return null
     default:
       return intent.project ? { slot: 'project', value: intent.project } : null

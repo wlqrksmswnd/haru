@@ -57,6 +57,10 @@ export type Intent =
   | { kind: 'arrangeWindows'; placements: Placement[] }
   /** "슬랙 꺼줘": close the app's windows like their X button (the app asks about unsaved work) */
   | { kind: 'closeApp'; app: string }
+  /** "볼륨 30으로", "소리 줄여", "음소거": the default speaker; up/down are 10 points */
+  | { kind: 'volume'; op: VolumeOp; level?: number }
+  /** "다음 곡", "노래 멈춰": the media keys, heard by whatever player is playing */
+  | { kind: 'media'; op: MediaOp }
 export type CardRow = { label: string; value: string }
 /**
  * Card buttons: yes/no, `pick:<i>` for the i-th (0-based) choice, and on an AI answer card

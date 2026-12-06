@@ -62,6 +62,12 @@ export function stepLabel(i: ExecIntent): string {
       return `일정 저장: ${i.event.title}`
     case 'closeApp':
       return `${i.app} 끄기`
+    case 'volume':
+      return i.op === 'set'
+        ? `볼륨 ${i.level ?? 0}%`
+        : { up: '볼륨 올리기', down: '볼륨 내리기', mute: '음소거', unmute: '음소거 풀기' }[i.op]
+    case 'media':
+      return { playPause: '재생/일시정지', next: '다음 곡', previous: '이전 곡' }[i.op]
     case 'arrangeWindows':
       return i.placements.map((p) => `${p.app} ${PLACE_STEP[p.place]}`).join(', ')
     default: {

@@ -204,3 +204,68 @@ describe('createWindowTools', () => {
     ])
   })
 })
+
+describe('volume and media', () => {
+  function tools(level = 30, muted = false, fail = false) {
+    const sent: HostRequest[] = []
+    let cur = level
+    let mute = muted
+    const t = createWindowTools({
+      host: {
+        request: async (q) => {
+          sent.push(q)
+          if (fail) return { ok: false, error: 'timeout' }
+          if (q.op === 'setVolume') cur = q.level
+          if (q.op === 'mute') mute = q.on
+          return { ok: true, level: cur, muted: mute }
+        }
+      },
+      listWindows: async () => [],
+      displays: () => [],
+      findShortcut: async () => null,
+      selfPids: () => []
+    })
+    return { t, sent }
+  }
+
+  test('up reads the level and adds 10, stopping at 100', async () => {
+    const a = tools(30)
+    expect(await a.t.volume('up')).toEqual({ present: { kind: 'bubble', text: '볼륨 40%' }, ok: true })
+    expect(a.sent).toEqual([{ op: 'volume' }, { op: 'setVolume', level: 40 }])
+    const b = tools(95)
+    expect(await b.t.volume('up')).toMatchObject({ present: { text: '볼륨 100%' } })
+    const c = tools(5)
+    expect(await c.t.volume('down')).toMatchObject({ present: { text: '볼륨 0%' } })
+  })
+
+  test('set, and a muted speaker is unmuted when the volume is raised or set', async () => {
+    const a = tools(30, true)
+    expect(await a.t.volume('set', 70)).toMatchObject({ present: { text: '볼륨 70%' } })
+    expect(a.sent).toEqual([{ op: 'volume' }, { op: 'setVolume', level: 70 }, { op: 'mute', on: false }])
+  })
+
+  test('mute and unmute', async () => {
+    const a = tools()
+    expect(await a.t.volume('mute')).toMatchObject({ present: { text: '음소거했어요' } })
+    expect(await a.t.volume('unmute')).toMatchObject({ present: { text: '음소거를 풀었어요' } })
+    expect(a.sent).toEqual([{ op: 'mute', on: true }, { op: 'mute', on: false }])
+  })
+
+  test('media keys', async () => {
+    const a = tools()
+    expect(await a.t.media('next')).toEqual({ present: { kind: 'bubble', text: '다음 곡' }, ok: true })
+    expect(await a.t.media('previous')).toMatchObject({ present: { text: '이전 곡' } })
+    expect(await a.t.media('playPause')).toMatchObject({ present: { text: '재생/일시정지' } })
+    expect(a.sent).toEqual([
+      { op: 'key', vk: 0xb0 },
+      { op: 'key', vk: 0xb1 },
+      { op: 'key', vk: 0xb3 }
+    ])
+  })
+
+  test('a helper error says so', async () => {
+    const a = tools(30, false, true)
+    expect(await a.t.volume('up')).toEqual({ present: { kind: 'bubble', text: '소리를 다루지 못했어요' } })
+    expect(await a.t.media('next')).toEqual({ present: { kind: 'bubble', text: '소리를 다루지 못했어요' } })
+  })
+})
