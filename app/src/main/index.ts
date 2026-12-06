@@ -218,7 +218,7 @@ function start(): void {
   // Write defaults on first run so the user can edit them. A file that failed to parse has
   // already been moved to config.json.bad-<time>; if that move failed, update() writes nothing.
   config.update(() => {})
-  // Stage 4: listening moved from F8 to F7, and F8 now hides Haru (settings design 5.7).
+  // Undo the first stage-4 build's F7 listen / F8 hide keys (back to F8 listen, 2026-12-06).
   config.update(migrateHotkeys)
   // Never throws: a throw in the voice line handler would swallow the `ready` event.
   const wakeSettings = (): WakeSettings => {
@@ -786,8 +786,11 @@ function start(): void {
     setState('listening')
   })
   if (!listenOk) failed.push(`듣기 ${hotkey}`)
-  const hideOk = registerHotkey(register, hideHotkey, () => setHidden(!hidden))
-  if (!hideOk) failed.push(`숨기기 ${hideHotkey}`)
+  // No hide key by default: hiding is in the menu and tray.
+  if (hideHotkey.trim()) {
+    const hideOk = registerHotkey(register, hideHotkey, () => setHidden(!hidden))
+    if (!hideOk) failed.push(`숨기기 ${hideHotkey}`)
+  }
   if (failed.length) {
     console.error(`[haru] failed to register hotkeys: ${failed.join(', ')}`)
     notify(bubble(`단축키를 등록하지 못했어요: ${failed.join(', ')}`))

@@ -130,8 +130,8 @@ test('loaded values are merged over defaults so new keys get defaults', () => {
 
 test('DEFAULT_CONFIG basics', () => {
   const c = DEFAULT_CONFIG('C:/Users/me')
-  expect(c.hotkey).toBe('F7')
-  expect(c.hideHotkey).toBe('F8')
+  expect(c.hotkey).toBe('F8')
+  expect(c.hideHotkey).toBe('') // no hide key unless the user sets one (2026-12-06)
   expect(c.characterSize).toBe(140)
   expect(c.characterOpacity).toBe(1)
   expect(Array.isArray(c.shortcutDirs)).toBe(true)
@@ -178,23 +178,24 @@ test('memory defaults include learnedPhrases (old file without the key)', () => 
   expect(m.appAliases).toEqual({ 디코: 'Discord' })
 })
 
-test('migrateHotkeys: the old default F8 listen key moves to F7 (F8 now hides Haru)', () => {
-  const c = { ...DEFAULT_CONFIG('C:/Users/me'), hotkey: 'F8' }
-  migrateHotkeys(c)
-  expect(c.hotkey).toBe('F7')
-  const custom = { ...DEFAULT_CONFIG('C:/Users/me'), hotkey: 'Alt+H' }
+test('migrateHotkeys: undoes the stage-4 move (F7 listen, F8 hide) back to F8 listen, no hide key', () => {
+  const moved = { ...DEFAULT_CONFIG('C:/Users/me'), hotkey: 'F7', hideHotkey: 'F8' }
+  migrateHotkeys(moved)
+  expect(moved).toMatchObject({ hotkey: 'F8', hideHotkey: '' })
+  const custom = { ...DEFAULT_CONFIG('C:/Users/me'), hotkey: 'F7', hideHotkey: 'F9' }
   migrateHotkeys(custom)
-  expect(custom.hotkey).toBe('Alt+H')
-  const otherHide = { ...DEFAULT_CONFIG('C:/Users/me'), hotkey: 'F8', hideHotkey: 'F9' }
-  migrateHotkeys(otherHide)
-  expect(otherHide.hotkey).toBe('F8')
+  expect(custom).toMatchObject({ hotkey: 'F7', hideHotkey: 'F9' })
+  const old = { ...DEFAULT_CONFIG('C:/Users/me'), hotkey: 'F8' }
+  migrateHotkeys(old)
+  expect(old).toMatchObject({ hotkey: 'F8', hideHotkey: '' })
 })
 
 test('old config.json without the new keys gets them', () => {
   const f = path.join(dir, 'c.json')
   fs.writeFileSync(f, JSON.stringify({ hotkey: 'F8' }))
   const c: Config = new JsonStore(f, DEFAULT_CONFIG('C:/Users/me')).get()
-  expect(c.hideHotkey).toBe('F8')
+  expect(c.hotkey).toBe('F8')
+  expect(c.hideHotkey).toBe('')
   expect(c.characterSize).toBe(140)
 })
 

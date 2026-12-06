@@ -24,8 +24,9 @@ export type Config = {
 }
 
 export const DEFAULT_CONFIG = (home: string): Config => ({
-  hotkey: 'F7',
-  hideHotkey: 'F8',
+  hotkey: 'F8',
+  /** empty: no hide key (hide from the menu or tray) */
+  hideHotkey: '',
   characterSize: 140,
   characterOpacity: 1,
   projectRoots: [path.join(home, 'Desktop')],
@@ -37,11 +38,14 @@ export const DEFAULT_CONFIG = (home: string): Config => ({
 })
 
 /**
- * Until stage 4 F8 was the listen key; now F8 hides Haru. An old config that still listens on
- * F8 (with F8 also the hide key) moves listening to F7.
+ * Stage 4 first moved listening to F7 and made F8 the hide key; F7 clashed with other programs,
+ * so listening is F8 again with no hide key (user decision 2026-12-06). Undo that move.
  */
 export function migrateHotkeys(c: Config): void {
-  if (c.hotkey === 'F8' && c.hideHotkey === 'F8') c.hotkey = 'F7'
+  if (c.hotkey === 'F7' && c.hideHotkey === 'F8') {
+    c.hotkey = 'F8'
+    c.hideHotkey = ''
+  }
 }
 
 const clampNum = (n: unknown, lo: number, hi: number, dflt: number): number =>
