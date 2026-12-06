@@ -1,4 +1,5 @@
 import { spawn, type ChildProcess } from 'node:child_process'
+import fs from 'node:fs'
 import path from 'node:path'
 import readline from 'node:readline'
 import type { Exec } from '../shell'
@@ -119,7 +120,10 @@ export class DevServerManager {
     private readonly memory: JsonStore<Memory>,
     private readonly notify: (p: Presentation) => void,
     private readonly readPkg: (dir: string) => unknown,
-    private readonly listSubdirs: (dir: string) => string[] = listSubfolders
+    private readonly listSubdirs: (dir: string) => string[] = listSubfolders,
+    /** does this folder have node_modules? (a fresh clone does not) */
+    private readonly hasDeps: (dir: string) => boolean = (dir) =>
+      fs.existsSync(path.join(dir, 'node_modules'))
   ) {}
 
   /** `reselect` ignores the remembered script and asks again. */
@@ -274,7 +278,10 @@ export class DevServerManager {
   private launch(project: Project, c: Candidate): string {
     const logs: string[] = []
     this.logBuffers.set(project.path, logs)
-    const child = this.spawnFn(c.run, c.dir)
+    // A fresh clone has no packages and the server would die at once: install first, same process.
+    const install = c.run.startsWith('npm ') && !this.hasDeps(c.dir) && !this.hasDeps(project.path)
+    const run = install ? `npm install; if ($LASTEXITCODE -eq 0) { ${c.run} }` : c.run
+    const child = this.spawnFn(run, c.dir)
     if (child.pid === undefined) return '서버를 시작하지 못했어요'
     const entry: Running = { child, pid: child.pid, stopping: false, project }
     this.running.set(project.path, entry)
@@ -301,6 +308,8 @@ export class DevServerManager {
         )
       )
     })
-    return `${project.name} 서버 켜는 중이에요`
+    return install
+      ? `${project.name}에 패키지가 없어서 npm install부터 하고 서버를 켜요`
+      : `${project.name} 서버 켜는 중이에요`
   }
 }
