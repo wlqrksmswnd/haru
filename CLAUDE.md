@@ -32,6 +32,7 @@ npx vitest run tests/tools/devServer.test.ts   # 파일 하나
 npx vitest run -t "logLines"                   # 테스트 이름으로
 npm run typecheck    # main/preload(tsconfig.node) + renderer(tsconfig.web)
 npx electron-vite build   # 번들만 (npm run build = typecheck + build)
+npm run eval         # AI 평가 세트를 실제 키로(ANTHROPIC_API_KEY, 약 2분·2센트), 결과 eval/results/
 ```
 `npm run lint`는 지금 줄바꿈(CRLF) 관련 경고가 수천 개 나와서 통과 기준으로 쓰지 않는다. 검증은 test + typecheck + build로 한다.
 
@@ -74,6 +75,8 @@ npx electron-vite build   # 번들만 (npm run build = typecheck + build)
 - Gmail(`mailWatcher.ts`, 20초, 실패하면 최대 5분까지 늘림, 검색 `in:inbox newer_than:2d (is:unread OR from:me)`): 처음 연결한 확인은 기록만(`seenMail: null`, 그때 시각 `mailSince`), 그 뒤 새 메일만(기준 시각보다 오래된 메일은 무시). 한 번에 알림 하나: 인증번호(`gmail.ts` `findCode`, 프로모션 탭 제외, `notifyWhenFree(p, {priority})`로 일반 알림에 안 밀림) > 한 통(나에게 온 메일은 첨부 저장, 기본 탭 사람 메일은 Gmail 열기) > "새 메일 N통". 첨부는 다운로드 폴더에 이름 다듬어 저장하고 `showItemInFolder`만(`attachments.ts`, 25MB).
 - 캘린더(`calendarWatcher.ts`): 5분마다 오늘~모레를 읽고 30초마다 `reminders.ts` `dueReminders`로 고른다(창을 지나면 건너뜀, 띄운 키는 3일 기억). 제목에 "마감"=마감(전날 18시·당일 9시), 시각 있음=회의(10분 전·시작), 종일=할 일(06시 이후 하루 한 번 모아서).
 - 말: "내일 오후 3시 치과 일정 잡아줘"는 `dateParse.ts` 규칙 → 확인 카드("일정을 저장할까요?") → 저장. 규칙이 날짜를 못 읽으면 매처가 null을 돌려 AI의 `addEvent`(속성 모두 필수, 연결됐을 때만, 사용자 메시지 앞에 오늘 날짜)로 간다. "오늘/내일 일정", "메일 온 거 있어?"는 카드. Google 명령은 말투 학습 대상이 아니고 실행 기록에는 문장 없이 종류만 남는다. 알림·카드 버튼은 `google:<n>` ActionId(`notices.ts`, 최근 50개). AI·기록에 메일·일정 내용은 보내지 않는다.
+
+**AI 평가 세트** (`app/eval/`, 설계 `specs/2026-12-06-haru-ai-eval-design.md`): `cases.ts`의 90문장을 `harness.ts`가 진짜 `Orchestrator`(규칙·`resolveProject`·`guessName`·AI 해석기)에 넣고, 실행 도구만 가짜로 두어 무엇을 했는지·누가 처리했는지(`learning.record`의 `by`)·확인 카드를 거쳤는지·AI 호출별 토큰·비용·시간을 모은다. 고정 환경은 `fixture.ts`(2026-12-07 월 10시, 지금 프로젝트 Haru, 앱은 임시 폴더의 빈 `.lnk`). 문장마다 `layer`: `rule`은 키 없이도 맞아야 하고 `ai`는 키 없을 때 규칙이 엉뚱한 일을 하면 안 된다(`tests/eval/pipeline.test.ts`, `npm test`에 들어감). `known`은 알려진 규칙 버그로, 고치면 테스트가 실패해 표시를 지우라고 알린다. 해석을 바꾸면 문장을 더하고 `npm run eval`로 기준 점수(로드맵 3단계 `[추가] AI 평가 세트`)와 비교한다.
 
 **OS 호출은 모두 주입 가능한 `Exec`/`Spawner`를 거친다** (`shell.ts`). 단위 테스트는 가짜 exec로 돌고 실제 PowerShell을 부르지 않는다. 새 도구도 이 방식을 따른다.
 

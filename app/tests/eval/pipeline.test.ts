@@ -1,0 +1,42 @@
+import { describe, expect, test } from 'vitest'
+import { CASES } from '../../eval/cases'
+import { describe as show, runCase } from '../../eval/harness'
+
+/**
+ * The evaluation set without the AI. Sentences the rules should understand must come out right;
+ * sentences that need the AI must not make the rules run something else instead.
+ */
+describe('eval set without AI', () => {
+  const name = (c: (typeof CASES)[number]) =>
+    `${c.text}${c.opts?.ai === false ? ' (호출어 없음)' : ''} → ${show(c.expect)}`
+
+  for (const c of CASES.filter((c) => c.layer === 'rule' && !c.known)) {
+    test(`rule: ${name(c)}`, async () => {
+      const r = await runCase(c)
+      expect({ actual: r.actions.map(show), handledBy: r.handledBy }).toEqual({
+        actual: c.expect.do === 'nothing' ? [] : [show(c.expect)],
+        handledBy: c.expect.do === 'nothing' ? r.handledBy : 'rule'
+      })
+    })
+  }
+
+  for (const c of CASES.filter((c) => c.layer === 'ai' && !c.known)) {
+    test(`ai, rules leave it alone: ${name(c)}`, async () => {
+      const r = await runCase(c)
+      expect(r.wrongAction ? r.actions.map(show) : []).toEqual([])
+    })
+  }
+
+  // A known gap: fails here once the rules are fixed, so the case can lose its `known` note.
+  for (const c of CASES.filter((c) => c.known)) {
+    test(`known gap: ${name(c)} (${c.known})`, async () => {
+      const r = await runCase(c)
+      expect(r.correct).toBe(false)
+    })
+  }
+
+  test('no duplicate sentences with the same options', () => {
+    const keys = CASES.map((c) => `${c.text}|${JSON.stringify(c.opts ?? {})}`)
+    expect(keys.length).toBe(new Set(keys).size)
+  })
+})
