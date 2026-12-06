@@ -616,7 +616,15 @@ function start(): void {
     now: Date.now,
     listDownloads: async () => {
       try {
-        return await fs.promises.readdir(app.getPath('downloads'))
+        const dir = app.getPath('downloads')
+        const names = await fs.promises.readdir(dir)
+        // the write time tells a download in progress from a partial file left over
+        return await Promise.all(
+          names.map(async (name) => ({
+            name,
+            modified: await fs.promises.stat(path.join(dir, name)).then((st) => st.mtimeMs, () => 0)
+          }))
+        )
       } catch {
         return []
       }

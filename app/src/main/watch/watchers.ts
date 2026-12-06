@@ -13,15 +13,22 @@ export const WATCH_MAX_MS = 3 * 3_600_000
 const RECEIVING = /\.(crdownload|part|partial|download|opdownload)$/i
 /** Checks in a row with nothing being received before a download counts as finished. */
 const QUIET_CHECKS = 2
+/**
+ * A partial file not written for this long is left over (a cancelled download, or a file that
+ * is only named so), not being received: it must not hold a watch forever.
+ */
+export const STALE_PARTIAL_MS = 10 * 60_000
 const ACTIONS_MAX = 20
 
 export type Target = { hwnd: number; title: string; pid: number }
 export type ReadResult = string | 'minimized' | 'gone' | 'unavailable'
+/** A file in the Downloads folder and when it was last written. */
+export type DownloadEntry = { name: string; modified: number }
 
 export type WatchDeps = {
   now(): number
-  /** Names in the Downloads folder. */
-  listDownloads(): Promise<string[]>
+  /** The files in the Downloads folder. */
+  listDownloads(): Promise<DownloadEntry[]>
   windowExists(hwnd: number): Promise<boolean>
   /** The text read from the window (OCR), or why there is none. */
   readText(hwnd: number): Promise<ReadResult>
@@ -76,9 +83,10 @@ export class Watchers {
     const since = this.deps.now()
     switch (spec.kind) {
       case 'download': {
-        const names = await this.deps.listDownloads()
-        if (!names.some((n) => RECEIVING.test(n))) return '지금 받는 파일이 없어요'
-        this.watches.push({ spec, target: null, label: '다운로드', since, before: new Set(names), quiet: 0 })
+        const files = await this.deps.listDownloads()
+        if (!this.receiving(files)) return '지금 받는 파일이 없어요'
+        const before = new Set(files.map((f) => f.name))
+        this.watches.push({ spec, target: null, label: '다운로드', since, before, quiet: 0 })
         return '다운로드가 끝나면 알려 드릴게요'
       }
       case 'windowClosed': {
@@ -146,14 +154,14 @@ export class Watchers {
     if (this.deps.now() - w.since >= WATCH_MAX_MS) return held(`${w.label} 그만 볼게요(3시간)`)
     const s = w.spec
     if (s.kind === 'download') {
-      const names = await this.deps.listDownloads()
-      if (names.some((n) => RECEIVING.test(n))) {
+      const files = await this.deps.listDownloads()
+      if (this.receiving(files)) {
         w.quiet = 0
         return null
       }
       w.quiet = (w.quiet ?? 0) + 1
       if (w.quiet < QUIET_CHECKS) return null
-      const fresh = names.filter((n) => !w.before?.has(n))
+      const fresh = files.map((f) => f.name).filter((n) => !w.before?.has(n))
       if (fresh.length === 0) return held('다운로드가 끝났어요')
       const more = fresh.length > 1 ? ` 외 ${fresh.length - 1}개` : ''
       return {
@@ -178,6 +186,12 @@ export class Watchers {
       return null
     }
     return null
+  }
+
+  /** A partial file written lately is there. */
+  private receiving(files: DownloadEntry[]): boolean {
+    const now = this.deps.now()
+    return files.some((f) => RECEIVING.test(f.name) && now - f.modified < STALE_PARTIAL_MS)
   }
 
   private remember(file: string): number {

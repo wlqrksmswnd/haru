@@ -17,10 +17,12 @@ function setup(over: Partial<WatchDeps> = {}) {
   return { w: new Watchers(deps), deps, clock, shown }
 }
 const win = { hwnd: 7, title: '설치 마법사', pid: 70 }
+/** Downloads entries written just now (clock 0). */
+const files = (...names: string[]) => names.map((name) => ({ name, modified: 0 }))
 
 test('download: ends after two checks with nothing being received; the bubble reveals the new file', async () => {
   const lists = [['old.pdf', 'a.zip.crdownload'], ['old.pdf', 'a.zip.crdownload'], ['old.pdf', 'a.zip'], ['old.pdf', 'a.zip']]
-  const { w, shown, deps } = setup({ listDownloads: vi.fn(async () => lists.shift() ?? ['old.pdf', 'a.zip']) })
+  const { w, shown, deps } = setup({ listDownloads: vi.fn(async () => files(...(lists.shift() ?? ['old.pdf', 'a.zip']))) })
   expect(await w.add({ kind: 'download' }, null)).toBe('다운로드가 끝나면 알려 드릴게요')
   await w.tick()
   expect(shown).toEqual([])
@@ -33,8 +35,28 @@ test('download: ends after two checks with nothing being received; the bubble re
   expect(deps.reveal).toHaveBeenCalledWith('a.zip')
 })
 
+test('download: a partial file left untouched for a long time is not being received', async () => {
+  // a Downloads folder with an old "env.download" (2026-12-07 PC check): it must not hold the watch
+  const stale = { name: 'env.download', modified: -60 * 60_000 }
+  const lists = [
+    [stale, ...files('a.zip.crdownload')],
+    [stale, ...files('a.zip')],
+    [stale, ...files('a.zip')]
+  ]
+  const { w, shown } = setup({ listDownloads: vi.fn(async () => lists.shift() ?? [stale, ...files('a.zip')]) })
+  expect(await w.add({ kind: 'download' }, null)).toBe('다운로드가 끝나면 알려 드릴게요')
+  await w.tick()
+  await w.tick()
+  expect(shown.map((p) => (p.kind === 'bubble' ? p.text : p.kind))).toEqual(['다운로드 끝났어요: a.zip'])
+})
+
+test('download: only an old partial file at the start is nothing being received', async () => {
+  const { w } = setup({ listDownloads: vi.fn(async () => [{ name: 'env.download', modified: -60 * 60_000 }]) })
+  expect(await w.add({ kind: 'download' }, null)).toBe('지금 받는 파일이 없어요')
+})
+
 test('download: nothing being received at the start', async () => {
-  const { w } = setup({ listDownloads: vi.fn(async () => ['old.pdf']) })
+  const { w } = setup({ listDownloads: vi.fn(async () => files('old.pdf')) })
   expect(await w.add({ kind: 'download' }, null)).toBe('지금 받는 파일이 없어요')
   expect(w.list()).toEqual([])
 })
