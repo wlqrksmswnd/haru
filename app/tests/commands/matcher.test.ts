@@ -198,3 +198,29 @@ test('English task words (bench ③)', () => {
   expect(matchIntent('test 돌려줘')).toEqual({ kind: 'runTests' })
   expect(matchIntent('latest 열어줘')).toEqual({ kind: 'launchApp', app: 'latest' })
 })
+
+test('windows: arrange and close (stage 3.5-2)', () => {
+  expect(matchIntent('크롬 왼쪽, VS Code 오른쪽')).toEqual({
+    kind: 'arrangeWindows',
+    placements: [
+      { app: '크롬', place: 'left', screen: 'current' },
+      { app: 'VS Code', place: 'right', screen: 'current' }
+    ]
+  })
+  expect(matchIntent('터미널 왼쪽으로')).toEqual({
+    kind: 'arrangeWindows',
+    placements: [{ app: '터미널', place: 'left', screen: 'current' }]
+  })
+  expect(matchIntent('크롬 최대화해줘')).toMatchObject({ kind: 'arrangeWindows' })
+  expect(matchIntent('크롬 앞으로 가져와')).toMatchObject({ kind: 'arrangeWindows' })
+  expect(matchIntent('슬랙 꺼줘')).toEqual({ kind: 'closeApp', app: '슬랙' })
+  expect(matchIntent('크롬 닫아줘')).toEqual({ kind: 'closeApp', app: '크롬' })
+  // unchanged
+  expect(matchIntent('테스트 멈춰')).toEqual({ kind: 'stopTests' })
+  expect(matchIntent('서버 꺼줘')).toEqual({ kind: 'stopServer' })
+  expect(matchIntent('게임 모드 꺼줘')).toEqual({ kind: 'gameMode', on: false })
+  expect(matchIntent('포트 3000 꺼줘')).toEqual({ kind: 'killPort', port: 3000 })
+  expect(matchIntent('크롬 켜줘')).toEqual({ kind: 'launchApp', app: '크롬' })
+  expect(matchIntent('2번')).toEqual({ kind: 'choose', index: 1 })
+  expect(matchIntent('소리 꺼줘')?.kind).not.toBe('closeApp')
+})

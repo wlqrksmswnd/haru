@@ -1,5 +1,6 @@
 import { normalizePhrase, stripParticles } from './phrases'
 import type { ExecIntent } from '../ai/types'
+import type { Place } from '../commands/types'
 import type { JsonStore, Memory } from '../store/jsonStore'
 
 /**
@@ -32,6 +33,16 @@ const PROJECT_LABEL: Partial<Record<ExecIntent['kind'], string>> = {
   stopTests: '테스트 멈추기'
 }
 
+const PLACE_STEP: Record<Place, string> = {
+  left: '왼쪽',
+  right: '오른쪽',
+  top: '위쪽',
+  bottom: '아래쪽',
+  full: '크게',
+  min: '최소화',
+  front: '앞으로'
+}
+
 /** A step as shown on the cards: "크롬 켜기", "bookdam 서버 켜기". */
 export function stepLabel(i: ExecIntent): string {
   switch (i.kind) {
@@ -49,6 +60,10 @@ export function stepLabel(i: ExecIntent): string {
       return i.day === 'today' ? '오늘 일정 보기' : '내일 일정 보기'
     case 'addEvent':
       return `일정 저장: ${i.event.title}`
+    case 'closeApp':
+      return `${i.app} 끄기`
+    case 'arrangeWindows':
+      return i.placements.map((p) => `${p.app} ${PLACE_STEP[p.place]}`).join(', ')
     default: {
       const what = PROJECT_LABEL[i.kind] ?? i.kind
       if (i.kind === 'openProject') return i.project ? `${i.project} 열기` : '프로젝트 열기'

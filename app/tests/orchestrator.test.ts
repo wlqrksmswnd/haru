@@ -2238,3 +2238,58 @@ describe('macros (Task F)', () => {
     expect(presented[3]).toEqual(bubble("'집중 모드' 묶음은 없어요"))
   })
 })
+
+describe('windows (stage 3.5-2)', () => {
+  const desktop = () => ({
+    arrange: vi.fn(async (): Promise<ToolOutcome> => ({ present: bubble('arranged'), ok: true })),
+    closeApp: vi.fn(async (app: string): Promise<ToolOutcome> =>
+      app === '슬랙' ? { present: bubble('closed'), ok: true } : { present: bubble('no window'), miss: true }
+    ),
+    volume: vi.fn(async (): Promise<ToolOutcome> => ({ present: bubble('vol') })),
+    media: vi.fn(async (): Promise<ToolOutcome> => ({ present: bubble('media') }))
+  })
+
+  test('arrangeWindows and closeApp go to the desktop tools, recorded by rule', async () => {
+    const d = desktop()
+    const record = vi.fn()
+    const placements = [{ app: '크롬', place: 'left', screen: 'current' }] as const
+    const { presented, orch } = setup(
+      {
+        desktop: d,
+        match: matchIntentReal,
+        learning: {
+          match: () => [],
+          learn: () => null,
+          used: vi.fn(),
+          forget: vi.fn(),
+          candidates: async () => [],
+          record,
+          stats: () => ({ phrases: 0, noAiRate: null })
+        }
+      }
+    )
+    await orch.handleTranscript('크롬 왼쪽으로')
+    expect(d.arrange).toHaveBeenCalledWith([...placements])
+    await orch.handleTranscript('슬랙 꺼줘')
+    expect(d.closeApp).toHaveBeenCalledWith('슬랙')
+    expect(presented).toEqual([bubble('arranged'), bubble('closed')])
+    expect(record.mock.calls.map((c) => [c[0].by, c[0].kind, c[0].result, c[0].value])).toEqual([
+      ['rule', 'arrangeWindows', 'ok', undefined],
+      ['rule', 'closeApp', 'ok', '슬랙']
+    ])
+  })
+
+  test('closeApp with a misheard name tries the one close name', async () => {
+    const d = desktop()
+    const { presented, orch } = setup({ desktop: d, match: matchIntentReal, guessName: async () => '슬랙' })
+    await orch.handleTranscript('슬렉 꺼줘')
+    expect(d.closeApp.mock.calls).toEqual([['슬렉'], ['슬랙']])
+    expect(presented).toEqual([bubble("closed · '슬랙'으로 알아들었어요")])
+  })
+
+  test('without the desktop tools: says so', async () => {
+    const { presented, orch } = setup({}, { kind: 'closeApp', app: '슬랙' })
+    await orch.handleTranscript('슬랙 꺼줘')
+    expect(presented).toEqual([bubble('창을 다룰 수 없어요')])
+  })
+})

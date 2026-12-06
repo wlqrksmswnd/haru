@@ -1,5 +1,13 @@
 import type { NewEvent } from '../google/calendar'
 
+/** Where a window goes on its screen (stage 3.5-2). min/front have no place on screen. */
+export type Place = 'left' | 'right' | 'top' | 'bottom' | 'full' | 'min' | 'front'
+/** Which screen: the window's own, or one named ("큰 화면", "노트북 화면", "다른 화면"). */
+export type ScreenWord = 'current' | 'big' | 'laptop' | 'main' | 'other' | 'left' | 'right'
+export type Placement = { app: string; place: Place; screen: ScreenWord }
+export type VolumeOp = 'up' | 'down' | 'set' | 'mute' | 'unmute'
+export type MediaOp = 'playPause' | 'next' | 'previous'
+
 export type Intent =
   | { kind: 'launchApp'; app: string }
   | { kind: 'checkPort'; port: number }
@@ -45,6 +53,10 @@ export type Intent =
   | { kind: 'showMacros' }
   /** "집중 모드 묶음 지워줘" */
   | { kind: 'forgetMacro'; name: string }
+  /** "크롬 왼쪽, VS Code 오른쪽": move, maximize, minimize or bring windows forward */
+  | { kind: 'arrangeWindows'; placements: Placement[] }
+  /** "슬랙 꺼줘": close the app's windows like their X button (the app asks about unsaved work) */
+  | { kind: 'closeApp'; app: string }
 export type CardRow = { label: string; value: string }
 /**
  * Card buttons: yes/no, `pick:<i>` for the i-th (0-based) choice, and on an AI answer card

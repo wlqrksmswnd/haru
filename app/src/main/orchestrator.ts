@@ -20,6 +20,7 @@ import { NEEDS_CONFIRM, macroKey, stepLabel, type Macro } from './learn/macros'
 import type { AiBudget, AiSpend, HandledBy, HistoryEntry, HistoryResult } from './learn/history'
 import type { Candidate } from './learn/candidates'
 import type { GoogleTools } from './google/tools'
+import type { DesktopTools } from './tools/windows'
 
 export type HaruState = 'idle' | 'listening' | 'working'
 export type AliasKind = 'app' | 'project'
@@ -81,6 +82,8 @@ export type Deps = {
   openUrl: (url: string) => void
   /** Brings the Claude app window to the front (a Claude Code notice was clicked). */
   showClaude: () => Promise<ToolOutcome>
+  /** Windows, volume and media keys (stage 3.5-2); without it those commands say they can't. */
+  desktop?: DesktopTools
   /** Gmail and Calendar; without it those commands say how to connect. */
   google?: GoogleTools
   /**
@@ -213,6 +216,7 @@ const said = (text: string): string =>
     .replace(/[.?!~]+$/, '')
     .trim()
 
+const NO_DESKTOP = '창을 다룰 수 없어요'
 const NOT_CONNECTED = "Google에 연결되지 않았어요. 트레이에서 'Google 연결'을 눌러 주세요"
 /** Commands that do not run on a project. */
 const NO_PROJECT = new Set<string>([
@@ -222,11 +226,19 @@ const NO_PROJECT = new Set<string>([
   'showClaude',
   'addEvent',
   'showSchedule',
-  'showMail'
+  'showMail',
+  'arrangeWindows',
+  'closeApp'
 ])
 /** Google commands carry a title and a date: no one-slot phrase template fits them, and the
  * history keeps no sentence for them. */
-const NOT_LEARNED = new Set<string>(['addEvent', 'showSchedule', 'showMail'])
+const NOT_LEARNED = new Set<string>([
+  'addEvent',
+  'showSchedule',
+  'showMail',
+  // several windows and places: no one-slot template holds them
+  'arrangeWindows'
+])
 
 const isMiss = (o: ToolOutcome): boolean => 'present' in o && o.miss === true
 const resultOf = (o: ToolOutcome): HistoryResult =>
@@ -238,6 +250,7 @@ function valueOf(intent: ExecIntent): string | number | undefined {
     case 'killPort':
       return intent.port
     case 'launchApp':
+    case 'closeApp':
       return intent.app
     default:
       return undefined
@@ -465,7 +478,7 @@ export class Orchestrator {
     let kind: AliasKind = 'app'
     let spoken = ''
     let name = ''
-    if (intent.kind === 'launchApp') {
+    if (intent.kind === 'launchApp' || intent.kind === 'closeApp') {
       const g = await guess('app', intent.app)
       if (g) [retry, spoken, name] = [{ ...intent, app: g }, intent.app, g]
     } else if ('project' in intent && typeof intent.project === 'string') {
@@ -1232,6 +1245,10 @@ export class Orchestrator {
         return d.google ? d.google.showSchedule(intent.day) : { present: bubble(NOT_CONNECTED) }
       case 'showMail':
         return d.google ? d.google.showMail() : { present: bubble(NOT_CONNECTED) }
+      case 'arrangeWindows':
+        return d.desktop ? d.desktop.arrange(intent.placements) : { present: bubble(NO_DESKTOP) }
+      case 'closeApp':
+        return d.desktop ? d.desktop.closeApp(intent.app) : { present: bubble(NO_DESKTOP) }
       case 'openProject':
       case 'startServer':
       case 'stopServer':

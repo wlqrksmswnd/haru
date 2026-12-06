@@ -3,6 +3,7 @@ import { fixMishearing } from './mishearing'
 import type { Intent } from './types'
 import { parseMacroDefinition } from './macroParse'
 import { isMailQuery, parseAddEvent, parseScheduleQuery } from '../google/dateParse'
+import { parseArrange, parseCloseApp } from './windowParse'
 
 // "음": Whisper often writes a short "응" that way (PC test 2026-12-05)
 const YES = /^(응|음|어|네|예|넵|그래|좋아|맞아|웅)(\s*(그래|좋아|해|해줘))?$/
@@ -175,6 +176,10 @@ export function matchIntent(text: string, now: Date = new Date()): Intent | null
   const logs = t.match(/^(?:(.*?)\s+)?로그(?:\s*(?:보여|보기|확인|줘|열어)|$)/)
   if (logs) return withProject('showLogs', logs[1]?.replace(/\s*(?:개발\s*)?서버$/, '').replace(/^개발$/, ''))
 
+  // Windows: "크롬 왼쪽, VS Code 오른쪽", "크롬 최대화해줘" (stage 3.5-2)
+  const placements = parseArrange(t)
+  if (placements) return { kind: 'arrangeWindows', placements }
+
   // "VS 코드로 (하루) 열어줘": open a project in VS Code; "VS 코드를 열어줘" is the app
   const inCode = t.match(VS_CODE_OPEN)
   if (inCode) return withProject('openProject', inCode[1]?.replace(/\s*프로젝트$/, ''))
@@ -183,6 +188,11 @@ export function matchIntent(text: string, now: Date = new Date()): Intent | null
   if (project) return withProject('openProject', project[1])
 
   if (/^(클로드|claude)\s*(보여|열어|띄워)/i.test(t)) return { kind: 'showClaude' }
+
+  // "슬랙 꺼줘": the app's windows, like their X button. Servers, tests, ports, game mode were
+  // taken above; volume and other things one turns off are no app (parseCloseApp says null).
+  const close = parseCloseApp(t)
+  if (close) return { kind: 'closeApp', app: close }
 
   // "열어줘" too: "프로젝트 열어"·"로그 열어"·"클로드 열어" were taken above.
   const app = t.match(/^(.+?)\s*(켜|실행|열어)/)

@@ -273,3 +273,12 @@ test('㉠ a one-letter Hangul number is no port ("이 날려")', () => {
   expect(intents('삼천 날려', book)).toEqual([{ kind: 'killPort', port: 3000 }])
   expect(intents('8 날려', book)).toEqual([{ kind: 'killPort', port: 8 }])
 })
+
+test('a sentence the rules read as closing an app can still be learned as another command', () => {
+  // "블로그 꺼줘" finds no window called 블로그, so the AI's stopServer is worth keeping
+  expect(makeTemplate('블로그 쪽 꺼줘', { kind: 'stopServer', project: 'blog' }, '블로그')).toEqual({
+    template: '{} 쪽 꺼',
+    kind: 'stopServer',
+    slot: 'project'
+  })
+})
