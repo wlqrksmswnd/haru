@@ -229,6 +229,15 @@ function start(): void {
       setClaudeHooks(on)
       refreshTray()
     },
+    onOpenActionLog: () => {
+      const file = path.join(app.getPath('userData'), 'actions.jsonl')
+      try {
+        if (!fs.existsSync(file)) fs.writeFileSync(file, '', 'utf8')
+        void shell.openPath(file)
+      } catch (err) {
+        console.error('[haru] could not open the action log:', err)
+      }
+    },
     googleState: () => google?.state ?? 'disconnected',
     googleEmail: () => google?.email ?? null,
     onGoogleConnect: () => void google?.connect(),
@@ -649,6 +658,7 @@ type TrayItems = {
   googleEmail: () => string | null
   onGoogleConnect: () => void
   onGoogleDisconnect: () => void
+  onOpenActionLog: () => void
 }
 
 function googleMenuItem(items: TrayItems): Electron.MenuItemConstructorOptions {
@@ -688,6 +698,7 @@ function buildTrayMenu(items?: TrayItems): Menu {
             click: (item: Electron.MenuItem) => items.onToggleClaudeNotify(item.checked)
           },
           googleMenuItem(items),
+          { label: '실행 기록 열기', click: items.onOpenActionLog },
           { type: 'separator' as const }
         ]
       : []),

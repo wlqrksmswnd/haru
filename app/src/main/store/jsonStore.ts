@@ -12,6 +12,8 @@ export type Config = {
   shortcutDirs: string[]
   wakeWordEnabled: boolean
   wakeThreshold: number
+  /** Ask before new risky actions (stage 3.5 safety). Blocked commands stay blocked either way. */
+  safeMode: boolean
 }
 
 export const DEFAULT_CONFIG = (home: string): Config => ({
@@ -20,7 +22,8 @@ export const DEFAULT_CONFIG = (home: string): Config => ({
   characterImage: null,
   shortcutDirs: defaultShortcutDirs(),
   wakeWordEnabled: true,
-  wakeThreshold: 0.5
+  wakeThreshold: 0.5,
+  safeMode: true
 })
 
 /** Wake word threshold: non-finite or non-number falls back to 0.5, otherwise clamped to 0.05..0.95. */

@@ -146,6 +146,14 @@ test('old config.json without wake keys gets defaults', () => {
   expect(c.wakeThreshold).toBe(0.5)
 })
 
+test('old config.json without safeMode is in safe mode', () => {
+  const f = path.join(dir, 'c.json')
+  fs.writeFileSync(f, JSON.stringify({ hotkey: 'Alt+H' }))
+  const c: Config = new JsonStore(f, DEFAULT_CONFIG('C:/Users/me')).get()
+  expect(c.safeMode).toBe(true)
+  expect(DEFAULT_CONFIG('C:/Users/me').safeMode).toBe(true)
+})
+
 test('memory defaults include empty alias maps', () => {
   expect(DEFAULT_MEMORY.appAliases).toEqual({})
   expect(DEFAULT_MEMORY.projectAliases).toEqual({})
