@@ -270,6 +270,8 @@ const NOT_CONNECTED = "Google에 연결되지 않았어요. 트레이에서 'Goo
 /** Commands that do not run on a project. */
 const NO_PROJECT = new Set<string>([
   'launchApp',
+  'moveEvent',
+  'deleteEvent',
   'checkPort',
   'killPort',
   'showClaude',
@@ -297,6 +299,8 @@ const NO_PROJECT = new Set<string>([
  * history keeps no sentence for them. */
 const NOT_LEARNED = new Set<string>([
   'addEvent',
+  'moveEvent',
+  'deleteEvent',
   'showSchedule',
   'showMail',
   // several windows and places, an op or a level: no one-slot template holds them
@@ -1656,6 +1660,12 @@ export class Orchestrator {
         return d.google ? d.google.addEvent(intent.event) : { present: bubble(NOT_CONNECTED) }
       case 'showSchedule':
         return d.google ? d.google.showSchedule(intent.day) : { present: bubble(NOT_CONNECTED) }
+      case 'moveEvent':
+        return d.google
+          ? d.google.moveEvent(intent.words, intent.date, intent.time)
+          : { present: bubble(NOT_CONNECTED) }
+      case 'deleteEvent':
+        return d.google ? d.google.deleteEvent(intent.words) : { present: bubble(NOT_CONNECTED) }
       case 'showMail':
         return d.google ? d.google.showMail() : { present: bubble(NOT_CONNECTED) }
       case 'arrangeWindows':

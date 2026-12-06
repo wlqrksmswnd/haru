@@ -110,3 +110,24 @@ describe('GoogleClient', () => {
     await expect(s.c.get('https://api/x')).rejects.toThrow('503')
   })
 })
+
+describe('GoogleClient patch and delete (stage 3.5-4)', () => {
+  it('patch sends JSON with PATCH and retries one 401; delete takes an empty 204', async () => {
+    let first = true
+    const s = setup((url, init) => {
+      if (isToken(url)) return json(200, { access_token: 'at', expires_in: 3600 })
+      if (init?.method === 'PATCH' && first) {
+        first = false
+        return json(401, {})
+      }
+      if (init?.method === 'DELETE') return new Response(null, { status: 204 })
+      return json(200, { id: 'e1' })
+    })
+    expect(await s.c.patch('https://api/e1', { a: 1 })).toEqual({ id: 'e1' })
+    const patches = s.calls.filter((x) => x.init?.method === 'PATCH')
+    expect(patches).toHaveLength(2)
+    expect(patches[1].init?.body).toBe('{"a":1}')
+    expect((patches[1].init?.headers as Record<string, string>)['content-type']).toBe('application/json')
+    await expect(s.c.delete('https://api/e1')).resolves.toEqual({})
+  })
+})

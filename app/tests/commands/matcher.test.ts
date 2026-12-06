@@ -325,3 +325,16 @@ test('watch (stage 3.5-4)', () => {
   expect(matchIntent('빌드해줘')).toEqual({ kind: 'runBuild' })
   expect(matchIntent('그만')).toEqual({ kind: 'confirm', yes: false })
 })
+
+test('moving and deleting calendar events (stage 3.5-4)', () => {
+  expect(matchIntent('치과 일정 4시로 옮겨줘')).toEqual({ kind: 'moveEvent', words: ['치과'], date: null, time: '16:00' })
+  expect(matchIntent('치과 일정 지워줘')).toEqual({ kind: 'deleteEvent', words: ['치과'] })
+  expect(matchIntent('내일 치과 약속 취소해줘')).toEqual({ kind: 'deleteEvent', words: ['치과'] })
+  // unchanged
+  expect(matchIntent('취소')).toEqual({ kind: 'confirm', yes: false })
+  expect(matchIntent('아니')).toEqual({ kind: 'confirm', yes: false })
+  expect(matchIntent('타이머 취소해줘')).toEqual({ kind: 'cancelTimer', index: null })
+  expect(matchIntent('3시에 회의 잡아줘')).toMatchObject({ kind: 'addEvent' })
+  expect(matchIntent('회의 모드 묶음 지워줘')).toEqual({ kind: 'forgetMacro', name: '회의 모드' })
+  expect(matchIntent('크롬 왼쪽으로 옮겨줘')?.kind).not.toBe('moveEvent')
+})

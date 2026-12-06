@@ -355,6 +355,7 @@ function start(): void {
     showItemInFolder: (f) => shell.showItemInFolder(f),
     downloads: () => app.getPath('downloads'),
     tz: Intl.DateTimeFormat().resolvedOptions().timeZone,
+    safeMode: () => config.get().safeMode,
     onChange: () => refreshTray()
   })
 

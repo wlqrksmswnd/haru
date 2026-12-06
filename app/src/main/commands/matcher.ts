@@ -11,6 +11,7 @@ import { parseCalc } from './calc'
 import { parseLaterCommand, parseReminder } from '../routine/timeParse'
 import { isRecentFiles, parseFind, parseOpenFolder } from './fileParse'
 import { parseWatch } from '../watch/watchParse'
+import { parseDeleteEvent, parseMoveEvent } from '../google/eventEdit'
 
 // "음": Whisper often writes a short "응" that way (PC test 2026-12-05)
 const YES = /^(응|음|어|네|예|넵|그래|좋아|맞아|웅)(\s*(그래|좋아|해|해줘))?$/
@@ -208,6 +209,10 @@ export function matchIntent(text: string, now: Date = new Date()): Intent | null
   const day = parseScheduleQuery(t)
   if (day) return { kind: 'showSchedule', day }
   if (isMailQuery(t)) return { kind: 'showMail' }
+  const move = parseMoveEvent(t, now)
+  if (move) return { kind: 'moveEvent', ...move }
+  const del = parseDeleteEvent(t, now)
+  if (del) return { kind: 'deleteEvent', words: del.words }
   const ev = parseAddEvent(t, now)
   if (ev) return 'event' in ev ? { kind: 'addEvent', event: ev.event } : null // null: the AI reads the date
   // Reminders after the calendar ("3시에 회의 잡아줘" is an event), before every command rule

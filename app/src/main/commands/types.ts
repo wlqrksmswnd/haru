@@ -90,6 +90,10 @@ export type Intent =
   /** "다운로드 끝나면 알려줘", "'배송 완료' 뜨면 알려줘" (stage 3.5-4): watched without the AI. */
   | { kind: 'watch'; spec: WatchSpec }
   | { kind: 'showWatches' }
+  /** "치과 일정 4시로 옮겨줘": title words; date YYYY-MM-DD and time HH:MM, null = kept. */
+  | { kind: 'moveEvent'; words: string[]; date: string | null; time: string | null }
+  /** "치과 일정 지워줘" */
+  | { kind: 'deleteEvent'; words: string[] }
   /** null: all; a number: the Nth. */
   | { kind: 'stopWatch'; index: number | null }
   /** "평일 8시마다 일정 요약해줘": days 0 (Sunday)…6, time HH:MM, step sentences. */

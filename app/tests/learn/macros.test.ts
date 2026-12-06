@@ -79,3 +79,8 @@ test('isConfirmStep: port kill, event save and container stop cannot be macro st
   expect(isConfirmStep({ kind: 'docker', op: 'start', name: 'x' })).toBe(false)
   expect(isConfirmStep({ kind: 'launchApp', app: '크롬' })).toBe(false)
 })
+
+test('isConfirmStep: moving or deleting an event asks first, so no macro or routine holds it', () => {
+  expect(isConfirmStep({ kind: 'moveEvent', words: ['치과'], date: null, time: '16:00' })).toBe(true)
+  expect(isConfirmStep({ kind: 'deleteEvent', words: ['치과'] })).toBe(true)
+})

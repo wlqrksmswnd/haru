@@ -46,6 +46,8 @@ export type ServiceDeps = {
   showItemInFolder(file: string): void
   downloads(): string
   tz: string
+  /** Safe mode: moving and deleting events ask first (true when left out). */
+  safeMode?: () => boolean
   /** Connection state changed: rebuild the tray menu. */
   onChange(): void
 }
@@ -134,6 +136,7 @@ export class GoogleService {
           write: d.io.write
         }),
       reveal: d.showItemInFolder,
+      safeMode: () => d.safeMode?.() ?? true,
       afterInsert: () => {
         this.lastRefresh = -Infinity // read again at the next calendar tick
       }

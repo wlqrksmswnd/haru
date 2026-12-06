@@ -8,8 +8,13 @@ import { GMAIL_INBOX, Notices } from '../../src/main/google/notices'
 import { createGoogleTools, NOT_CONNECTED } from '../../src/main/google/tools'
 
 const now = new Date(2026, 11, 5, 10, 0)
-function setup(state: GoogleState = 'connected', events: CalEvent[] = []) {
-  const calendar: Calendar = { list: vi.fn(async () => events), insert: vi.fn(async () => {}) }
+function setup(state: GoogleState = 'connected', events: CalEvent[] = [], safeMode = true) {
+  const calendar: Calendar = {
+    list: vi.fn(async () => events),
+    insert: vi.fn(async () => {}),
+    move: vi.fn(async () => {}),
+    remove: vi.fn(async () => {})
+  }
   const gmail = {
     profile: vi.fn(),
     listUnread: vi.fn(async () => [] as { id: string; threadId: string }[]),
@@ -29,7 +34,8 @@ function setup(state: GoogleState = 'connected', events: CalEvent[] = []) {
     openUrl: vi.fn(),
     saveAttachments: vi.fn(async () => ({ saved: [] as string[], skipped: 0 })),
     reveal: vi.fn(),
-    afterInsert: vi.fn()
+    afterInsert: vi.fn(),
+    safeMode: () => safeMode
   }
   return { tools: createGoogleTools(deps), deps, calendar, gmail, notices }
 }
@@ -192,5 +198,71 @@ describe('google tools', () => {
     })
 
     expect(present(await s.tools.action(999))).toEqual({ kind: 'bubble', text: '이미 지난 알림이에요' })
+  })
+})
+
+describe('moving and deleting events (stage 3.5-4)', () => {
+  const dentist: CalEvent = { id: 'd1', title: '치과', start: new Date(2026, 11, 8, 15, 0), end: new Date(2026, 11, 8, 16, 0), allDay: false }
+  const standup: CalEvent = { id: 's1', title: '팀 미팅', start: new Date(2026, 11, 8, 10, 0), end: new Date(2026, 11, 8, 10, 30), allDay: false, recurring: true }
+  const cleanup: CalEvent = { id: 'c1', title: '팀 대청소', start: new Date(2026, 11, 9), end: new Date(2026, 11, 10), allDay: true }
+  const confirmOf = (o: ToolOutcome) => {
+    if (!('confirm' in o)) throw new Error('no confirm')
+    return o.confirm
+  }
+
+  it('one match: asks, then moves keeping the length', async () => {
+    const s = setup('connected', [dentist, standup])
+    const c = confirmOf(await s.tools.moveEvent(['치과'], null, '16:00'))
+    expect(c.prompt).toEqual({
+      kind: 'card',
+      title: '일정을 옮길까요?',
+      rows: [{ label: '', value: '치과 · 12/8(화) 15:00 → 12/8(화) 16:00' }],
+      actions: [
+        { id: 'yes', label: '옮기기' },
+        { id: 'no', label: '취소' }
+      ]
+    })
+    expect(s.calendar.list).toHaveBeenCalledWith(new Date(2026, 11, 5), new Date(2026, 12, 4))
+    expect(await c.run()).toEqual({ present: { kind: 'bubble', text: '치과 일정을 옮겼어요' } })
+    expect(s.calendar.move).toHaveBeenCalledWith('d1', new Date(2026, 11, 8, 16, 0), new Date(2026, 11, 8, 17, 0), false, 'Asia/Seoul')
+    expect(s.deps.afterInsert).toHaveBeenCalled()
+  })
+
+  it('a recurring one says only this one; a date keeps the time', async () => {
+    const s = setup('connected', [standup])
+    const c = confirmOf(await s.tools.moveEvent(['팀', '미팅'], '2026-12-10', null))
+    expect(c.prompt).toMatchObject({
+      rows: [
+        { label: '', value: '팀 미팅 · 12/8(화) 10:00 → 12/10(목) 10:00' },
+        { label: '', value: '반복 일정 중 이번 것만' }
+      ]
+    })
+  })
+
+  it('several: a choice card leading to the confirm card', async () => {
+    const s = setup('connected', [standup, cleanup])
+    const c = confirmOf(await s.tools.moveEvent(['팀'], '2026-12-11', null))
+    expect(c.prompt).toMatchObject({ kind: 'card', title: '어느 일정을 옮길까요?' })
+    expect(c.choices).toHaveLength(2)
+    const second = (await c.choices![1]()) as ToolOutcome
+    expect(confirmOf(second).prompt).toMatchObject({ rows: [{ label: '', value: '팀 대청소 · 12/9(수) → 12/11(금)' }] })
+  })
+
+  it('none, an all-day event with a time, not connected', async () => {
+    const s = setup('connected', [dentist, cleanup])
+    expect(present(await s.tools.moveEvent(['수영'], null, '16:00'))).toEqual({ kind: 'bubble', text: "'수영' 일정을 못 찾았어요(30일 안)" })
+    expect(present(await s.tools.moveEvent(['대청소'], null, '16:00'))).toEqual({ kind: 'bubble', text: '종일 일정은 날짜로만 옮길 수 있어요' })
+    expect(present(await setup('disconnected').tools.deleteEvent(['치과']))).toEqual({ kind: 'bubble', text: NOT_CONNECTED })
+  })
+
+  it('delete asks, then removes; with safe mode off it removes at once', async () => {
+    const s = setup('connected', [dentist])
+    const c = confirmOf(await s.tools.deleteEvent(['치과']))
+    expect(c.prompt).toMatchObject({ title: '일정을 지울까요?', rows: [{ label: '', value: '치과 · 12/8(화) 15:00' }] })
+    expect(s.calendar.remove).not.toHaveBeenCalled()
+    expect(await c.run()).toEqual({ present: { kind: 'bubble', text: '치과 일정을 지웠어요' } })
+    expect(s.calendar.remove).toHaveBeenCalledWith('d1')
+    const off = setup('connected', [dentist], false)
+    expect(present(await off.tools.deleteEvent(['치과']))).toEqual({ kind: 'bubble', text: '치과 일정을 지웠어요' })
   })
 })

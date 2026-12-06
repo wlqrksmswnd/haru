@@ -136,6 +136,8 @@ function valueOf(intent: ExecIntent): { slot: SlotKind; value: string | number }
       return { slot: 'app', value: intent.app }
     case 'showClaude':
     case 'addEvent':
+    case 'moveEvent':
+    case 'deleteEvent':
     case 'showSchedule':
     case 'showMail':
     case 'arrangeWindows':

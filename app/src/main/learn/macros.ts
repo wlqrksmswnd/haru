@@ -13,11 +13,21 @@ export type Macro = { name: string; steps: ExecIntent[]; at: number }
 export const MAX_MACROS = 30
 /** Commands that ask first (a card in the middle of a macro would stall it): never in a macro. */
 export function isConfirmStep(i: ExecIntent): boolean {
-  return i.kind === 'killPort' || i.kind === 'addEvent' || (i.kind === 'docker' && i.op === 'stop')
+  return (
+    i.kind === 'killPort' ||
+    i.kind === 'addEvent' ||
+    i.kind === 'moveEvent' ||
+    i.kind === 'deleteEvent' ||
+    (i.kind === 'docker' && i.op === 'stop')
+  )
 }
 /** What a confirm step does, for "확인이 필요한 명령(…)은 묶을 수 없어요". */
 export function confirmStepLabel(i: ExecIntent): string {
-  return i.kind === 'killPort' ? '포트 끄기' : i.kind === 'docker' ? '컨테이너 끄기' : '일정 저장'
+  if (i.kind === 'killPort') return '포트 끄기'
+  if (i.kind === 'docker') return '컨테이너 끄기'
+  if (i.kind === 'moveEvent') return '일정 옮기기'
+  if (i.kind === 'deleteEvent') return '일정 지우기'
+  return '일정 저장'
 }
 /** Words after the name that only say "do it": "집중 모드 켜줘", "집중 모드를 시작해". */
 const DO_IT = /(?:\s+(?:켜|켜기|시작|시작해|실행|실행해|해|돌려|on))+$/i
@@ -66,6 +76,10 @@ export function stepLabel(i: ExecIntent): string {
       return i.day === 'today' ? '오늘 일정 보기' : '내일 일정 보기'
     case 'addEvent':
       return `일정 저장: ${i.event.title}`
+    case 'moveEvent':
+      return `일정 옮기기: ${i.words.join(' ')}`
+    case 'deleteEvent':
+      return `일정 지우기: ${i.words.join(' ')}`
     case 'closeApp':
       return `${i.app} 끄기`
     case 'volume':

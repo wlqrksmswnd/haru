@@ -10,6 +10,8 @@ export type CalEvent = {
   link?: string
   /** The Meet link (https only) */
   meet?: string
+  /** One of a repeating series (moving or deleting it changes only this one). */
+  recurring?: true
 }
 export type EventKind = 'meeting' | 'deadline' | 'todo'
 /** date: YYYY-MM-DD; time: HH:MM, or '' for an all-day event */
@@ -17,6 +19,9 @@ export type NewEvent = { title: string; date: string; time: string }
 export type Calendar = {
   list(from: Date, to: Date): Promise<CalEvent[]>
   insert(e: NewEvent, tz: string): Promise<void>
+  /** Moves one event (one of a series: only that one). */
+  move(id: string, start: Date, end: Date, allDay: boolean, tz: string): Promise<void>
+  remove(id: string): Promise<void>
 }
 
 const EVENTS = 'https://www.googleapis.com/calendar/v3/calendars/primary/events'
@@ -38,6 +43,7 @@ type Item = {
   end?: Time
   htmlLink?: string
   hangoutLink?: string
+  recurringEventId?: string
 }
 
 /** "2026-12-06" as local midnight. */
@@ -67,11 +73,14 @@ function toEvent(i: Item): CalEvent | null {
     end,
     allDay,
     ...(link ? { link } : {}),
-    ...(meet ? { meet } : {})
+    ...(meet ? { meet } : {}),
+    ...(i.recurringEventId ? { recurring: true as const } : {})
   }
 }
 
-export function createCalendar(c: Pick<GoogleClient, 'get' | 'post'>): Calendar {
+const local = (d: Date): string => `${fmtDay(d)}T${pad(d.getHours())}:${pad(d.getMinutes())}:00`
+
+export function createCalendar(c: Pick<GoogleClient, 'get' | 'post' | 'patch' | 'delete'>): Calendar {
   return {
     async list(from, to) {
       const q = new URLSearchParams({
@@ -94,12 +103,20 @@ export function createCalendar(c: Pick<GoogleClient, 'get' | 'post'>): Calendar 
       const [h, mi] = e.time.split(':').map(Number)
       const start = new Date(day.getFullYear(), day.getMonth(), day.getDate(), h, mi)
       const end = new Date(start.getFullYear(), start.getMonth(), start.getDate(), h + 1, mi)
-      const local = (d: Date): string => `${fmtDay(d)}T${pad(d.getHours())}:${pad(d.getMinutes())}:00`
       await c.post(EVENTS, {
         summary: e.title,
         start: { dateTime: local(start), timeZone: tz },
         end: { dateTime: local(end), timeZone: tz }
       })
+    },
+    async move(id, start, end, allDay, tz) {
+      const body = allDay
+        ? { start: { date: fmtDay(start) }, end: { date: fmtDay(end) } }
+        : { start: { dateTime: local(start), timeZone: tz }, end: { dateTime: local(end), timeZone: tz } }
+      await c.patch(`${EVENTS}/${encodeURIComponent(id)}`, body)
+    },
+    async remove(id) {
+      await c.delete(`${EVENTS}/${encodeURIComponent(id)}`)
     }
   }
 }

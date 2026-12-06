@@ -1,6 +1,8 @@
 import path from 'node:path'
-import type { CardRow, Presentation, ToolOutcome } from '../commands/types'
-import { CALENDAR_URL, classifyEvent, type Calendar, type NewEvent } from './calendar'
+import { pickId, type CardRow, type Presentation, type ToolOutcome } from '../commands/types'
+import { CALENDAR_URL, classifyEvent, type CalEvent, type Calendar, type NewEvent } from './calendar'
+import { matchEvents } from './eventEdit'
+import { askOrRun } from '../safety/policy'
 import type { GoogleState } from './client'
 import { PRIMARY_QUERY, type Gmail } from './gmail'
 import { GMAIL_INBOX, type Notices } from './notices'
@@ -13,6 +15,9 @@ export type GoogleTools = {
   addEvent(e: NewEvent): Promise<ToolOutcome>
   showSchedule(day: 'today' | 'tomorrow'): Promise<ToolOutcome>
   showMail(): Promise<ToolOutcome>
+  /** "치과 일정 4시로 옮겨줘": date YYYY-MM-DD and time HH:MM, either may be null (kept). */
+  moveEvent(words: string[], date: string | null, time: string | null): Promise<ToolOutcome>
+  deleteEvent(words: string[]): Promise<ToolOutcome>
   /** A `google:<n>` click; null when there is nothing to show (a link was opened). */
   action(n: number): Promise<ToolOutcome | null>
 }
@@ -31,9 +36,14 @@ export type GoogleToolDeps = {
   reveal(file: string): void
   /** An event was saved: read the calendar again. */
   afterInsert(): void
+  /** Safe mode (config): moving and deleting ask first while it is on. */
+  safeMode: () => boolean
 }
 
 const say = (text: string): ToolOutcome => ({ present: { kind: 'bubble', text } })
+/** Events looked for when moving or deleting: from today, this many days. */
+const EDIT_DAYS = 30
+const EDIT_CHOICES_MAX = 5
 const DAYS = '일월화수목금토'
 const KIND_NAME = { meeting: '회의', deadline: '마감', todo: '할 일' } as const
 const pad = (n: number): string => String(n).padStart(2, '0')
@@ -56,12 +66,59 @@ function spokenClock(h: number, m: number): string {
   return `${ampm} ${h12}시${m ? ` ${m}분` : ''}`
 }
 
+/** "12/8(화) 15:00", or "12/9(수)" for an all-day event. */
+function when(t: Date, allDay: boolean): string {
+  const day = `${t.getMonth() + 1}/${t.getDate()}(${DAYS[t.getDay()]})`
+  return allDay ? day : `${day} ${pad(t.getHours())}:${pad(t.getMinutes())}`
+}
+
 export function createGoogleTools(d: GoogleToolDeps): GoogleTools {
   /** The reason Google cannot be used now, or null when connected. */
   const blocked = (): ToolOutcome | null => {
     const s = d.state()
     if (s === 'connected') return null
     return say(s === 'expired' ? EXPIRED : NOT_CONNECTED)
+  }
+  /** The events matching the words within EDIT_DAYS, or what to say instead. */
+  const findEvents = async (words: string[]): Promise<CalEvent[] | ToolOutcome> => {
+    const no = blocked()
+    if (no) return no
+    const n = d.now()
+    const from = new Date(n.getFullYear(), n.getMonth(), n.getDate())
+    const to = new Date(n.getFullYear(), n.getMonth(), n.getDate() + EDIT_DAYS)
+    let events: CalEvent[]
+    try {
+      events = matchEvents(await d.calendar.list(from, to), words)
+    } catch {
+      return say('일정을 읽지 못했어요')
+    }
+    if (events.length === 0) return say(`'${words.join(' ')}' 일정을 못 찾았어요(${EDIT_DAYS}일 안)`)
+    return events
+  }
+  /** One event: its card; several: pick one first. */
+  const pickThen = (
+    events: CalEvent[],
+    verb: string,
+    one: (e: CalEvent) => Promise<ToolOutcome>
+  ): Promise<ToolOutcome> => {
+    if (events.length === 1) return one(events[0])
+    const list = events.slice(0, EDIT_CHOICES_MAX)
+    const runners = list.map((e) => () => one(e))
+    return Promise.resolve({
+      confirm: {
+        prompt: {
+          kind: 'card',
+          title: `어느 일정을 ${verb}까요?`,
+          rows: [
+            ...list.map((e, i) => ({ label: `${i + 1}. ${e.title}`, value: when(e.start, e.allDay) })),
+            { label: '', value: "'1번'처럼 말해도 돼요" }
+          ],
+          actions: [...list.map((_, i) => ({ id: pickId(i), label: `${i + 1}번` })), { id: 'no', label: '취소' }]
+        },
+        run: runners[0],
+        choices: runners
+      }
+    })
   }
   const openButton = (label: string, url: string) => ({
     id: d.notices.add({ kind: 'open', url }),
@@ -162,6 +219,71 @@ export function createGoogleTools(d: GoogleToolDeps): GoogleTools {
           dismiss: true
         }
       }
+    },
+
+    async moveEvent(words, date, time) {
+      const found = await findEvents(words)
+      if (!Array.isArray(found)) return found
+      return pickThen(found, '옮길', async (e) => {
+        if (e.allDay && time) return say('종일 일정은 날짜로만 옮길 수 있어요')
+        const day = date ? dayOf(date) : e.start
+        const [h, m] = time ? time.split(':').map(Number) : [e.start.getHours(), e.start.getMinutes()]
+        const start = e.allDay
+          ? new Date(day.getFullYear(), day.getMonth(), day.getDate())
+          : new Date(day.getFullYear(), day.getMonth(), day.getDate(), h, m)
+        const end = new Date(start.getTime() + (e.end.getTime() - e.start.getTime()))
+        const prompt: Presentation = {
+          kind: 'card',
+          title: '일정을 옮길까요?',
+          rows: [
+            { label: '', value: `${e.title} · ${when(e.start, e.allDay)} → ${when(start, e.allDay)}` },
+            ...(e.recurring ? [{ label: '', value: '반복 일정 중 이번 것만' }] : [])
+          ],
+          actions: [
+            { id: 'yes', label: '옮기기' },
+            { id: 'no', label: '취소' }
+          ]
+        }
+        return askOrRun('fileChange', d.safeMode(), prompt, async () => {
+          try {
+            await d.calendar.move(e.id, start, end, e.allDay, d.tz)
+          } catch (err) {
+            console.error('[haru] calendar move failed:', err instanceof Error ? err.message : err)
+            return say('일정을 옮기지 못했어요')
+          }
+          d.afterInsert()
+          return say(`${e.title} 일정을 옮겼어요`)
+        })
+      })
+    },
+
+    async deleteEvent(words) {
+      const found = await findEvents(words)
+      if (!Array.isArray(found)) return found
+      return pickThen(found, '지울', async (e) => {
+        const prompt: Presentation = {
+          kind: 'card',
+          title: '일정을 지울까요?',
+          rows: [
+            { label: '', value: `${e.title} · ${when(e.start, e.allDay)}` },
+            ...(e.recurring ? [{ label: '', value: '반복 일정 중 이번 것만' }] : [])
+          ],
+          actions: [
+            { id: 'yes', label: '지우기' },
+            { id: 'no', label: '취소' }
+          ]
+        }
+        return askOrRun('delete', d.safeMode(), prompt, async () => {
+          try {
+            await d.calendar.remove(e.id)
+          } catch (err) {
+            console.error('[haru] calendar delete failed:', err instanceof Error ? err.message : err)
+            return say('일정을 지우지 못했어요')
+          }
+          d.afterInsert()
+          return say(`${e.title} 일정을 지웠어요`)
+        })
+      })
     },
 
     async action(n) {
