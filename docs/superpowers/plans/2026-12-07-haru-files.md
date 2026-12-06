@@ -204,3 +204,5 @@ expect(bundleIntent('openFolder', { folder: 'other', name: 'Haru' })).toEqual({ 
 ## 기록
 
 (실행하면서 채운다: Task 1 손 확인 시간, 평가 점수, PC 확인 결과.)
+
+**Task 1 손 확인(2026-12-07, Claude)**: 도우미를 띄워 요청 3개(README·json 검색, 틀린 SQL)를 보내고 끝나기까지 0.75초(C# 컴파일 포함, 연결은 첫 요청에 한 번). 틀린 SQL·색인 서비스 오류는 `no index`. 이 PC의 색인에는 사용자 폴더(바탕 화면·문서)가 없고 `%USERPROFILE%\AppData` 아래 폴더 위주 약 460개뿐이라 README·json은 0건, "Local" 같은 폴더 이름은 이름(LIKE)·내용(CONTAINS)·종류 조건 모두 찾았다. `System.ItemPathDisplay`는 번역된 경로("C:\사용자\…")라 열 수 없어서 `System.ItemUrl`("file:C:/Users/…")을 받아 바꾼다. JS 문자열 안의 `'\'`가 `'`로 바뀌어 경로의 역슬래시가 모두 빠졌던 것을 `[char]92`로 고쳤다(테스트 있음).
