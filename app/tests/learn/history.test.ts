@@ -1,8 +1,11 @@
-import { afterEach, beforeEach, expect, test } from 'vitest'
+import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { HistoryLog, MAX_HISTORY } from '../../src/main/learn/history'
+
+// The cap tests do 2,600 real appends (~1s alone); a busy full run once passed 5s.
+vi.setConfig({ testTimeout: 15_000 })
 
 const DAY = 86_400_000
 let dir: string

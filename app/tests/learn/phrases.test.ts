@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, expect, test } from 'vitest'
+import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
@@ -13,6 +13,9 @@ import {
 } from '../../src/main/learn/phrases'
 import type { ExecIntent } from '../../src/main/ai/types'
 import { DEFAULT_MEMORY, JsonStore } from '../../src/main/store/jsonStore'
+
+// The cap tests do 500+ real memory.json saves (~1s alone); a busy full run once passed 5s.
+vi.setConfig({ testTimeout: 15_000 })
 
 /** Learns each [text, intent, spokenName] at time i (later entries are more recent). */
 function phrasesWith(
