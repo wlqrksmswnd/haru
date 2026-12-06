@@ -114,6 +114,7 @@ describe('file bundle (stage 3.5-3)', () => {
     expect(bundlesFor('작년에 쓴 제주도 여행 계획 어디 있지')).toEqual([])
     expect(bundlesFor('작년에 쓴 제주도 여행 계획 파일 어디 있지')).toContain('file')
     expect(bundlesFor('다운로드 폴더 열어')).toContain('file')
+    expect(bundlesFor('내려받은 거 모아 둔 데 열어줘')).toContain('file') // eval 2026-12-07: 0/3 without it
   })
 
   test('calls are checked again', () => {

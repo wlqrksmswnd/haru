@@ -2561,3 +2561,20 @@ describe('files (stage 3.5-3)', () => {
     expect(presented).toEqual([bubble('파일을 다룰 수 없어요')])
   })
 })
+
+// PC check 2026-12-07: a file search that found nothing showed "서버 켜기 / 테스트 돌리기" candidates
+test('a file search that finds nothing says so, with no candidate card (AI or not)', async () => {
+  const miss = { present: bubble("'도쿄' 파일을 못 찾았어요"), miss: true as const }
+  const files = {
+    find: vi.fn(async (): Promise<ToolOutcome> => miss),
+    openFolder: vi.fn(async (): Promise<ToolOutcome> => miss),
+    recent: vi.fn(async (): Promise<ToolOutcome> => miss)
+  }
+  const cands = [{ label: '서버 켜기', intent: { kind: 'startServer' as const } }]
+  const a = learnSetup([{ kind: 'unknown' }, { kind: 'unknown' }], { files, match: matchIntentReal }, { candidates: cands })
+  await a.orch.handleTranscript('도쿄 찾아줘')
+  expect(a.presented.at(-1)).toEqual(miss.present)
+  const b = learnSetup([], { files, match: matchIntentReal, ai: undefined }, { candidates: cands })
+  await b.orch.handleTranscript('도쿄 찾아줘')
+  expect(b.presented.at(-1)).toEqual(miss.present)
+})

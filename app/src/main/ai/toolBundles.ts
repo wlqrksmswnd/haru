@@ -16,7 +16,7 @@ const WORDS: [Bundle, RegExp][] = [
   ['media', /볼륨|소리|음량|노래|음악|곡|재생|멈춰|일시정지|틀어/],
   ['web', /사이트|홈페이지|웹|페이지|검색|주소/],
   ['docker', /도커|docker|컨테이너/i],
-  ['file', /파일|문서|폴더|찾아|사진|메모|다운로드|바탕화면|최근/]
+  ['file', /파일|문서|폴더|찾아|사진|메모|다운로드|내려받|다운받|바탕화면|최근/]
 ]
 
 export function bundlesFor(text: string): Bundle[] {

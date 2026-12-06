@@ -277,6 +277,9 @@ const NOT_LEARNED = new Set<string>([
   'recentFiles'
 ])
 
+/** A miss of these says what was looked for: other commands as candidates would only hide it. */
+const NO_CANDIDATES_ON_MISS = new Set<string>(['findFiles', 'openFolder', 'recentFiles'])
+
 const isMiss = (o: ToolOutcome): boolean => 'present' in o && o.miss === true
 const resultOf = (o: ToolOutcome): HistoryResult =>
   'confirm' in o ? 'asked' : o.miss ? 'miss' : 'ok'
@@ -506,7 +509,8 @@ export class Orchestrator {
       if (learned === true) return
       miss ??= learned
       if (ai) return this.viaAi(ai, u, miss, intent?.kind, bigFirst)
-      if (allowAsk && (await this.offerCandidates(u))) return
+      const plainMiss = miss !== null && intent !== null && NO_CANDIDATES_ON_MISS.has(intent.kind)
+      if (allowAsk && !plainMiss && (await this.offerCandidates(u))) return
       this.showUnknown(u, miss)
     }, u)
   }
@@ -657,6 +661,7 @@ export class Orchestrator {
       r = await this.interpret(ai, u, text, ctx, SONNET)
     }
     const unknown = async (fallback?: string): Promise<void> => {
+      if (miss && ruleKind && NO_CANDIDATES_ON_MISS.has(ruleKind)) return this.showUnknown(u, miss)
       if (await this.offerCandidates(u)) return
       if (fallback) {
         this.log(u, 'none', 'error')
