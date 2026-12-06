@@ -127,6 +127,17 @@ describe('DesktopHost', () => {
     expect(HOST_SCRIPT).toContain("'exists' { $out.exists = [HaruNative]::Exists([long]$r.hwnd) }")
   })
 
+  it('reads the text of a window (OCR, stage 3.5-4)', async () => {
+    const f = fakeSpawner()
+    const host = new DesktopHost(f.spawn, { scriptPath: 'h.ps1' })
+    const r = host.request({ op: 'ocr', hwnd: 5 })
+    expect(f.children[0].written).toEqual(['{"id":1,"op":"ocr","hwnd":5}'])
+    f.children[0].emit(JSON.stringify({ id: 1, ok: true, text: '배송 완료' }))
+    await expect(r).resolves.toEqual({ ok: true, text: '배송 완료' })
+    expect(HOST_SCRIPT).toContain("'ocr' {")
+    expect(HOST_SCRIPT).toContain('TryCreateFromUserProfileLanguages')
+  })
+
   // Hand check: a JS string turned the script's '\' into ', so paths lost every backslash.
   it('the helper script maps search URLs to Windows paths with backslashes, in ASCII only', () => {
     expect(HOST_SCRIPT).toContain("-replace '/', [string][char]92")

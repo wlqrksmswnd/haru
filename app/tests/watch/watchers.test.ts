@@ -1,5 +1,5 @@
 import { expect, test, vi } from 'vitest'
-import { Watchers, type WatchDeps } from '../../src/main/watch/watchers'
+import { Watchers, textMatches, type WatchDeps } from '../../src/main/watch/watchers'
 import { HOLD_MS, type Presentation } from '../../src/main/commands/types'
 
 function setup(over: Partial<WatchDeps> = {}) {
@@ -79,4 +79,52 @@ test('nothing watched: a tick does no work', async () => {
   await w.tick()
   expect(deps.listDownloads).not.toHaveBeenCalled()
   expect(deps.windowExists).not.toHaveBeenCalled()
+})
+
+const shop = { hwnd: 5, title: '쿠팡 - Chrome', pid: 50 }
+
+test('text: tells when it appears, with the window title; read once per tick', async () => {
+  const reads: string[] = ['주문 상세', '주문 상세 배송 중', '주문 상세 … 배송 완료 …']
+  const readText = vi.fn(async () => reads.shift() ?? '')
+  const { w, shown } = setup({ readText })
+  expect(await w.add({ kind: 'text', text: '배송 완료' }, shop)).toBe("'배송 완료' 뜨면 알려 드릴게요")
+  expect(readText).toHaveBeenCalledTimes(1)
+  await w.tick()
+  expect(readText).toHaveBeenCalledTimes(2)
+  expect(shown).toEqual([])
+  await w.tick()
+  expect(shown).toEqual([{ kind: 'bubble', text: "'배송 완료'가 떴어요 — 쿠팡 - Chrome", holdMs: HOLD_MS }])
+  expect(w.list()).toEqual([])
+})
+
+test('text: minimized is skipped, gone ends, unavailable is never added', async () => {
+  const reads: (string | 'minimized' | 'gone')[] = ['', 'minimized', 'gone']
+  const { w, shown } = setup({ readText: vi.fn(async () => reads.shift() ?? '') })
+  await w.add({ kind: 'text', text: '완료' }, shop)
+  await w.tick()
+  expect(shown).toEqual([])
+  expect(w.list()).toHaveLength(1)
+  await w.tick()
+  expect(shown).toEqual([{ kind: 'bubble', text: "창이 닫혀서 '완료' 그만 볼게요", holdMs: HOLD_MS }])
+  const none = setup({ readText: vi.fn(async () => 'unavailable' as const) })
+  expect(await none.w.add({ kind: 'text', text: '완료' }, shop)).toBe('글자 인식을 쓸 수 없어요')
+  expect(none.w.list()).toEqual([])
+})
+
+test('text already on screen at the start: waits for one more (a terminal\'s earlier "완료")', async () => {
+  const reads = ['빌드 완료', '빌드 완료', '', '빌드 완료']
+  const { w, shown } = setup({ readText: vi.fn(async () => reads.shift() ?? '') })
+  await w.add({ kind: 'text', text: '완료' }, shop)
+  await w.tick()
+  expect(shown).toEqual([])
+  await w.tick() // scrolled away
+  expect(shown).toEqual([])
+  await w.tick() // a new one
+  expect(shown).toHaveLength(1)
+})
+
+test('textMatches ignores spaces and case', () => {
+  expect(textMatches('배 송  완료', '배송 완료')).toBe(true)
+  expect(textMatches('BUILD Done', 'build done')).toBe(true)
+  expect(textMatches('완', '완료')).toBe(false)
 })

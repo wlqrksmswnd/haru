@@ -38,9 +38,28 @@ type Watch = {
   /** download: the names there at the start, and checks in a row with nothing being received. */
   before?: Set<string>
   quiet?: number
+  /** text: how many times it was on screen at the least since the start (a new one is more). */
+  seen?: number
 }
 
 const quote = (s: string): string => `'${s}'`
+const squash = (s: string): string => s.replace(/\s+/g, '').toLowerCase()
+/** "이" after a final consonant, else "가". */
+const iGa = (s: string): string => {
+  const c = s.charCodeAt(s.length - 1) - 0xac00
+  return c >= 0 && c <= 11171 && c % 28 !== 0 ? '이' : '가'
+}
+
+/** How many times `want` is in the screen text, spaces and case ignored (OCR splits words). */
+function countIn(screen: string, want: string): number {
+  const w = squash(want)
+  if (!w) return 0
+  return squash(screen).split(w).length - 1
+}
+
+export function textMatches(screen: string, want: string): boolean {
+  return countIn(screen, want) > 0
+}
 
 export class Watchers {
   private watches: Watch[] = []
@@ -74,7 +93,8 @@ export class Watchers {
         const first = await this.deps.readText(target.hwnd)
         if (first === 'unavailable') return '글자 인식을 쓸 수 없어요'
         if (first === 'gone') return '그 창이 닫혀 있어요'
-        this.watches.push({ spec, target, label: quote(spec.text), since })
+        // Already there (a terminal's earlier "완료"): a new one is wanted
+        this.watches.push({ spec, target, label: quote(spec.text), since, seen: countIn(first === 'minimized' ? '' : first, spec.text) })
         return `${quote(spec.text)} 뜨면 알려 드릴게요`
       }
       default:
@@ -147,6 +167,15 @@ export class Watchers {
       if (await this.deps.windowExists(w.target.hwnd)) return null
       const name = quote(w.target.title)
       return held(s.reason === 'task' ? `${name} 끝난 것 같아요(창이 닫혔어요)` : `${name} 창이 닫혔어요`)
+    }
+    if (s.kind === 'text' && w.target) {
+      const read = await this.deps.readText(w.target.hwnd)
+      if (read === 'minimized' || read === 'unavailable') return null
+      if (read === 'gone') return held(`창이 닫혀서 ${w.label} 그만 볼게요`)
+      const n = countIn(read, s.text)
+      if (n > (w.seen ?? 0)) return held(`${w.label}${iGa(s.text)} 떴어요 — ${w.target.title}`)
+      w.seen = Math.min(w.seen ?? 0, n)
+      return null
     }
     return null
   }

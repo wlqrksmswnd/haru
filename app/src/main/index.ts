@@ -626,7 +626,15 @@ function start(): void {
       if (r?.ok && typeof r.exists === 'boolean') return r.exists
       return (await listWindows()).some((w) => w.hwnd === hwnd)
     },
-    readText: async () => 'unavailable',
+    // Windows OCR through the helper; a timed-out read is skipped (unavailable), not an end
+    readText: async (hwnd) => {
+      const r = await desktopHost?.request({ op: 'ocr', hwnd }).catch(() => null)
+      if (!r) return 'unavailable'
+      if (r.ok) return r.text ?? ''
+      if (r.error === 'minimized') return 'minimized'
+      if (r.error === 'no window') return 'gone'
+      return 'unavailable'
+    },
     notify: (p) => (orchestrator ? orchestrator.notifyWhenFree(p, { priority: true }) : present(p)),
     reveal: (file) => shell.showItemInFolder(path.join(app.getPath('downloads'), file))
   })
