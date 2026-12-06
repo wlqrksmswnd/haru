@@ -2293,3 +2293,58 @@ describe('windows (stage 3.5-2)', () => {
     expect(presented).toEqual([bubble('창을 다룰 수 없어요')])
   })
 })
+
+describe('sites (stage 3.5-2)', () => {
+  const miss = vi.fn(async (): Promise<ToolOutcome> => ({ present: bubble('no shortcut'), miss: true }))
+
+  test('no app called 유튜브: the site opens, by rule, without the sentence in the history', async () => {
+    const record = vi.fn()
+    const openUrl = vi.fn()
+    const { presented, orch } = setup({
+      match: matchIntentReal,
+      launchApp: miss,
+      openUrl,
+      learning: {
+        match: () => [],
+        learn: () => null,
+        used: vi.fn(),
+        forget: vi.fn(),
+        candidates: async () => [],
+        record,
+        stats: () => ({ phrases: 0, noAiRate: null })
+      }
+    })
+    await orch.handleTranscript('유튜브 열어줘')
+    expect(openUrl).toHaveBeenCalledWith('https://www.youtube.com')
+    expect(presented).toEqual([bubble('유튜브 열었어요')])
+    expect(record.mock.calls[0][0]).toMatchObject({ text: null, by: 'rule', kind: 'openSite', result: 'ok' })
+  })
+
+  test('the app wins when it is installed', async () => {
+    const openUrl = vi.fn()
+    const { presented, orch } = setup({ match: matchIntentReal, openUrl })
+    await orch.handleTranscript('유튜브 열어줘')
+    expect(openUrl).not.toHaveBeenCalled()
+    expect(presented).toEqual([bubble('launched')])
+  })
+
+  test('a search page from the rules', async () => {
+    const openUrl = vi.fn()
+    const { presented, orch } = setup({ match: matchIntentReal, openUrl })
+    await orch.handleTranscript('유튜브에서 로파이 음악 검색해줘')
+    expect(openUrl).toHaveBeenCalledWith(expect.stringMatching(/^https:\/\/www\.youtube\.com\/results\?search_query=/))
+    expect(presented).toEqual([bubble('유튜브 검색: 로파이 음악 열었어요')])
+  })
+
+  test('not in the table and no project: on to the AI as before', async () => {
+    const interpret = vi.fn(async () => ({ kind: 'unknown' as const }))
+    const { orch } = setup({
+      match: matchIntentReal,
+      launchApp: miss,
+      resolveProject: vi.fn(async () => ({ error: 'no project', miss: true as const })),
+      ai: { interpreter: { interpret }, context: async () => ({ apps: [], projects: [] }) }
+    })
+    await orch.handleTranscript('애플 열어줘')
+    expect(interpret).toHaveBeenCalled()
+  })
+})

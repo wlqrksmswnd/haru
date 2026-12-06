@@ -21,6 +21,7 @@ import type { AiBudget, AiSpend, HandledBy, HistoryEntry, HistoryResult } from '
 import type { Candidate } from './learn/candidates'
 import type { GoogleTools } from './google/tools'
 import type { DesktopTools } from './tools/windows'
+import { siteFor } from './commands/sites'
 
 export type HaruState = 'idle' | 'listening' | 'working'
 export type AliasKind = 'app' | 'project'
@@ -230,7 +231,8 @@ const NO_PROJECT = new Set<string>([
   'arrangeWindows',
   'closeApp',
   'volume',
-  'media'
+  'media',
+  'openSite'
 ])
 /** Google commands carry a title and a date: no one-slot phrase template fits them, and the
  * history keeps no sentence for them. */
@@ -241,7 +243,9 @@ const NOT_LEARNED = new Set<string>([
   // several windows and places, an op or a level: no one-slot template holds them
   'arrangeWindows',
   'volume',
-  'media'
+  'media',
+  // a search page's address holds what was searched: kept out of the history like a question
+  'openSite'
 ])
 
 const isMiss = (o: ToolOutcome): boolean => 'present' in o && o.miss === true
@@ -432,6 +436,14 @@ export class Orchestrator {
         if (!isMiss(o)) {
           this.log(u, 'rule', resultOf(o), intent)
           return this.show(o)
+        }
+        // "유튜브 열어줘" with no YouTube app: the site, before projects
+        const site = intent.kind === 'launchApp' ? siteFor(intent.app) : null
+        if (site) {
+          const asSite: ExecIntent = { kind: 'openSite', ...site }
+          const s = await this.run(asSite)
+          this.log(u, 'rule', resultOf(s), asSite)
+          return this.show(s)
         }
         // "패스믹스 열어줘": the rules read "열어" as an app, but it may be a project
         if (intent.kind === 'launchApp' && /열어/.test(text)) {
@@ -1257,6 +1269,10 @@ export class Orchestrator {
         return d.desktop ? d.desktop.volume(intent.op, intent.level) : { present: bubble(NO_DESKTOP) }
       case 'media':
         return d.desktop ? d.desktop.media(intent.op) : { present: bubble(NO_DESKTOP) }
+      case 'openSite':
+        if (!isWebUrl(intent.url)) return { present: bubble('열 수 없는 주소예요') }
+        d.openUrl(intent.url)
+        return { present: bubble(`${intent.label} 열었어요`), ok: true }
       case 'openProject':
       case 'startServer':
       case 'stopServer':

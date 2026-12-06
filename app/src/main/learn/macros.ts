@@ -66,6 +66,8 @@ export function stepLabel(i: ExecIntent): string {
       return i.op === 'set'
         ? `볼륨 ${i.level ?? 0}%`
         : { up: '볼륨 올리기', down: '볼륨 내리기', mute: '음소거', unmute: '음소거 풀기' }[i.op]
+    case 'openSite':
+      return `${i.label} 열기`
     case 'media':
       return { playPause: '재생/일시정지', next: '다음 곡', previous: '이전 곡' }[i.op]
     case 'arrangeWindows':

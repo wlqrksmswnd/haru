@@ -5,6 +5,7 @@ import { parseMacroDefinition } from './macroParse'
 import { isMailQuery, parseAddEvent, parseScheduleQuery } from '../google/dateParse'
 import { parseArrange, parseCloseApp } from './windowParse'
 import { parseMedia, parseVolume } from './mediaParse'
+import { parseSite } from './sites'
 
 // "음": Whisper often writes a short "응" that way (PC test 2026-12-05)
 const YES = /^(응|음|어|네|예|넵|그래|좋아|맞아|웅)(\s*(그래|좋아|해|해줘))?$/
@@ -176,6 +177,11 @@ export function matchIntent(text: string, now: Date = new Date()): Intent | null
 
   const logs = t.match(/^(?:(.*?)\s+)?로그(?:\s*(?:보여|보기|확인|줘|열어)|$)/)
   if (logs) return withProject('showLogs', logs[1]?.replace(/\s*(?:개발\s*)?서버$/, '').replace(/^개발$/, ''))
+
+  // "유튜브 들어가줘", "네이버 사이트 열어줘", "○○ 검색해줘". "유튜브 열어줘" stays an app: the
+  // orchestrator opens the site when no such app is installed.
+  const site = parseSite(t)
+  if (site) return { kind: 'openSite', ...site }
 
   // Volume and media keys, before windows: "소리 꺼줘" is no app (stage 3.5-2)
   const volume = parseVolume(t)

@@ -61,6 +61,8 @@ export type Intent =
   | { kind: 'volume'; op: VolumeOp; level?: number }
   /** "다음 곡", "노래 멈춰": the media keys, heard by whatever player is playing */
   | { kind: 'media'; op: MediaOp }
+  /** "유튜브 들어가줘", "○○ 검색해줘": a known site or a search page in the browser */
+  | { kind: 'openSite'; url: string; label: string }
 export type CardRow = { label: string; value: string }
 /**
  * Card buttons: yes/no, `pick:<i>` for the i-th (0-based) choice, and on an AI answer card
