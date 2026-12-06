@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## 프로젝트
 
-**하루(Haru)**는 Windows 11 화면 구석에 사는 캐릭터형 음성 비서다. 단축키(나중에는 호출어 "하루야")를 누르고 한국어로 말하면, 개발 잡일(앱 실행, 포트 확인·종료, VS Code로 프로젝트 열기, 개발 서버 켜기·끄기·로그)을 처리하고 캐릭터의 말풍선·카드·로그 패널로 결과를 보여준다. 목소리(TTS)는 없다. 사용자는 지금 한 명(개발자 본인)이지만 다른 사람도 불편 없이 쓸 수 있게 만든다.
+**하루(Haru)**는 Windows 11 화면 구석에 사는 캐릭터형 음성 비서다. 2026-12-06부터 개발 비서에서 Atticus 같은 범용 비서로 넓히는 중이다(로드맵 3.5단계). 단축키(나중에는 호출어 "하루야")를 누르고 한국어로 말하면, 개발 잡일(앱 실행, 포트 확인·종료, VS Code로 프로젝트 열기, 개발 서버 켜기·끄기·로그)을 처리하고 캐릭터의 말풍선·카드·로그 패널로 결과를 보여준다. 목소리(TTS)는 없다. 사용자는 지금 한 명(개발자 본인)이지만 다른 사람도 불편 없이 쓸 수 있게 만든다.
 
 - 대화와 문서는 한국어로 쓴다.
 - Windows 11 전용. 셸 호출은 Windows PowerShell 5.1(`powershell.exe -NoProfile -NonInteractive`). WSL 비지원.
@@ -13,7 +13,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 ## 로드맵과 계획 (규칙)
 
 **로드맵·설계·계획은 모두 `docs/superpowers/`에 있다.**
-- `docs/superpowers/specs/` = 설계 문서. `2026-12-01-haru-design.md`(전체 설계), `2026-12-02-haru-settings-design.md`(4~7단계 결정. 게임 모드는 이 문서가 앞 문서보다 우선)
+- `docs/superpowers/specs/` = 설계 문서. `2026-12-01-haru-design.md`(전체 설계), `2026-12-02-haru-settings-design.md`(4~7단계 결정. 게임 모드는 이 문서가 앞 문서보다 우선), `2026-12-06-haru-general-assistant-design.md`(3.5단계 범용 비서. 처음 설계의 "보던 창을 떠나지 않는다" 원칙과 개발 전용 정의를 대체)
 - `docs/superpowers/plans/` = 단계별 구현 계획. `2026-12-01-haru-core-loop.md`의 맨 위에 **전체 로드맵(1~7단계)**이 있다.
 
 **새 단계를 시작할 때는 로드맵과 관련 설계 문서를 먼저 읽고, 그 단계의 구체적인 계획을 `docs/superpowers/plans/YYYY-MM-DD-<주제>.md`로 새로 쓴 뒤 구현한다.** 설계 문서에 "(사용자 결정)"으로 적힌 것은 다시 묻거나 바꾸지 않는다.
