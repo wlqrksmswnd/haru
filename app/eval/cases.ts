@@ -124,11 +124,11 @@ export const CASES: Case[] = [
 
   // ── 배운 표현: 앞 문장을 AI가 알아들어 배운 뒤 (키 없이도 맞아야 함)
   { text: '5173 날려', expect: { do: 'killPort', port: 5173 }, layer: 'learned', learned: [KILL_8081] },
-  { text: '3000번 날려', expect: { do: 'killPort', port: 3000 }, layer: 'learned', learned: [KILL_8081], known: "포트 빈칸 뒤 '번'(D ㉡)" },
-  { text: '이 날려', expect: { do: 'nothing' }, layer: 'learned', learned: [KILL_8081], known: '한 글자 한글 숫자를 포트로 받음(D ㉠)' },
+  { text: '3000번 날려', expect: { do: 'killPort', port: 3000 }, layer: 'learned', learned: [KILL_8081], note: "포트 빈칸 뒤 '번'(D ㉡)" },
+  { text: '이 날려', expect: { do: 'nothing' }, layer: 'learned', learned: [KILL_8081], note: '한 글자 한글 숫자는 포트가 아님(D ㉠)' },
   { text: '디코 띄워줘', expect: { do: 'launchApp', app: 'Discord' }, layer: 'learned', learned: [CHROME_UP] },
-  { text: '크롬을 띄워줘', expect: { do: 'launchApp', app: 'Google Chrome' }, layer: 'learned', learned: [CHROME_UP], known: '조사를 안 뗌(D)' },
+  { text: '크롬을 띄워줘', expect: { do: 'launchApp', app: 'Google Chrome' }, layer: 'learned', learned: [CHROME_UP], note: '조사 떼기(D)' },
   { text: '서버 올려', expect: { do: 'startServer', project: H }, layer: 'learned', learned: [{ text: '서버 올려줘', intent: { kind: 'startServer' } }] },
   { text: 'scheduler 서버 올려줘', expect: { do: 'startServer', project: 'scheduler' }, layer: 'learned', learned: [{ text: 'bookdam 서버 올려줘', intent: { kind: 'startServer', project: 'bookdam' } }] },
-  { text: '지금 scheduler 띄워줘', expect: { do: 'openProject', project: 'scheduler' }, layer: 'learned', learned: [{ text: 'bookdam 지금 띄워줘', intent: { kind: 'openProject', project: 'bookdam' } }], known: '어순이 다름(D)' }
+  { text: '지금 scheduler 띄워줘', expect: { do: 'openProject', project: 'scheduler' }, layer: 'learned', learned: [{ text: 'bookdam 지금 띄워줘', intent: { kind: 'openProject', project: 'bookdam' } }], note: '어순(D)' }
 ]
