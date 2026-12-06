@@ -3,7 +3,7 @@ import type { Intent } from '../commands/types'
 /** The Intents the AI may choose: everything that does something (no card answers). */
 export type ExecIntent = Exclude<
   Intent,
-  { kind: 'confirm' | 'choose' | 'misheard' | 'learningStats' }
+  { kind: 'confirm' | 'choose' | 'misheard' | 'learningStats' | 'aiBudget' }
 >
 
 /** Everything the AI is told besides the spoken sentence: names only, never paths. */
@@ -18,7 +18,22 @@ export type AiContext = {
 
 export type AiSource = { host: string; url: string }
 
-export type AiResult =
+/** One interpret call: model, wall time, list-price cost and tokens (summed over a paused search). */
+export type AiUsage = {
+  model: string
+  ms: number
+  usd: number
+  inputTokens: number
+  outputTokens: number
+  cacheWrite: number
+  cacheRead: number
+  searches: number
+}
+
+/** `usage`: absent when no request was made (no key, or a fake interpreter in tests). */
+export type AiResult = AiResultKind & { usage?: AiUsage }
+
+type AiResultKind =
   /** spokenName: the name as the user said it ("디코"), the raw material for an alias. */
   /** unsure: the project was picked from its description, not its name → ask first. */
   | { kind: 'intent'; intent: ExecIntent; spokenName?: string; unsure?: true }

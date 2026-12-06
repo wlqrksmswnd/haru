@@ -120,3 +120,8 @@ test('Google: add an event, ask for the schedule or mail', () => {
   expect(matchIntent('크롬 켜줘', now)).toEqual({ kind: 'launchApp', app: '크롬' })
   expect(matchIntent('메일 앱 켜줘', now)).toEqual({ kind: 'launchApp', app: '메일 앱' })
 })
+
+test.each(['AI 얼마나 썼어?', 'ai 얼마나 썼어', '에이아이 얼마나 썼어', 'AI 비용 얼마야', 'AI 얼마 썼어'])(
+  'AI spend: %s',
+  (text) => expect(matchIntent(text)).toEqual({ kind: 'aiBudget' })
+)

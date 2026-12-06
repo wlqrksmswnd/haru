@@ -24,7 +24,7 @@ const hasKey = !!process.env.ANTHROPIC_API_KEY || !!process.env.ANTHROPIC_AUTH_T
 
 test.skipIf(!hasKey)('eval set with the real AI', async () => {
   const sink: { calls: AiCall[] } = { calls: [] }
-  const interpreter = liveInterpreter(() => new Anthropic(), sink)
+  const interpreter = liveInterpreter(() => new Anthropic())
   const repeat = Math.max(1, Math.floor(Number(process.env.EVAL_REPEAT ?? '1')) || 1)
   const runs: CaseResult[][] = []
   for (let i = 0; i < repeat; i++) {

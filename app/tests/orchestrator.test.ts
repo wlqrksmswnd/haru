@@ -1,4 +1,4 @@
-import { expect, test, vi } from 'vitest'
+import { describe, expect, test, vi } from 'vitest'
 import { Orchestrator, type Deps, type HaruState } from '../src/main/orchestrator'
 import type { Intent, Presentation, ToolOutcome } from '../src/main/commands/types'
 import type { Project } from '../src/main/context/projects'
@@ -1792,4 +1792,60 @@ test('notifyWhenFree: a priority notice replaces a plain waiting one', async () 
   await orch.handleAction('no')
   runTimers()
   expect(presented.slice(1)).toEqual([bubble('취소했어요'), code])
+})
+
+describe('AI budget (Task B)', () => {
+  const budget = (b: Partial<import('../src/main/learn/history').AiBudget>) => ({
+    calls: 50,
+    medianUsd: 0.00020333,
+    medianMs: 1900,
+    todayUsd: 0.05,
+    monthUsd: 0.41,
+    ...b
+  })
+
+  test('"AI 얼마나 썼어?" bubble: medians and this month', async () => {
+    const { orch, presented, learning } = learnSetup([], {
+      match: vi.fn(() => ({ kind: 'aiBudget' as const }))
+    })
+    Object.assign(learning, { budget: vi.fn(() => budget({})) })
+    await orch.handleTranscript('AI 얼마나 썼어?')
+    expect(presented[0]).toEqual(bubble('최근 50번 중앙값 $0.0002 · 1.9초, 이번 달 $0.41'))
+  })
+
+  test('over the Atticus target ($0.002 · 6s) says so', async () => {
+    const { orch, presented, learning } = learnSetup([], {
+      match: vi.fn(() => ({ kind: 'aiBudget' as const }))
+    })
+    const b = vi.fn(() => budget({ medianMs: 7000 }))
+    Object.assign(learning, { budget: b })
+    await orch.handleTranscript('AI 얼마나 썼어?')
+    expect(presented[0]).toEqual(bubble('최근 50번 중앙값 $0.0002 · 7.0초, 이번 달 $0.41 (목표보다 느려요)'))
+    b.mockReturnValueOnce(budget({ medianUsd: 0.003, medianMs: 7000 }))
+    await orch.handleTranscript('AI 얼마나 썼어?')
+    expect(presented[1]).toEqual(bubble('최근 50번 중앙값 $0.003 · 7.0초, 이번 달 $0.41 (목표보다 느리고 비싸요)'))
+    b.mockReturnValueOnce(budget({ calls: 0, medianUsd: null, medianMs: null, monthUsd: 0 }))
+    await orch.handleTranscript('AI 얼마나 썼어?')
+    expect(presented[2]).toEqual(bubble('아직 AI를 쓴 기록이 없어요'))
+  })
+
+  test('the AI call is recorded with the sentence', async () => {
+    const usage = {
+      model: 'claude-haiku-5-5',
+      ms: 1234,
+      usd: 0.0002,
+      inputTokens: 1,
+      outputTokens: 1,
+      cacheWrite: 0,
+      cacheRead: 0,
+      searches: 0
+    }
+    const { orch, learning } = learnSetup([{ ...aiLaunch('Discord', '디코'), usage }], {
+      launchApp: launcher()
+    })
+    await orch.handleTranscript('디코 켜줘')
+    expect(learning.record).toHaveBeenCalledWith(
+      expect.objectContaining({ by: 'ai', ai: [{ model: 'claude-haiku-5-5', ms: 1234, usd: 0.0002 }] })
+    )
+  })
 })

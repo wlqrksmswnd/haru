@@ -13,7 +13,7 @@ import { normalizeAlias, type Project, type Resolution } from './context/project
 import type { DevServerManager } from './tools/devServer'
 import type { TaskRunner } from './tools/taskRunner'
 import type { LearnedMatch } from './learn/phrases'
-import type { HandledBy, HistoryEntry, HistoryResult } from './learn/history'
+import type { AiBudget, AiSpend, HandledBy, HistoryEntry, HistoryResult } from './learn/history'
 import type { Candidate } from './learn/candidates'
 import type { GoogleTools } from './google/tools'
 
@@ -32,6 +32,8 @@ export type Learning = {
   record: (e: Omit<HistoryEntry, 'at'>) => void
   /** noAiRate: share of the last 7 days' commands handled without AI, 0..1 */
   stats: () => { phrases: number; noAiRate: number | null }
+  /** "AI 얼마나 썼어": from the history's AI calls. */
+  budget?: () => AiBudget
 }
 
 export type Deps = {
@@ -126,7 +128,13 @@ type Pending = {
   learnedKey?: string
 }
 /** One spoken sentence, recorded once in the history by whoever handled it last. */
-type Utterance = { text: string; source: SpeechSource; recorded: boolean }
+type Utterance = { text: string; source: SpeechSource; recorded: boolean; ai?: AiSpend[] }
+
+/** Atticus's budget: a typical AI call should cost under $0.002 and take under 6 seconds. */
+const TARGET_USD = 0.002
+const TARGET_MS = 6_000
+const dollars = (x: number): string =>
+  x >= 0.01 ? `$${x.toFixed(2)}` : x === 0 ? '$0' : `$${Number(x.toPrecision(2))}`
 
 const FORGOT = '그 말은 잊을게요'
 /** Only a bare "아니" forgets: "됐어", "그만" and the like are no correction. */
@@ -290,6 +298,7 @@ export class Orchestrator {
     }
     if (intent?.kind === 'misheard') return this.forgetLast(source)
     if (intent?.kind === 'learningStats') return this.showStats()
+    if (intent?.kind === 'aiBudget') return this.showBudget()
     const correction = matchCorrection(text)
     if (correction && this.pending) {
       // A confirm card is waiting: "아니, …" is a no before it is anything else.
@@ -471,6 +480,7 @@ export class Orchestrator {
   ): Promise<void> {
     const text = u.text
     const r = await ai.interpreter.interpret(text, await ai.context())
+    if (r.usage) (u.ai ??= []).push({ model: r.usage.model, ms: r.usage.ms, usd: r.usage.usd })
     const unknown = async (fallback?: string): Promise<void> => {
       if (await this.offerCandidates(u)) return
       if (fallback) {
@@ -685,6 +695,21 @@ export class Orchestrator {
     this.notify(bubble(`배운 표현 ${s.phrases}개${rate}`))
   }
 
+  private showBudget(): void {
+    const b = this.deps.learning?.budget?.()
+    if (!b || b.calls === 0 || b.medianUsd === null || b.medianMs === null) {
+      return this.notify(bubble('아직 AI를 쓴 기록이 없어요'))
+    }
+    const slow = b.medianMs > TARGET_MS
+    const dear = b.medianUsd > TARGET_USD
+    const over =
+      slow && dear ? ' (목표보다 느리고 비싸요)' : slow ? ' (목표보다 느려요)' : dear ? ' (목표보다 비싸요)' : ''
+    const secs = (b.medianMs / 1000).toFixed(1)
+    this.notify(
+      bubble(`최근 ${b.calls}번 중앙값 ${dollars(b.medianUsd)} · ${secs}초, 이번 달 ${dollars(b.monthUsd)}${over}`)
+    )
+  }
+
   /** History fields for a command: its value and the project it ran on. */
   private detail(intent: ExecIntent): Pick<HistoryEntry, 'value' | 'project'> {
     const value = valueOf(intent)
@@ -704,7 +729,8 @@ export class Orchestrator {
         source: u.source,
         by,
         ...(intent ? { kind: intent.kind, ...this.detail(intent) } : {}),
-        result
+        result,
+        ...(u.ai ? { ai: u.ai } : {})
       })
     )
   }

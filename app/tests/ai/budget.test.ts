@@ -1,0 +1,42 @@
+import { expect, test } from 'vitest'
+import { buildTools, systemPrompt } from '../../src/main/ai/claudeInterpreter'
+import type { AiContext } from '../../src/main/ai/types'
+
+/**
+ * Prompt-size guard (Atticus's BUDGET idea): the system prompt plus every tool, for a large
+ * setup, must stay under a fixed size. Raise the limit on purpose, not by accident.
+ * Started at the size on 2026-12-06 (24,089) plus 20%. Most of it is the project descriptions,
+ * repeated in each of the 9 project tools.
+ */
+const MAX_PROMPT_CHARS = 29_000
+
+function bigContext(): AiContext {
+  const projects = Array.from({ length: 30 }, (_, i) => `project-${i + 1}`)
+  return {
+    apps: Array.from({ length: 60 }, (_, i) => `App Number ${i + 1}`),
+    projects,
+    descriptions: Object.fromEntries(
+      projects.map((p) => [p, '친구들과 되는 시간을 칠하는 일정 조율 웹앱 같은 한 줄 설명'])
+    ),
+    google: { today: '2026-12-07 월요일' }
+  }
+}
+
+test('system prompt and tools for 30 described projects, 60 apps and Google stay small', () => {
+  const size = systemPrompt().length + JSON.stringify(buildTools(bigContext())).length
+  expect(size).toBeLessThanOrEqual(MAX_PROMPT_CHARS)
+})
+
+test('strict tools stay within 24 optional parameters with every tool on', () => {
+  type T = {
+    strict?: boolean
+    input_schema?: { properties?: Record<string, unknown>; required?: string[] }
+  }
+  const optional = (buildTools(bigContext()) as T[])
+    .filter((t) => t.strict)
+    .reduce((n, t) => {
+      const req = t.input_schema?.required ?? []
+      return n + Object.keys(t.input_schema?.properties ?? {}).filter((p) => !req.includes(p)).length
+    }, 0)
+  expect(optional).toBeLessThanOrEqual(24)
+})

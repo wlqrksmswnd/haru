@@ -491,7 +491,8 @@ function start(): void {
       forget: (key) => phrases.forget(key),
       candidates,
       record: (e) => history.record(e),
-      stats: () => ({ phrases: phrases.count(), noAiRate: history.noAiRate(7) })
+      stats: () => ({ phrases: phrases.count(), noAiRate: history.noAiRate(7) }),
+      budget: () => history.aiBudget()
     },
     rememberProject: (p) =>
       memory.update((m) => {

@@ -14,7 +14,7 @@ import { resolveProject, type Project } from '../src/main/context/projects'
 import { APP_ALIASES, findShortcut } from '../src/main/tools/apps'
 import { guessName } from '../src/main/commands/fuzzyName'
 import { createClaudeInterpreter } from '../src/main/ai/claudeInterpreter'
-import type { AiContext, AiResult, Interpreter } from '../src/main/ai/types'
+import type { AiContext, AiResult, AiUsage, Interpreter } from '../src/main/ai/types'
 import type { HandledBy, HistoryEntry } from '../src/main/learn/history'
 import { PhraseBook } from '../src/main/learn/phrases'
 import { DEFAULT_MEMORY, JsonStore } from '../src/main/store/jsonStore'
@@ -70,16 +70,8 @@ export type EvalCase = {
   note?: string
 }
 
-export type AiCall = {
-  model: string
-  ms: number
-  inputTokens: number
-  outputTokens: number
-  cacheWrite: number
-  cacheRead: number
-  searches: number
-  usd: number
-}
+/** One AI call as the interpreter reports it (`AiResult.usage`). */
+export type AiCall = AiUsage
 
 export type CaseResult = {
   text: string
@@ -101,18 +93,6 @@ export type CaseResult = {
   shown: string[]
 }
 
-/** Claude Haiku 5.5 list prices (USD per 1M tokens; 1h cache writes are 2x input). */
-const PRICE = { input: 0.1, output: 0.5, cacheWrite1h: 0.2, cacheRead: 0.01, search: 0.01 }
-
-export function costOf(u: Anthropic.Messages.Usage): number {
-  const tokens =
-    u.input_tokens * PRICE.input +
-    u.output_tokens * PRICE.output +
-    (u.cache_creation_input_tokens ?? 0) * PRICE.cacheWrite1h +
-    (u.cache_read_input_tokens ?? 0) * PRICE.cacheRead
-  return tokens / 1_000_000 + (u.server_tool_use?.web_search_requests ?? 0) * PRICE.search
-}
-
 let shortcutDir: string | null = null
 /** Empty .lnk files named like the fixture apps, so the real findShortcut ranks them. */
 function shortcuts(): string {
@@ -126,40 +106,9 @@ export function aiContext(): AiContext {
   return { apps: APPS, projects: PROJECT_NAMES, descriptions: DESCRIPTIONS, google: { today: TODAY } }
 }
 
-/**
- * The live interpreter: the real one, on a client that times every request and keeps its usage.
- * `sink` receives each call; the harness points it at the case being run.
- */
-export function liveInterpreter(
-  makeClient: () => Pick<Anthropic, 'messages'>,
-  sink: { calls: AiCall[] }
-): Interpreter {
-  return createClaudeInterpreter(() => {
-    const real = makeClient()
-    const messages = {
-      create: async (body: unknown, opts: unknown) => {
-        const started = Date.now()
-        const create = real.messages.create.bind(real.messages) as (
-          b: unknown,
-          o: unknown
-        ) => Promise<Anthropic.Message>
-        const msg = await create(body, opts)
-        const u = msg.usage
-        sink.calls.push({
-          model: String((body as { model?: unknown }).model),
-          ms: Date.now() - started,
-          inputTokens: u.input_tokens,
-          outputTokens: u.output_tokens,
-          cacheWrite: u.cache_creation_input_tokens ?? 0,
-          cacheRead: u.cache_read_input_tokens ?? 0,
-          searches: u.server_tool_use?.web_search_requests ?? 0,
-          usd: costOf(u)
-        })
-        return msg
-      }
-    }
-    return { messages } as unknown as Pick<Anthropic, 'messages'>
-  })
+/** The live interpreter: the real one, on the real client. Usage comes back on each result. */
+export function liveInterpreter(makeClient: () => Pick<Anthropic, 'messages'>): Interpreter {
+  return createClaudeInterpreter(makeClient)
 }
 
 /** A phrase book in a temp folder holding only the case's `learned` sentences. */
@@ -301,6 +250,7 @@ export async function runCase(
         interpret: async (text, ctx) => {
           const r = await interpreter.interpret(text, ctx)
           aiKinds.push(r.kind)
+          if (r.usage) sink.calls.push(r.usage)
           return r
         }
       },

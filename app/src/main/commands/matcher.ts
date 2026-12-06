@@ -7,6 +7,7 @@ import { isMailQuery, parseAddEvent, parseScheduleQuery } from '../google/datePa
 const YES = /^(응|음|어|네|예|넵|그래|좋아|맞아|웅)(\s*(그래|좋아|해|해줘))?$/
 const MISHEARD = /^(잘못\s*(알아\s*)?들었(어|어요|네|잖아)?|그거\s*아니(야|에요|라고))$/
 const LEARNING_STATS = /^(얼마나|뭐|뭘|뭐뭐)\s*배웠(어|어요|니|나)?$/
+const AI_BUDGET = /^(ai|에이아이)\s*(얼마나|얼마|많이)?\s*(썼|쓴|비용)/i
 const NO = /^(아니|아니요|아니에요|아니야|아냐|아뇨|싫어|취소|취소해|취소해줘|하지\s*마|그만|됐어)$/
 
 function normalize(text: string): string {
@@ -83,6 +84,7 @@ export function matchIntent(text: string, now: Date = new Date()): Intent | null
   if (NO.test(t)) return { kind: 'confirm', yes: false }
   if (MISHEARD.test(t)) return { kind: 'misheard' }
   if (LEARNING_STATS.test(t)) return { kind: 'learningStats' }
+  if (AI_BUDGET.test(t)) return { kind: 'aiBudget' }
 
   const choice = matchChoice(t)
   if (choice) return choice

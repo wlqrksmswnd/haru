@@ -26,6 +26,8 @@ export type Intent =
   | { kind: 'misheard' }
   /** "얼마나 배웠어": how many phrases are learned, how often no AI was needed */
   | { kind: 'learningStats' }
+  /** "AI 얼마나 썼어": median cost and time of recent AI calls, this month's total */
+  | { kind: 'aiBudget' }
 export type CardRow = { label: string; value: string }
 /**
  * Card buttons: yes/no, `pick:<i>` for the i-th (0-based) choice, and on an AI answer card

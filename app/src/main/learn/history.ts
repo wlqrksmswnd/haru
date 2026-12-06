@@ -26,6 +26,25 @@ export type HistoryEntry = {
   value?: string | number
   project?: string
   result: HistoryResult
+  /** The AI calls this sentence took (two when escalated to a bigger model). */
+  ai?: AiSpend[]
+}
+/** One AI call in the history: which model, how long, what it cost (list price). */
+export type AiSpend = { model: string; ms: number; usd: number }
+/** "AI 얼마나 썼어?": medians over the latest calls, and sums for today and this month. */
+export type AiBudget = {
+  calls: number
+  medianUsd: number | null
+  medianMs: number | null
+  todayUsd: number
+  monthUsd: number
+}
+
+function median(xs: number[]): number | null {
+  if (xs.length === 0) return null
+  const s = [...xs].sort((a, b) => a - b)
+  const m = Math.floor(s.length / 2)
+  return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2
 }
 
 export const MAX_HISTORY = 2000
@@ -94,6 +113,29 @@ export class HistoryLog {
       all++
     }
     return all === 0 ? null : local / all
+  }
+
+  /** Medians over the latest `n` AI calls; sums of today's and this month's (local time). */
+  aiBudget(n = 50): AiBudget {
+    const now = new Date(this.now())
+    const day = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime()
+    const month = new Date(now.getFullYear(), now.getMonth(), 1).getTime()
+    const calls: (AiSpend & { at: number })[] = []
+    for (const e of this.recent()) {
+      for (const c of Array.isArray(e.ai) ? e.ai : []) {
+        if (typeof c?.usd === 'number' && typeof c.ms === 'number') calls.push({ ...c, at: e.at })
+      }
+    }
+    const latest = calls.slice(-n)
+    const sum = (since: number): number =>
+      calls.filter((c) => c.at >= since).reduce((s, c) => s + c.usd, 0)
+    return {
+      calls: latest.length,
+      medianUsd: median(latest.map((c) => c.usd)),
+      medianMs: median(latest.map((c) => c.ms)),
+      todayUsd: sum(day),
+      monthUsd: sum(month)
+    }
   }
 
   /** How often each command kind, project and app was used (misses and errors not counted). */

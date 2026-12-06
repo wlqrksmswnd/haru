@@ -1,7 +1,8 @@
 import Anthropic from '@anthropic-ai/sdk'
-import type { AiContext, AiResult, AiSource, ExecIntent, Interpreter } from './types'
+import type { AiContext, AiResult, AiSource, AiUsage, ExecIntent, Interpreter } from './types'
+import { HAIKU, costOf } from './models'
 
-export const MODEL = 'claude-haiku-5-5'
+export const MODEL = HAIKU
 /** web_search_20260209 is not listed for Haiku 5.5; the basic version is. Checked live in Task 5. */
 export const WEB_SEARCH_TOOL = 'web_search_20250305' as const
 export const AI_TIMEOUT_MS = 15_000
@@ -287,12 +288,24 @@ export function createClaudeInterpreter(make: () => Pick<Anthropic, 'messages'>)
       // The date goes in the user turn, not the system prompt, so the cached prefix stays valid.
       const content = ctx.google ? `(오늘: ${ctx.google.today})\n${text}` : text
       const messages: Anthropic.MessageParam[] = [{ role: 'user', content }]
+      const model = MODEL
+      const started = Date.now()
+      const usage: AiUsage = {
+        model,
+        ms: 0,
+        usd: 0,
+        inputTokens: 0,
+        outputTokens: 0,
+        cacheWrite: 0,
+        cacheRead: 0,
+        searches: 0
+      }
+      const done = (r: AiResult): AiResult => ({ ...r, usage: { ...usage, ms: Date.now() - started } })
       try {
         for (let attempt = 0; attempt < 2; attempt++) {
-          const started = Date.now()
           const msg = await client.messages.create(
             {
-              model: MODEL,
+              model,
               max_tokens: MAX_TOKENS,
               output_config: { effort: 'low' },
               system,
@@ -302,22 +315,29 @@ export function createClaudeInterpreter(make: () => Pick<Anthropic, 'messages'>)
             // No SDK retries: on a dead network Haru must answer within one timeout, not three.
             { timeout: AI_TIMEOUT_MS, maxRetries: 0 }
           )
-          console.log('[haru] ai', `${Date.now() - started}ms`, msg.usage)
-          if (msg.stop_reason !== 'pause_turn') return parseResponse(msg, ctx, text)
+          const u = msg.usage
+          usage.inputTokens += u.input_tokens
+          usage.outputTokens += u.output_tokens
+          usage.cacheWrite += u.cache_creation_input_tokens ?? 0
+          usage.cacheRead += u.cache_read_input_tokens ?? 0
+          usage.searches += u.server_tool_use?.web_search_requests ?? 0
+          usage.usd += costOf(model, u)
+          console.log('[haru] ai', model, `${Date.now() - started}ms`, u)
+          if (msg.stop_reason !== 'pause_turn') return done(parseResponse(msg, ctx, text))
           // A long server-side search paused; sending its content back lets the server resume.
           messages.push({ role: 'assistant', content: msg.content })
         }
-        return { kind: 'error', reason: 'failed', detail: 'paused twice' }
+        return done({ kind: 'error', reason: 'failed', detail: 'paused twice' })
       } catch (e) {
         // No credentials at all surfaces at request time (CredentialsError), a bad key as a 401.
         if (e instanceof Anthropic.AuthenticationError || e instanceof Anthropic.CredentialsError) {
           return { kind: 'error', reason: 'noKey' }
         }
-        return {
+        return done({
           kind: 'error',
           reason: 'failed',
           detail: e instanceof Error ? e.message : String(e)
-        }
+        })
       }
     }
   }
