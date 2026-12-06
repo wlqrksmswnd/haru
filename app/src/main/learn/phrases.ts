@@ -1,5 +1,6 @@
 import { parseKoreanNumber } from '../commands/koreanNumber'
 import { matchIntent } from '../commands/matcher'
+import { parseOpenFolder } from '../commands/fileParse'
 import type { ExecIntent } from '../ai/types'
 import type { JsonStore, Memory } from '../store/jsonStore'
 
@@ -142,7 +143,11 @@ function valueOf(intent: ExecIntent): { slot: SlotKind; value: string | number }
     case 'media':
     case 'openSite':
     case 'docker':
+    case 'findFiles':
+    case 'recentFiles':
       return null
+    case 'openFolder':
+      return { slot: 'project', value: intent.name }
     default:
       return intent.project ? { slot: 'project', value: intent.project } : null
   }
@@ -246,6 +251,12 @@ function intentFor(kind: ExecIntent['kind'], value: string | number | undefined)
         : { kind, app: String(value).trim() }
     case 'showClaude':
       return { kind }
+    case 'openFolder': {
+      // the name decides whether it is a known folder ("다운로드") or a project's
+      const name = value === undefined ? '' : String(value).trim()
+      if (name === '') return null
+      return { kind, folder: parseOpenFolder(`${name} 폴더 열어`)?.folder ?? null, name }
+    }
     default: {
       if (!PROJECT_KINDS.has(kind)) return null
       const project = value === undefined ? '' : String(value).trim()

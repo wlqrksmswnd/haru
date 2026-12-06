@@ -1,4 +1,6 @@
 import type { NewEvent } from '../google/calendar'
+import type { FileQuery } from '../tools/fileSearch'
+import type { KnownFolder } from './fileParse'
 
 /** Where a window goes on its screen (stage 3.5-2). min/front have no place on screen. */
 export type Place = 'left' | 'right' | 'top' | 'bottom' | 'full' | 'min' | 'front'
@@ -71,6 +73,12 @@ export type Intent =
   | { kind: 'docker'; op: 'start' | 'stop'; name: string }
   | { kind: 'clipboard'; op: 'show' }
   | { kind: 'clipboard'; op: 'transform'; instruction: string }
+  /** "도쿄 여행 메모 찾아줘": Windows Search's index, by name and content (stage 3.5-3) */
+  | { kind: 'findFiles'; query: FileQuery }
+  /** "다운로드 폴더 열어줘" (folder: a known folder) or "Haru 폴더 열어줘" (folder null: a project's) */
+  | { kind: 'openFolder'; folder: KnownFolder | null; name: string }
+  /** "최근 파일 보여줘": the files Windows lists as recently used */
+  | { kind: 'recentFiles' }
 export type CardRow = { label: string; value: string }
 /**
  * Card buttons: yes/no, `pick:<i>` for the i-th (0-based) choice, and on an AI answer card
@@ -86,6 +94,8 @@ export type ActionId =
   | 'forget'
   | `pick:${number}`
   | `open:${number}`
+  /** A file card: show the i-th found file in its folder (stage 3.5-3). */
+  | `reveal:${number}`
   /** A Google notice or card button: what it does is kept in google/notices.ts under this number. */
   | `google:${number}`
 export const pickId = (i: number): ActionId => `pick:${i}`
@@ -96,7 +106,7 @@ export function isActionId(v: unknown): v is ActionId {
     v === 'copy' ||
     v === 'showClaude' ||
     v === 'forget' ||
-    (typeof v === 'string' && (/^pick:\d{1,2}$/.test(v) || /^open:\d$/.test(v) || /^google:\d{1,6}$/.test(v)))
+    (typeof v === 'string' && (/^pick:\d{1,2}$/.test(v) || /^open:\d$/.test(v) || /^reveal:\d$/.test(v) || /^google:\d{1,6}$/.test(v)))
   )
 }
 export type Presentation =
@@ -129,6 +139,8 @@ export type PendingAction = {
   run: () => Promise<Presentation | ToolOutcome>
   /** A choice may lead to another card (a candidate that needs confirming): a ToolOutcome. */
   choices?: (() => Promise<Presentation | ToolOutcome>)[]
+  /** `reveal:<i>` buttons: show the i-th file in its folder (a file card). */
+  reveal?: (() => void)[]
 }
 /**
  * `ok`: the tool really did it (app started, project opened). `miss`: the named target was not

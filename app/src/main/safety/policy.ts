@@ -233,6 +233,19 @@ export function classifyCommand(file: string, args: string[]): Verdict {
   return judgeWords([file, ...args], 'ps')
 }
 
+/** Files that run something when opened: a found file of these kinds is only shown in its folder. */
+const RUNNABLE = new Set([
+  'exe', 'com', 'scr', 'msi', 'msp', 'bat', 'cmd', 'ps1', 'psm1', 'vbs', 'vbe', 'js', 'jse', 'wsf', 'wsh',
+  'hta', 'cpl', 'jar', 'lnk', 'url', 'pif', 'reg', 'appref-ms', 'application', 'msc', 'scf', 'inf',
+  'py', 'pyw', 'chm', 'ws', 'wsc', 'sct', 'msix', 'msixbundle', 'appx', 'appxbundle', 'appinstaller',
+  'settingcontent-ms', 'library-ms', 'search-ms', 'diagcab', 'xll', 'ps2', 'psd1', 'mst'
+])
+export function isRunnableFile(p: string): boolean {
+  const name = p.split(/[\\/]/).pop() ?? ''
+  const dot = name.lastIndexOf('.')
+  return dot > 0 && RUNNABLE.has(name.slice(dot + 1).toLowerCase())
+}
+
 /**
  * New tools ask through this: with safe mode on a confirm card (nothing runs yet), otherwise the
  * work runs at once. Confirm cards from before stage 3.5 do not go through here.

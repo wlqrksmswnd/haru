@@ -65,6 +65,11 @@ export type Action =
   /** result: what follows "=" on the card, or "divZero" */
   | { do: 'calc'; result: string }
   | { do: 'docker'; op: string; name?: string }
+  /** words joined by spaces; an expected find matches when every expected word is among the found
+   * ones (the AI may add a word), and its kind when given. */
+  | { do: 'findFiles'; words: string; kind?: string }
+  | { do: 'openFolder'; folder: string | null; name?: string }
+  | { do: 'recentFiles' }
   /** A macro saved ("'집중 모드'라고 하면 …"): its name and step labels, joined by ", ". */
   | { do: 'saveMacro'; name: string; steps: string }
   /** An AI answer card or bubble, and no tool run. */
@@ -196,6 +201,13 @@ const hostOf = (url: string): string => {
 
 function same(a: Action, b: Action): boolean {
   if (a.do !== b.do) return false
+  if (a.do === 'findFiles' && b.do === 'findFiles') {
+    const found = b.words.split(' ')
+    return a.words.split(' ').every((w) => found.includes(w)) && (a.kind === undefined || a.kind === b.kind)
+  }
+  if (a.do === 'openFolder' && b.do === 'openFolder') {
+    return a.folder === b.folder && (a.name === undefined || a.name === b.name)
+  }
   if (a.do === 'addEvent' && b.do === 'addEvent') {
     return a.date === b.date && (a.time === undefined || b.time === undefined || a.time === b.time)
   }
@@ -322,6 +334,20 @@ export async function runCase(
       }
     },
     docker: createDockerTools(dockerExec(actions), { safeMode: () => true }),
+    files: {
+      find: async (q) => {
+        actions.push({ do: 'findFiles', words: q.words.join(' '), kind: q.kind })
+        return { ...say(`찾았어요 ${q.words.join(' ')}`), ok: true }
+      },
+      openFolder: async (folder, name) => {
+        actions.push({ do: 'openFolder', folder, name })
+        return { ...say(`${name} 폴더를 열었어요`), ok: true }
+      },
+      recent: async () => {
+        actions.push({ do: 'recentFiles' })
+        return say('최근 파일')
+      }
+    },
     showClaude: async () => {
       actions.push({ do: 'showClaude' })
       return say('Claude 창')

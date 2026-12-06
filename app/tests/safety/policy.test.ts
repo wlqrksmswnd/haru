@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'vitest'
-import { askOrRun, classifyCommand } from '../../src/main/safety/policy'
+import { askOrRun, classifyCommand, isRunnableFile } from '../../src/main/safety/policy'
 import type { Presentation } from '../../src/main/commands/types'
 
 const ps = (script: string) =>
@@ -112,4 +112,15 @@ test('docker: stopping or removing asks, listing and starting are reads', () => 
     expect(classifyCommand('docker', a).class).toBe('ask')
   expect(classifyCommand('docker', ['ps']).class).toBe('read')
   expect(classifyCommand('docker', ['start', 'x']).class).toBe('read')
+})
+
+test('isRunnableFile: programs and scripts, not documents (stage 3.5-3)', () => {
+  for (const p of ['a.EXE', 'b.ps1', 'c.lnk', 'd.url', 'e.bat', 'C:\\x\\f.cmd', 'g.msi', 'h.vbs', 'i.js'])
+    expect(isRunnableFile(p), p).toBe(true)
+  for (const p of ['f.txt', 'g.pdf', 'h.docx', '폴더', 'C:\\a.b\\c']) expect(isRunnableFile(p), p).toBe(false)
+})
+
+test('isRunnableFile: Python, installers and shell files too (review)', () => {
+  for (const p of ['a.py', 'a.pyw', 'b.chm', 'c.msix', 'd.appx', 'e.appinstaller', 'f.settingcontent-ms', 'g.library-ms', 'h.search-ms', 'i.wsc', 'j.sct', 'k.diagcab', 'l.xll'])
+    expect(isRunnableFile(p), p).toBe(true)
 })

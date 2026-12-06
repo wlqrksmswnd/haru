@@ -1,19 +1,22 @@
 import type Anthropic from '@anthropic-ai/sdk'
 import type { MediaOp, Place, Placement, ScreenWord, VolumeOp } from '../commands/types'
+import type { KnownFolder } from '../commands/fileParse'
+import type { FileKind } from '../tools/fileSearch'
 import type { AiResult } from './types'
 
 /**
- * Tool bundles (stage 3.5-2): the window, media, web and docker tools go to the AI only when the
+ * Tool bundles (stage 3.5-2): the window, media, web, docker and file tools go to the AI only when the
  * sentence has a word that may need them, so the usual request stays the size it was. Tools are
  * part of the cached prefix: each combination of bundles has its own cache entry.
  */
-export type Bundle = 'window' | 'media' | 'web' | 'docker'
+export type Bundle = 'window' | 'media' | 'web' | 'docker' | 'file'
 
 const WORDS: [Bundle, RegExp][] = [
   ['window', /창|화면|모니터|왼쪽|오른쪽|위쪽|아래쪽|최대|최소|앞으로|꺼|닫아|종료/],
   ['media', /볼륨|소리|음량|노래|음악|곡|재생|멈춰|일시정지|틀어/],
   ['web', /사이트|홈페이지|웹|페이지|검색|주소/],
-  ['docker', /도커|docker|컨테이너/i]
+  ['docker', /도커|docker|컨테이너/i],
+  ['file', /파일|문서|폴더|찾아|사진|메모|다운로드|내려받|다운받|바탕화면|최근/]
 ]
 
 export function bundlesFor(text: string): Bundle[] {
@@ -25,6 +28,10 @@ const SCREENS: ScreenWord[] = ['current', 'big', 'laptop', 'main', 'other', 'lef
 const VOLUME_OPS: VolumeOp[] = ['up', 'down', 'set', 'mute', 'unmute']
 const MEDIA_OPS: MediaOp[] = ['playPause', 'next', 'previous']
 const MAX_PLACEMENTS = 6
+const FILE_KINDS: FileKind[] = ['any', 'document', 'picture', 'music', 'video', 'folder']
+const FOLDERS: KnownFolder[] = ['downloads', 'desktop', 'documents', 'pictures', 'music', 'videos', 'home']
+const MAX_FILE_WORDS = 10
+const MAX_FILE_WORD = 40
 
 const NAME_TEXT = '사용자가 말한 이름 그대로(예: "크롬", "슬랙").'
 
@@ -90,10 +97,29 @@ const BUNDLE_TOOLS: Record<Bundle, () => Anthropic.Messages.Tool[]> = {
     tool('dockerStop', 'Docker 컨테이너를 끈다(사용자에게 확인을 받는다).', {
       name: { type: 'string', description: '사용자가 말한 컨테이너 이름 그대로' }
     })
+  ],
+  file: () => [
+    tool('findFiles', '사용자 PC에서 이름·내용으로 파일을 찾아 카드로 보여 준다(열지 않음).', {
+      words: {
+        type: 'array',
+        items: { type: 'string' },
+        description: '찾을 낱말만(파일·찾아줘 같은 말은 뺌). 종류만 찾을 때는 빈 배열.'
+      },
+      kind: { type: 'string', enum: FILE_KINDS, description: 'any: 모든 파일, document: 문서, picture: 사진, music: 음악, video: 동영상, folder: 폴더' }
+    }),
+    tool('openFolder', '폴더를 탐색기로 연다.', {
+      folder: {
+        type: 'string',
+        enum: [...FOLDERS, 'other'],
+        description: 'downloads: 다운로드, desktop: 바탕 화면, documents: 문서, pictures: 사진, music: 음악, videos: 동영상, home: 사용자 폴더, other: 그 밖(프로젝트 등)'
+      },
+      name: { type: 'string', description: '사용자가 말한 폴더 이름 그대로' }
+    }),
+    tool('recentFiles', '최근에 연 파일 목록을 보여 준다.', {})
   ]
 }
 
-const ORDER: Bundle[] = ['window', 'media', 'web', 'docker']
+const ORDER: Bundle[] = ['window', 'media', 'web', 'docker', 'file']
 
 /** The tools of the given bundles, always in the same order (a stable cached prefix). */
 export function bundleTools(bundles: Bundle[]): Anthropic.Messages.Tool[] {
@@ -145,6 +171,20 @@ export function bundleIntent(name: string, input: Record<string, unknown>): AiRe
       const label = nameOf(input.label) ?? new URL(input.url).hostname
       return { kind: 'intent', intent: { kind: 'openSite', url: input.url, label } }
     }
+    case 'findFiles': {
+      const words = input.words
+      if (!Array.isArray(words) || words.length > MAX_FILE_WORDS || !oneOf(FILE_KINDS, input.kind)) return unknown
+      if (!words.every((w) => typeof w === 'string' && w.trim() !== '' && w.length <= MAX_FILE_WORD)) return unknown
+      if (words.length === 0 && input.kind === 'any') return unknown
+      return { kind: 'intent', intent: { kind: 'findFiles', query: { words: words.map((w: string) => w.trim()), kind: input.kind } } }
+    }
+    case 'openFolder': {
+      const name = nameOf(input.name)
+      if (!name || !(input.folder === 'other' || oneOf(FOLDERS, input.folder))) return unknown
+      return { kind: 'intent', intent: { kind: 'openFolder', folder: input.folder === 'other' ? null : input.folder, name } }
+    }
+    case 'recentFiles':
+      return { kind: 'intent', intent: { kind: 'recentFiles' } }
     case 'dockerList':
       return { kind: 'intent', intent: { kind: 'docker', op: 'list' } }
     case 'dockerStart':

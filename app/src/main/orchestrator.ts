@@ -23,6 +23,7 @@ import type { GoogleTools } from './google/tools'
 import type { DesktopTools } from './tools/windows'
 import type { AskText } from './ai/oneShot'
 import type { DockerTools } from './tools/docker'
+import type { FileTools } from './tools/files'
 import { siteFor } from './commands/sites'
 
 export type HaruState = 'idle' | 'listening' | 'working'
@@ -89,6 +90,8 @@ export type Deps = {
   desktop?: DesktopTools
   /** Docker containers; without it those commands say Docker is not there. */
   docker?: DockerTools
+  /** Find, open folders, recent files (stage 3.5-3). */
+  files?: FileTools
   /** The copied text ("복사한 거 영어로"); without it those sentences say there is none. */
   clipboard?: { read(): string | Promise<string> }
   /** One short AI call (the clipboard rework); null when it failed or there is no key. */
@@ -215,7 +218,8 @@ type Pending = {
   learnedKey?: string
 }
 /** One spoken sentence, recorded once in the history by whoever handled it last. */
-type Utterance = { text: string; source: SpeechSource; recorded: boolean; ai?: AiSpend[] }
+/** `secret`: the rules read a command whose sentence stays out of the history (a file search). */
+type Utterance = { text: string; source: SpeechSource; recorded: boolean; ai?: AiSpend[]; secret?: true }
 
 /** Atticus's budget: a typical AI call should cost under $0.002 and take under 6 seconds. */
 const TARGET_USD = 0.002
@@ -235,6 +239,7 @@ const said = (text: string): string =>
     .trim()
 
 const NO_DESKTOP = '창을 다룰 수 없어요'
+const NO_FILES = '파일을 다룰 수 없어요'
 const NOT_CONNECTED = "Google에 연결되지 않았어요. 트레이에서 'Google 연결'을 눌러 주세요"
 /** Commands that do not run on a project. */
 const NO_PROJECT = new Set<string>([
@@ -250,7 +255,10 @@ const NO_PROJECT = new Set<string>([
   'volume',
   'media',
   'openSite',
-  'docker'
+  'docker',
+  'findFiles',
+  'openFolder',
+  'recentFiles'
 ])
 /** Google commands carry a title and a date: no one-slot phrase template fits them, and the
  * history keeps no sentence for them. */
@@ -264,8 +272,14 @@ const NOT_LEARNED = new Set<string>([
   'media',
   // a search page's address holds what was searched: kept out of the history like a question
   'openSite',
-  'docker'
+  'docker',
+  // search words may say what the file holds: kept out of the history like a question
+  'findFiles',
+  'recentFiles'
 ])
+
+/** A miss of these says what was looked for: other commands as candidates would only hide it. */
+const NO_CANDIDATES_ON_MISS = new Set<string>(['findFiles', 'openFolder', 'recentFiles'])
 
 const isMiss = (o: ToolOutcome): boolean => 'present' in o && o.miss === true
 const resultOf = (o: ToolOutcome): HistoryResult =>
@@ -279,6 +293,8 @@ function valueOf(intent: ExecIntent): string | number | undefined {
     case 'launchApp':
     case 'closeApp':
       return intent.app
+    case 'openFolder':
+      return intent.name
     default:
       return undefined
   }
@@ -448,6 +464,8 @@ export class Orchestrator {
     const allowAsk = opts.ai !== false
     let ai = allowAsk ? this.deps.ai : undefined
     const u: Utterance = { text, source, recorded: false }
+    // a file search that misses still keeps its words out of the history, whoever logs it
+    if (intent && NOT_LEARNED.has(intent.kind)) u.secret = true
     // ② said again soon after it went wrong: the bigger model from the start
     const bigFirst = shouldEscalate({ kind: 'start', text, now: this.now() }, this.recent)
     await this.guarded(async () => {
@@ -494,7 +512,8 @@ export class Orchestrator {
       if (learned === true) return
       miss ??= learned
       if (ai) return this.viaAi(ai, u, miss, intent?.kind, bigFirst)
-      if (allowAsk && (await this.offerCandidates(u))) return
+      const plainMiss = miss !== null && intent !== null && NO_CANDIDATES_ON_MISS.has(intent.kind)
+      if (allowAsk && !plainMiss && (await this.offerCandidates(u))) return
       this.showUnknown(u, miss)
     }, u)
   }
@@ -544,6 +563,7 @@ export class Orchestrator {
     if (id.startsWith('open:')) return this.openSource(Number(id.slice(5)))
     if (id.startsWith('google:')) return this.googleAction(Number(id.slice(7)))
     if (id === 'forget') return this.forgetLast('hotkey')
+    if (id.startsWith('reveal:')) return this.revealPick(Number(id.slice(7)))
     if (id.startsWith('pick:')) await this.choose(Number(id.slice(5)))
     else await this.answer(id === 'yes')
   }
@@ -644,6 +664,7 @@ export class Orchestrator {
       r = await this.interpret(ai, u, text, ctx, SONNET)
     }
     const unknown = async (fallback?: string): Promise<void> => {
+      if (miss && ruleKind && NO_CANDIDATES_ON_MISS.has(ruleKind)) return this.showUnknown(u, miss)
       if (await this.offerCandidates(u)) return
       if (fallback) {
         this.log(u, 'none', 'error')
@@ -1154,7 +1175,7 @@ export class Orchestrator {
     this.safely(() =>
       l.record({
         // A Google command's sentence holds an event title or date: like questions, kept out
-        text: intent && NOT_LEARNED.has(intent.kind) ? null : u.text,
+        text: u.secret || (intent && NOT_LEARNED.has(intent.kind)) ? null : u.text,
         source: u.source,
         by,
         ...(intent ? { kind: intent.kind, ...this.detail(intent) } : {}),
@@ -1269,6 +1290,19 @@ export class Orchestrator {
     this.lastAnswer = { copyText: a.copyText, urls: a.sources.map((s) => s.url), shown: card }
   }
 
+  /** A file card's folder button: show that file in its folder; the card is done. */
+  private revealPick(index: number): void {
+    const pending = this.pending
+    const reveal = pending?.action.reveal?.[index]
+    if (!pending || !reveal || this.now() - pending.at >= CONFIRM_TTL_MS) return
+    this.pending = null
+    try {
+      reveal()
+    } catch (e) {
+      this.notify(bubble(`폴더를 열지 못했어요: ${e instanceof Error ? e.message : String(e)}`))
+    }
+  }
+
   /** Run the index-th choice of the pending card. Anything else closes the card. */
   private async choose(index: number): Promise<void> {
     const pending = this.pending
@@ -1380,6 +1414,12 @@ export class Orchestrator {
         if (!k) return { present: bubble('Docker가 없거나 꺼져 있어요') }
         return intent.op === 'list' ? k.list() : intent.op === 'start' ? k.start(intent.name) : k.stop(intent.name)
       }
+      case 'findFiles':
+        return d.files ? d.files.find(intent.query) : { present: bubble(NO_FILES) }
+      case 'openFolder':
+        return d.files ? d.files.openFolder(intent.folder, intent.name) : { present: bubble(NO_FILES) }
+      case 'recentFiles':
+        return d.files ? d.files.recent() : { present: bubble(NO_FILES) }
       case 'openSite':
         if (!isWebUrl(intent.url)) return { present: bubble('열 수 없는 주소예요') }
         d.openUrl(intent.url)

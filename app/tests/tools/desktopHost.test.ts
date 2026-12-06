@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { DesktopHost, hostArgs, type HostChild, type HostSpawner } from '../../src/main/tools/desktopHost'
 import { classifyCommand } from '../../src/main/safety/policy'
+import { HOST_SCRIPT } from '../../src/main/tools/desktopNative'
 
 type Fake = HostChild & { written: string[]; emit(l: string): void; exit(code: number | null): void; killed: boolean }
 
@@ -104,6 +105,22 @@ describe('DesktopHost', () => {
     await expect(a).resolves.toEqual({ ok: false, error: 'exited' })
     await expect(b).resolves.toEqual({ ok: false, error: 'exited' })
     expect(host.pid()).toBeNull()
+  })
+
+  it('sends a search and returns its rows', async () => {
+    const f = fakeSpawner()
+    const host = new DesktopHost(f.spawn, { scriptPath: 'h.ps1' })
+    const r = host.request({ op: 'search', sql: 'SELECT …' })
+    expect(f.children[0].written).toEqual(['{"id":1,"op":"search","sql":"SELECT …"}'])
+    const rows = [{ path: 'C:\\a.txt', name: 'a.txt', modified: '2026-12-01T10:00:00Z', kind: 'document' }]
+    f.children[0].emit(JSON.stringify({ id: 1, ok: true, rows }))
+    await expect(r).resolves.toEqual({ ok: true, rows })
+  })
+
+  // Hand check: a JS string turned the script's '\' into ', so paths lost every backslash.
+  it('the helper script maps search URLs to Windows paths with backslashes, in ASCII only', () => {
+    expect(HOST_SCRIPT).toContain("-replace '/', [string][char]92")
+    expect(/[^\x00-\x7f]/.test(HOST_SCRIPT)).toBe(false)
   })
 
   it('reports a failed spawn as exited', async () => {

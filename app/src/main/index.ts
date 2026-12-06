@@ -74,6 +74,7 @@ import { createWindowTools, toDisplays, type Win } from './tools/windows'
 import { createDockerTools } from './tools/docker'
 import { DevServerManager, realSpawner } from './tools/devServer'
 import { DesktopHost, realHostSpawner } from './tools/desktopHost'
+import { createFileTools } from './tools/files'
 import { HOST_SCRIPT } from './tools/desktopNative'
 import { checkPortTool, killPortTool, type PortContext } from './tools/ports'
 import { TaskRunner } from './tools/taskRunner'
@@ -742,6 +743,50 @@ function start(): void {
     google: google.tools,
     desktop,
     docker: createDockerTools(exec, { safeMode: () => config.get().safeMode }),
+    files: createFileTools({
+      host,
+      home: app.getPath('home'),
+      knownPath: (f) => app.getPath(f),
+      projectPath: async (name) => {
+        const r = resolveProject(name, null, null, listProjects(config.get().projectRoots), memory.get().projectAliases)
+        return 'project' in r ? r.project.path : null
+      },
+      openPath: (p) => shell.openPath(p),
+      reveal: (p) => shell.showItemInFolder(p),
+      exists: (p) => fs.existsSync(p),
+      isDir: (p) => {
+        try {
+          return fs.statSync(p).isDirectory()
+        } catch {
+          return false
+        }
+      },
+      recentDir: path.join(app.getPath('appData'), 'Microsoft', 'Windows', 'Recent'),
+      listRecent: async (dir) => {
+        const names = (await fs.promises.readdir(dir)).filter((n) => n.toLowerCase().endsWith('.lnk'))
+        const out: { path: string; mtime: number }[] = []
+        for (const n of names) {
+          const p = path.join(dir, n)
+          try {
+            out.push({ path: p, mtime: (await fs.promises.stat(p)).mtimeMs })
+          } catch {
+            // gone meanwhile
+          }
+        }
+        return out
+      },
+      now: () => Date.now(),
+      // This PC's index held no user folders (2026-12-07): file names are walked when it finds nothing.
+      // names and types only; the walk stats just the matches (review: a big photo folder)
+      readDir: async (dir) =>
+        (await fs.promises.readdir(dir, { withFileTypes: true }))
+          .filter((e) => !e.isSymbolicLink())
+          .map((e) => ({ name: e.name, isDir: e.isDirectory() })),
+      mtime: async (p) => (await fs.promises.stat(p)).mtimeMs,
+      walkRoots: (['desktop', 'documents', 'downloads', 'pictures', 'music', 'videos'] as const).map((f) =>
+        app.getPath(f)
+      )
+    }),
     clipboard: { read: () => clipboard.readText() },
     askText,
     noAiKey: () => noKey,

@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'vitest'
 import Anthropic from '@anthropic-ai/sdk'
-import { bundlesFor } from '../../src/main/ai/toolBundles'
+import { bundleIntent, bundlesFor } from '../../src/main/ai/toolBundles'
 import { buildTools, createClaudeInterpreter, MODEL, parseResponse, systemPrompt } from '../../src/main/ai/claudeInterpreter'
 import type { AiContext } from '../../src/main/ai/types'
 
@@ -54,7 +54,7 @@ describe('buildTools with bundles', () => {
   })
 
   test('the system prompt says when these tools are given', () => {
-    expect(systemPrompt()).toContain('11) 창·앱 끄기·볼륨·미디어·사이트·도커 도구는 말과 관련 있을 때만 주어진다.')
+    expect(systemPrompt()).toContain('11) 창·앱 끄기·볼륨·미디어·사이트·도커·파일 도구는 말과 관련 있을 때만 주어진다.')
   })
 })
 
@@ -107,4 +107,35 @@ test('interpret sends the bundles the sentence needs', async () => {
   await ai.interpret('서버 켜줘', ctx)
   expect(names(bodies[0].tools as unknown[])).toContain('arrangeWindows')
   expect(names(bodies[1].tools as unknown[])).not.toContain('arrangeWindows')
+})
+
+describe('file bundle (stage 3.5-3)', () => {
+  test('sent only for file words', () => {
+    expect(bundlesFor('작년에 쓴 제주도 여행 계획 어디 있지')).toEqual([])
+    expect(bundlesFor('작년에 쓴 제주도 여행 계획 파일 어디 있지')).toContain('file')
+    expect(bundlesFor('다운로드 폴더 열어')).toContain('file')
+    expect(bundlesFor('내려받은 거 모아 둔 데 열어줘')).toContain('file') // eval 2026-12-07: 0/3 without it
+  })
+
+  test('calls are checked again', () => {
+    expect(bundleIntent('findFiles', { words: ['제주도', '여행', '계획'], kind: 'document' })).toEqual({
+      kind: 'intent',
+      intent: { kind: 'findFiles', query: { words: ['제주도', '여행', '계획'], kind: 'document' } }
+    })
+    expect(bundleIntent('findFiles', { words: 'x', kind: 'any' })).toEqual({ kind: 'unknown' })
+    expect(bundleIntent('findFiles', { words: [], kind: 'any' })).toEqual({ kind: 'unknown' })
+    expect(bundleIntent('findFiles', { words: ['a'], kind: 'exe' })).toEqual({ kind: 'unknown' })
+    expect(bundleIntent('findFiles', { words: Array(11).fill('a'), kind: 'any' })).toEqual({ kind: 'unknown' })
+    expect(bundleIntent('findFiles', { words: [], kind: 'picture' })).toMatchObject({ kind: 'intent' })
+    expect(bundleIntent('openFolder', { folder: 'downloads', name: '다운로드' })).toEqual({
+      kind: 'intent',
+      intent: { kind: 'openFolder', folder: 'downloads', name: '다운로드' }
+    })
+    expect(bundleIntent('openFolder', { folder: 'other', name: 'Haru' })).toEqual({
+      kind: 'intent',
+      intent: { kind: 'openFolder', folder: null, name: 'Haru' }
+    })
+    expect(bundleIntent('openFolder', { folder: 'system32', name: 'x' })).toEqual({ kind: 'unknown' })
+    expect(bundleIntent('recentFiles', {})).toEqual({ kind: 'intent', intent: { kind: 'recentFiles' } })
+  })
 })

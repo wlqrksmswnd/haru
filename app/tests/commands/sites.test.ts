@@ -29,7 +29,7 @@ test('matcher: sites and search pages', () => {
   })
   expect(matchIntent('네이버에서 맛집 찾아줘')).toMatchObject({ kind: 'openSite', label: '네이버 검색: 맛집' })
   expect(matchIntent('유튜브 열어줘')).toEqual({ kind: 'launchApp', app: '유튜브' }) // the app first
-  expect(matchIntent('도쿄 여행 메모 찾아줘')).toBeNull() // finding files is task 3's
+  expect(matchIntent('도쿄 여행 메모 찾아줘')?.kind).toBe('findFiles') // a file search (stage 3.5-3)
   expect(matchIntent('애플 홈페이지 열어줘')?.kind).not.toBe('openSite') // not in the table: the AI
   expect(parseSite('검색해줘')).toBeNull()
 })

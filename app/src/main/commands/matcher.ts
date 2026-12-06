@@ -7,6 +7,7 @@ import { parseArrange, parseCloseApp } from './windowParse'
 import { parseMedia, parseVolume } from './mediaParse'
 import { parseSite } from './sites'
 import { parseCalc } from './calc'
+import { isRecentFiles, parseFind, parseOpenFolder } from './fileParse'
 
 // "음": Whisper often writes a short "응" that way (PC test 2026-12-05)
 const YES = /^(응|음|어|네|예|넵|그래|좋아|맞아|웅)(\s*(그래|좋아|해|해줘))?$/
@@ -217,6 +218,13 @@ export function matchIntent(text: string, now: Date = new Date()): Intent | null
   // orchestrator opens the site when no such app is installed.
   const site = parseSite(t)
   if (site) return { kind: 'openSite', ...site }
+
+  // Files, after the site rule ("유튜브에서 ○○ 찾아줘") and before apps ("다운로드 열어줘") (stage 3.5-3)
+  if (isRecentFiles(t)) return { kind: 'recentFiles' }
+  const find = parseFind(t)
+  if (find) return { kind: 'findFiles', query: find }
+  const folder = parseOpenFolder(t)
+  if (folder) return { kind: 'openFolder', ...folder }
 
   // Volume and media keys, before windows: "소리 꺼줘" is no app (stage 3.5-2)
   const volume = parseVolume(t)
