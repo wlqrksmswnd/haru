@@ -36,14 +36,14 @@ export const CASES: Case[] = [
   { text: '넷플릭스 열어줘', expect: { do: 'nothing' }, layer: 'ai', note: '없는 앱' },
 
   // ── 프로젝트 열기
-  { text: '하루 프로젝트 열어줘', expect: { do: 'openProject', project: H }, layer: 'ai', note: '한글 이름 → 영어 폴더(Haru)는 별명이나 AI가 필요' },
-  { text: '하루 열어줘', expect: { do: 'openProject', project: H }, layer: 'ai', note: '한글 이름 → 영어 폴더(Haru)는 별명이나 AI가 필요' },
+  { text: '하루 프로젝트 열어줘', expect: { do: 'openProject', project: H }, layer: 'rule', note: '로마자 비교로 Haru' },
+  { text: '하루 열어줘', expect: { do: 'openProject', project: H }, layer: 'rule', note: '로마자 비교로 Haru' },
   { text: 'bookdam 프로젝트 열어줘', expect: { do: 'openProject', project: 'bookdam' }, layer: 'rule' },
   { text: '프로젝트 열어줘', expect: { do: 'openProject', project: H }, layer: 'rule' },
   { text: 'VS 코드로 하루 열어줘', expect: { do: 'openProject', project: H }, layer: 'ai' },
   { text: '패스 믹스 프로젝트 열어줘', expect: { do: 'openProject', project: 'Path Mix' }, layer: 'ai' },
   { text: '패스믹스 열어줘', expect: { do: 'openProject', project: 'Path Mix' }, layer: 'ai' },
-  { text: '북담 열어줘', expect: { do: 'openProject', project: 'bookdam' }, layer: 'ai' },
+  { text: '북담 열어줘', expect: { do: 'openProject', project: 'bookdam' }, layer: 'rule', note: '로마자 비교로 bookdam' },
   { text: '에니그마 게임 열어줘', expect: { do: 'openProject', project: 'enigma-game' }, layer: 'ai' },
   { text: '마이 에이아이 에이전트 열어줘', expect: { do: 'openProject', project: 'my-ai-agent' }, layer: 'ai' },
   { text: '블로그 프로젝트 열어줘', expect: { do: 'nothing' }, layer: 'ai', note: '없는 프로젝트' },
@@ -56,7 +56,7 @@ export const CASES: Case[] = [
 
   // ── 개발 서버
   { text: '서버 켜줘', expect: { do: 'startServer', project: H }, layer: 'rule' },
-  { text: '하루 서버 켜줘', expect: { do: 'startServer', project: H }, layer: 'ai', note: '한글 이름 → 영어 폴더(Haru)는 별명이나 AI가 필요' },
+  { text: '하루 서버 켜줘', expect: { do: 'startServer', project: H }, layer: 'rule', note: '로마자 비교로 Haru' },
   { text: '서버 꺼줘', expect: { do: 'stopServer', project: H }, layer: 'rule' },
   { text: '하루 서버 꺼줘', expect: { do: 'stopServer', project: H }, layer: 'ai', note: '한글 이름 → 영어 폴더(Haru)는 별명이나 AI가 필요' },
   { text: '서버 다시 켜줘', expect: { do: 'restartServer', project: H }, layer: 'rule' },

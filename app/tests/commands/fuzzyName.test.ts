@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest'
-import { guessName, jamoDistance } from '../../src/main/commands/fuzzyName'
+import { guessName, jamoDistance, romanize } from '../../src/main/commands/fuzzyName'
 
 test('jamo distance', () => {
   expect(jamoDistance('크롬', '크롬')).toBe(0)
@@ -31,4 +31,25 @@ test('one syllable or an exact name gives no guess', () => {
 
 test('the same name twice (case, spaces) counts once', () => {
   expect(guessName('그럼', ['크롬', '크 롬'])).toBe('크롬')
+})
+
+test('romanize', () => {
+  expect(romanize('하루')).toBe('haru')
+  expect(romanize('북담')).toBe('bukdam')
+  expect(romanize('Path Mix_1-2')).toBe('pathmix12')
+})
+
+test('a Hangul name finds the English one it sounds like', () => {
+  expect(guessName('하루', ['Haru', 'bookdam', 'Path Mix'])).toBe('Haru')
+  expect(guessName('북담', ['Haru', 'bookdam', 'Path Mix'])).toBe('bookdam')
+})
+
+test('too far or too many stays null', () => {
+  expect(guessName('코드', ['Haru', 'bookdam'])).toBeNull()
+  expect(guessName('하루', ['Haru', 'Haro'])).toBeNull()
+  expect(guessName('코드', ['vs', 'Haru'])).toBeNull()
+})
+
+test('크롭 is guessed as 크롬 (already true, kept as a check)', () => {
+  expect(guessName('크롭', ['크롬', '디스코드'])).toBe('크롬')
 })
