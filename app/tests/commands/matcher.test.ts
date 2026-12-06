@@ -155,6 +155,7 @@ test.each([
   ['2번 잊어줘', { kind: 'forgetRule', index: 1 }],
   ['3번 기억 지워줘', { kind: 'forgetRule', index: 2 }],
   ['블로그 잊어줘', { kind: 'forgetRule', text: '블로그' }],
+  ['블로그 기억 잊어줘', { kind: 'forgetRule', text: '블로그' }],
   ['블로그는 bookdam이라는 거 잊어버려', { kind: 'forgetRule', text: '블로그는 bookdam' }]
 ])('forget a rule: %s', (text, intent) => expect(matchIntent(text)).toEqual(intent))
 
