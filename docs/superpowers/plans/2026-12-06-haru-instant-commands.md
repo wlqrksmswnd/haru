@@ -297,4 +297,4 @@ for (const t of ['3시에 회의 잡아줘', '2번', '포트 3000 꺼줘', '8081
 
 ## 기록
 
-(작업하면서 채운다)
+- Task 1 손 확인(2026-12-06, node로 `realHostSpawner`): `start()`부터 첫 `volume` 답까지 589~876ms(C# 컴파일 포함), 그다음 요청 2ms. 없는 창 `close`는 `{ok:false,error:"no window"}`. 도우미는 dev-server `Spawner`(stdin 없음) 대신 따로 `HostSpawner`(`guardHostSpawner`가 판정·기록, `-File`은 ask로 기록)를 쓴다.

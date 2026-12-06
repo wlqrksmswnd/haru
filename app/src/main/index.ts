@@ -57,7 +57,7 @@ import type { Look } from './overlay'
 import { createOverlayWindow, initialLayout, OverlayMover } from './overlayWindow'
 import { realExec } from './shell'
 import { ActionLog } from './safety/actionLog'
-import { guardExec, guardSpawner } from './safety/guard'
+import { guardExec, guardHostSpawner, guardSpawner } from './safety/guard'
 import {
   DEFAULT_CONFIG,
   DEFAULT_MEMORY,
@@ -71,6 +71,8 @@ import {
 } from './store/jsonStore'
 import { APP_ALIASES, launchAppTool, listShortcutNames } from './tools/apps'
 import { DevServerManager, realSpawner } from './tools/devServer'
+import { DesktopHost, realHostSpawner } from './tools/desktopHost'
+import { HOST_SCRIPT } from './tools/desktopNative'
 import { checkPortTool, killPortTool, type PortContext } from './tools/ports'
 import { TaskRunner } from './tools/taskRunner'
 import { openProjectTool } from './tools/vscode'
@@ -100,6 +102,8 @@ let overlay: BrowserWindow | null = null
 let tray: Tray | null = null
 let servers: DevServerManager | null = null
 let tasks: TaskRunner | null = null
+/** The resident PowerShell helper for windows, keys and volume (stage 3.5-2). */
+let desktopHost: DesktopHost | null = null
 let voice: VoiceClient | null = null
 let orchestrator: Orchestrator | null = null
 let notifyServer: NotifyServer | null = null
@@ -146,6 +150,8 @@ const listenLoopback: Listen = (handler) =>
 
 /** Walking the Start Menu on every AI call is slow; shortcuts rarely change. */
 const SHORTCUT_NAMES_TTL_MS = 60_000
+/** The desktop helper starts this long after the voice is ready (both load at start-up). */
+const HOST_START_DELAY_MS = 5_000
 /** Most used first; names used equally keep their order. */
 function byUse(names: string[], uses: Map<string, number>): string[] {
   return names
@@ -523,6 +529,17 @@ function start(): void {
   const actionLog = new ActionLog(path.join(app.getPath('userData'), 'actions.jsonl'))
   const exec = guardExec(realExec, actionLog, 'haru')
   const spawner = guardSpawner(realSpawner, actionLog, 'haru')
+  // Written each start so an update of the helper's code takes effect; run with -File.
+  const hostScript = path.join(app.getPath('userData'), 'desktop-host.ps1')
+  try {
+    fs.writeFileSync(hostScript, HOST_SCRIPT, 'utf8')
+  } catch (e) {
+    console.error('[haru] desktop helper script not written:', e)
+  }
+  const host = new DesktopHost(guardHostSpawner(realHostSpawner, actionLog, 'haru'), {
+    scriptPath: hostScript
+  })
+  desktopHost = host
   // SDK default credentials (ANTHROPIC_API_KEY, or an `ant auth login` profile). Never stored
   // by Haru. A constructor that finds no key throws, which the interpreter reports as noKey.
   const interpreter = createClaudeInterpreter(() => new Anthropic())
@@ -708,6 +725,10 @@ function start(): void {
     switch (e.type) {
       case 'ready':
         console.log(`[haru] voice ready (${e.device})`)
+        // Its C# compiles in about a second: started ahead so the first window command is quick
+        setTimeout(() => {
+          if (!quitting) host.start()
+        }, HOST_START_DELAY_MS)
         if (announceReady) {
           announceReady = false
           notify(bubble('다시 듣고 있어요'))
@@ -877,6 +898,7 @@ app.on('before-quit', (e) => {
   void stopped.finally(() => {
     clearTimeout(timer)
     voice?.dispose()
+    desktopHost?.dispose()
     void notifyServer?.close()
     cleanup = 'done'
     app.quit()

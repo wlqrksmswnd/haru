@@ -1,5 +1,6 @@
 import type { Exec } from '../shell'
 import type { Spawner } from '../tools/devServer'
+import type { HostSpawner } from '../tools/desktopHost'
 import type { ActionLog } from './actionLog'
 import { classifyCommand } from './policy'
 
@@ -37,6 +38,21 @@ export function guardExec(exec: Exec, log: Recorder, by: By): Exec {
       safeRecord(log, { by, command, class: 'ask', result: r.code === 0 ? 'ok' : 'fail', code: r.code })
     }
     return r
+  }
+}
+
+/** The resident desktop helper (tools/desktopHost.ts): judged and logged like a spawned server. */
+export function guardHostSpawner(spawn: HostSpawner, log: Recorder, by: By): HostSpawner {
+  return (file, args) => {
+    const verdict = classifyCommand(file, args)
+    const command = [file, ...args].join(' ')
+    if (verdict.class === 'block') {
+      safeRecord(log, { by, command, class: 'block', result: 'blocked' })
+      return { pid: undefined, write: () => {}, onLine: () => {}, onExit: (cb) => cb(126), kill: () => {} }
+    }
+    const child = spawn(file, args)
+    safeRecord(log, { by, command, class: 'ask', result: 'ok' })
+    return child
   }
 }
 
