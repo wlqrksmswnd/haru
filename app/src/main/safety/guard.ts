@@ -46,7 +46,13 @@ export function guardSpawner(spawn: Spawner, log: Recorder, by: By): Spawner {
     const verdict = classifyCommand('powershell.exe', ['-Command', cmd])
     if (verdict.class === 'block') {
       safeRecord(log, { by, command: cmd, cwd, class: 'block', result: 'blocked' })
-      throw new Error(blockedText(verdict.reason))
+      // A child that never started (pid undefined): the server and task tools already handle it
+      const text = blockedText(verdict.reason)
+      return {
+        pid: undefined,
+        onLine: (cb) => cb(text),
+        onExit: (cb) => cb(126)
+      }
     }
     const child = spawn(cmd, cwd, env)
     safeRecord(log, { by, command: cmd, cwd, class: 'ask', result: 'ok' })

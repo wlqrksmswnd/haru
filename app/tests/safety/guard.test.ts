@@ -76,13 +76,18 @@ describe('guardSpawner', () => {
     expect(f.logged).toEqual([{ by: 'haru', command: 'npm run dev', cwd: 'C:\\p', class: 'ask', result: 'ok' }])
   })
 
-  test('a blocked command is not spawned', () => {
+  test('a blocked command is not spawned: a child that never started (callers handle that)', () => {
     const f = fakes()
     const spawned: string[] = []
     const spawner: Spawner = (cmd) => (spawned.push(cmd), child)
-    expect(() => guardSpawner(spawner, f.log, 'haru')('Remove-Item x', 'C:\\p')).toThrow(
-      '막힌 명령이라 실행하지 않았어요'
-    )
+    const c = guardSpawner(spawner, f.log, 'haru')('Remove-Item x', 'C:\\p')
+    expect(c.pid).toBeUndefined()
+    const lines: string[] = []
+    const exits: (number | null)[] = []
+    c.onLine((l) => lines.push(l))
+    c.onExit((code) => exits.push(code))
+    expect(lines).toEqual(['막힌 명령이라 실행하지 않았어요: 휴지통을 거치지 않는 지우기'])
+    expect(exits).toEqual([126])
     expect(spawned).toEqual([])
     expect(f.logged[0]).toMatchObject({ result: 'blocked' })
   })

@@ -42,25 +42,46 @@ put(BLOCK, '휴지통을 거치지 않는 지우기', [
   'rd',
   'del',
   'erase',
-  'remove-itemproperty'
+  'remove-itemproperty',
+  'rp'
 ])
+put(BLOCK, '휴지통 비우기', ['clear-recyclebin'])
+put(BLOCK, '글로 된 명령 실행', ['iex', 'invoke-expression'])
 put(ASK, '프로세스 종료', ['taskkill', 'stop-process', 'kill', 'spps'])
 put(ASK, '파일 바꾸기', [
   'move-item',
   'mi',
   'move',
+  'mv',
   'rename-item',
   'ren',
+  'rni',
   'copy-item',
+  'cp',
+  'cpi',
+  'copy',
   'set-content',
+  'sc',
   'add-content',
+  'ac',
+  'clear-content',
+  'clc',
   'out-file',
-  'new-item'
+  'new-item',
+  'ni'
 ])
-put(ASK, '시스템 설정', ['set-itemproperty', 'new-itemproperty', 'reg', 'sc', 'net', 'set-executionpolicy'])
+put(ASK, '시스템 설정', [
+  'set-itemproperty',
+  'sp',
+  'new-itemproperty',
+  'reg',
+  'net',
+  'set-executionpolicy'
+])
 
 const RANK: Record<CommandClass, number> = { read: 0, ask: 1, block: 2 }
 type Verdict = { class: CommandClass; reason?: string }
+const READ: Verdict = { class: 'read' }
 
 /** "C:\Windows\System32\shutdown.exe" → "shutdown". */
 function bare(word: string): string {
@@ -72,63 +93,139 @@ function bare(word: string): string {
     .replace(/\.(exe|com|cmd|bat)$/, '')
 }
 
-const SHELLS_PS = new Set(['powershell', 'pwsh'])
+/** [IO.File]::Delete(…), [System.IO.Directory]::Delete(…): a delete that skips the bin. */
+const NET_DELETE = /^\[(system\.)?io\.(file|directory)\]::delete/i
 
-/** The script a shell was given ("-Command …" / "/c …"), or null when it is not a shell call. */
-function shellScript(name: string, args: string[]): string | null {
-  if (SHELLS_PS.has(name)) {
-    const i = args.findIndex((a) => /^-(c|command)$/i.test(a))
-    return i >= 0 ? args.slice(i + 1).join(' ') : null
-  }
-  if (name === 'cmd') {
-    const i = args.findIndex((a) => /^\/[ck]$/i.test(a))
-    return i >= 0 ? args.slice(i + 1).join(' ') : null
+/** PowerShell switches that take a value, so the script starts after it. */
+const PS_VALUE_FLAGS = [
+  'executionpolicy',
+  'windowstyle',
+  'outputformat',
+  'inputformat',
+  'configurationname',
+  'psconsolefile',
+  'version',
+  'workingdirectory'
+]
+/** "-Com" is -Command in PowerShell 5.1 (any unambiguous prefix works). */
+const isPrefixOf = (flag: string, name: string, min = 1): boolean =>
+  flag.length >= min && name.startsWith(flag)
+
+/** What powershell.exe would run: the script, 'encoded', 'file', or null for no script. */
+function psScript(args: string[]): string | 'encoded' | 'file' | null {
+  for (let i = 0; i < args.length; i++) {
+    const a = args[i]
+    if (!a.startsWith('-')) return args.slice(i).join(' ') // bare words are -Command
+    const f = a.slice(1).toLowerCase()
+    if (f === '') continue
+    if (isPrefixOf(f, 'encodedcommand') || f === 'ec') return 'encoded'
+    if (isPrefixOf(f, 'command')) return args.slice(i + 1).join(' ')
+    if (isPrefixOf(f, 'file', 2)) return 'file'
+    if (PS_VALUE_FLAGS.some((n) => isPrefixOf(f, n, 2))) i++
   }
   return null
 }
 
-function judgeWords(words: string[]): Verdict {
-  if (words.length === 0) return { class: 'read' }
+function judgeWords(words: string[], shell: 'ps' | 'cmd'): Verdict {
+  if (words.length === 0) return READ
   const name = bare(words[0])
   const args = words.slice(1)
-  const inner = shellScript(name, args)
-  if (inner !== null) return judgeScript(inner)
+  if (name === 'powershell' || name === 'pwsh') {
+    const script = psScript(args)
+    if (script === 'encoded') return { class: 'block', reason: '알 수 없게 감춘 명령' }
+    if (script === 'file') return { class: 'ask', reason: '스크립트 실행' }
+    return script === null ? READ : judgeScript(script, 'ps')
+  }
+  if (name === 'cmd') {
+    const i = args.findIndex((a) => /^\/[ck]$/i.test(a))
+    return i >= 0 ? judgeScript(args.slice(i + 1).join(' '), 'cmd') : READ
+  }
+  if (NET_DELETE.test(words[0])) return { class: 'block', reason: '휴지통을 거치지 않는 지우기' }
   if (name === 'format') {
-    return /^[a-z]:/i.test(args[0] ?? '') ? { class: 'block', reason: '포맷' } : { class: 'read' }
+    return args.some((a) => /^[a-z]:/i.test(a)) ? { class: 'block', reason: '포맷' } : READ
   }
-  if (name === 'start-process' || name === 'start' || name === 'saps') {
-    return args.some((a, i) => /^-verb$/i.test(a) && /^runas$/i.test(args[i + 1] ?? ''))
-      ? { class: 'ask', reason: '시스템 설정' }
-      : { class: 'read' }
+  if (name === 'git' && args[0]?.toLowerCase() === 'clean') {
+    return { class: 'block', reason: '휴지통을 거치지 않는 지우기' }
   }
+  if (name === 'start-process' || name === 'saps' || (name === 'start' && shell === 'ps')) {
+    return judgeStart(args, shell)
+  }
+  // `sc` is Set-Content in PowerShell and the service tool in cmd: both change something.
   if (BLOCK[name]) return { class: 'block', reason: BLOCK[name] }
   if (ASK[name]) return { class: 'ask', reason: ASK[name] }
-  return { class: 'read' }
+  return READ
+}
+
+/** Start-Process runs its target: judge that, and running as admin asks at least. */
+function judgeStart(args: string[], shell: 'ps' | 'cmd'): Verdict {
+  let target: string | undefined
+  let argList: string[] = []
+  let admin = false
+  for (let i = 0; i < args.length; i++) {
+    const a = args[i].toLowerCase()
+    if (a === '-filepath') target = args[++i]
+    else if (a === '-argumentlist') argList = (args[++i] ?? '').replace(/^['"]|['"]$/g, '').split(/[\s,]+/)
+    else if (a === '-verb') admin = /^runas$/i.test(args[++i] ?? '')
+    else if (a.startsWith('-')) i++
+    else if (target === undefined) target = args[i]
+  }
+  const run = target ? judgeWords([target, ...argList], shell) : READ
+  return admin ? strongest([run, { class: 'ask', reason: '시스템 설정' }]) : run
 }
 
 function strongest(vs: Verdict[]): Verdict {
-  return vs.reduce<Verdict>((a, b) => (RANK[b.class] > RANK[a.class] ? b : a), { class: 'read' })
+  return vs.reduce<Verdict>((a, b) => (RANK[b.class] > RANK[a.class] ? b : a), READ)
 }
 
-/** Each command of a script (split on ; && || | & and new lines), judged by its first word. */
-function judgeScript(script: string): Verdict {
-  return strongest(
-    script
-      .split(/;|&&|\|\||\||\r?\n|(?<!^\s*)&(?=\s)/)
-      .map((part) =>
-        judgeWords(
-          part
-            .trim()
-            .replace(/^[&.]\s+/, '')
-            .split(/\s+/)
-            .filter((w) => w !== '')
-        )
-      )
-  )
+/**
+ * The commands in a script, outside quotes: split on ; | new lines, && ||, and the places a new
+ * command can start inside one ({ } ( ) = — "$null = Remove-Item x", "% { ri $_ }"). In cmd every
+ * & starts a command; in PowerShell a leading & or . only calls what follows.
+ */
+function pieces(script: string, shell: 'ps' | 'cmd'): string[][] {
+  const out: string[][] = []
+  let words: string[] = []
+  let word = ''
+  let quote: string | null = null
+  const endWord = (): void => {
+    if (word !== '') words.push(word)
+    word = ''
+  }
+  const endPiece = (): void => {
+    endWord()
+    while (words.length > 0 && (words[0] === '&' || words[0] === '.')) words.shift()
+    if (words.length > 0) out.push(words)
+    words = []
+  }
+  for (let i = 0; i < script.length; i++) {
+    const c = script[i]
+    if (quote) {
+      word += c
+      if (c === quote) quote = null
+      continue
+    }
+    if (c === "'" || c === '"') {
+      quote = c
+      word += c
+    } else if (';|\r\n{}()='.includes(c) || (c === '&' && (shell === 'cmd' || script[i + 1] === '&'))) {
+      endPiece()
+      if (c === '&' && script[i + 1] === '&') i++
+    } else if (/\s/.test(c)) {
+      endWord()
+    } else {
+      word += c
+    }
+  }
+  endPiece()
+  return out
+}
+
+function judgeScript(script: string, shell: 'ps' | 'cmd'): Verdict {
+  return strongest(pieces(script, shell).map((words) => judgeWords(words, shell)))
 }
 
 export function classifyCommand(file: string, args: string[]): Verdict {
-  return judgeWords([file, ...args])
+  return judgeWords([file, ...args], 'ps')
 }
 
 /**

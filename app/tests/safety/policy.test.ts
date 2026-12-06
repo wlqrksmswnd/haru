@@ -44,6 +44,38 @@ describe('classifyCommand', () => {
     expect(classifyCommand(file, [...args]).class).toBe(want)
   })
 
+  // Final review: commands hidden from a first-word-only check
+  test.each([
+    ['$null = Remove-Item x', 'block'],
+    ['(Remove-Item x)', 'block'],
+    ['& { Remove-Item x }', 'block'],
+    ['gci | % { ri $_ }', 'block'],
+    ["iex 'Remove-Item x'", 'block'],
+    ['Invoke-Expression $s', 'block'],
+    ["[IO.File]::Delete('x')", 'block'],
+    ["[System.IO.Directory]::Delete('x', $true)", 'block'],
+    ["Start-Process shutdown -ArgumentList '/s'", 'block'],
+    ['Clear-RecycleBin -Force', 'block'],
+    ['mv a b', 'ask'],
+    ["Write-Output 'x;del y'", 'read'],
+    ["Get-ChildItem | Where-Object { $_.Name -match 'a|rd' }", 'read'],
+    ["Start-Process -FilePath 'C:\Apps\Ap(p) = rd.lnk'", 'read']
+  ])('powershell %s → %s', (script, want) => {
+    expect(ps(script).class).toBe(want)
+  })
+
+  test.each([
+    ['powershell', ['Remove-Item', 'x'], 'block'],
+    ['powershell.exe', ['-NoProfile', '-Com', 'Remove-Item x'], 'block'],
+    ['powershell', ['-EncodedCommand', 'AAA'], 'block'],
+    ['pwsh', ['-enc', 'AAA'], 'block'],
+    ['cmd', ['/c', 'echo hi&del x'], 'block'],
+    ['format', ['/q', 'D:'], 'block'],
+    ['git', ['clean', '-fdx'], 'block']
+  ] as const)('%s %j → %s', (file, args, want) => {
+    expect(classifyCommand(file, [...args]).class).toBe(want)
+  })
+
   test('a blocked command says why', () => {
     expect(ps('Stop-Computer').reason).toBe('종료·재시작')
     expect(ps('Remove-Item x').reason).toBe('휴지통을 거치지 않는 지우기')

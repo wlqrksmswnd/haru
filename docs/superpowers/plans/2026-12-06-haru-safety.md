@@ -237,4 +237,6 @@ git commit -m "feat(safety): classify commands (read/ask/block) and askOrRun for
 
 ## 기록
 
-- **구현 (2026-12-06, `feat/safety`):** Task 1~5 커밋. 테스트 1078개, 타입 검사, 빌드 통과. AI 해석은 바꾸지 않아 평가는 돌리지 않음. 띄우는 명령이 막히면 `guardSpawner`가 던지고, 그 오류는 서버·빌드 도구를 거쳐 오케스트레이터의 "문제가 생겼어요"로 보인다(사용자가 승인한 npm 스크립트라 실제로는 드묾).
+- **구현 (2026-12-06, `feat/safety`):** Task 1~5 커밋. 테스트 1078개, 타입 검사, 빌드 통과. AI 해석은 바꾸지 않아 평가는 돌리지 않음. 띄우는 명령이 막히면 `guardSpawner`는 시작하지 못한 자식(`pid` 없음, 막힌 까닭 한 줄, 종료 126)을 돌려준다(처음엔 던졌는데, 빌드·테스트 실행기가 멈춰 리뷰에서 바꿈).
+- **전체 리뷰 (2026-12-06) 뒤 고친 것:** 첫 낱말만 보던 판정이 감싼 명령을 놓침 → 따옴표 밖의 `{ } ( ) =`에서도 명령을 나눠 봄(`$null = Remove-Item x`, `% { ri $_ }`), `iex`·`Invoke-Expression`·`[IO.File]::Delete`·`Clear-RecycleBin`·`git clean` 막기, `Start-Process`는 실행 대상을 판정, 빠진 별칭(`mv`·`cp`·`ni`·`sp`·`rp`·`clc` 등). `powershell`을 `-Command` 없이 부르거나 `-Com`처럼 줄여 쓴 것도 스크립트로 보고, `-EncodedCommand`는 막음. cmd에서는 `&`마다 명령을 나눔. `format`은 드라이브가 어느 자리에 있든 막음. 따옴표 안의 `;`·`|`로는 나누지 않음. 하루 도구가 실제로 보내는 스크립트가 모두 read(포트 종료만 ask)인지 `tests/safety/realScripts.test.ts`가 지킨다.
+- **미룬 작은 것:** 띄운 명령이 시작하지 못해도(`pid` 없음) 기록은 `ok`. 빌드·테스트 실행기의 명령 기록에 PowerShell UTF-8 앞말이 남을 수 있음. 에이전트(5번)에는 "모르는 명령은 묻기"(아는 읽기만 통과)로 바꾸는 것을 그 계획에서 검토.
