@@ -43,7 +43,10 @@ test.each([
   ['latest 열어줘', 'latest 열어줘'],
   ['contest 열어줘', 'contest 열어줘'],
   ['Build-Tools 켜줘', 'Build-Tools 켜줘'],
-  ['test2 열어줘', 'test2 열어줘']
+  ['test2 열어줘', 'test2 열어줘'],
+  ['Build Tools 켜줘', 'Build Tools 켜줘'],
+  ['test 프로젝트 열어줘', 'test 프로젝트 열어줘'],
+  ['Test 로그 보여줘', '테스트 로그 보여줘']
 ])('English task word: %s → %s', (input, out) => {
   expect(fixMishearing(input)).toBe(out)
 })
