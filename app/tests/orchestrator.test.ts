@@ -2095,6 +2095,25 @@ describe('macros (Task F)', () => {
     expect(presented[1]).toEqual(bubble("'집중 모드' 묶음을 만들었어요. '집중 모드'라고 하면 돼요"))
   })
 
+  test('a macro named like a command word does not take over that command', async () => {
+    const { orch, presented, saved } = macroSetup()
+    saved['서버'] = { name: '서버', steps: [{ kind: 'showMail' }, { kind: 'showClaude' }], at: 0 }
+    await orch.handleTranscript('서버 켜줘')
+    expect(presented.some((p) => p.kind === 'card' && p.title === "'서버' 실행했어요")).toBe(false)
+    // said alone, the name still runs it
+    await orch.handleTranscript('서버')
+    expect(presented.at(-1)).toMatchObject({ kind: 'card', title: "'서버' 실행했어요" })
+  })
+
+  test('AI calls while defining are kept in the history', async () => {
+    const usage = { model: 'claude-haiku-5-5', ms: 900, usd: 0.0002, inputTokens: 1, outputTokens: 1, cacheWrite: 0, cacheRead: 0, searches: 0 }
+    const { orch, learning } = macroSetup([{ ...aiLaunch('Discord', '디코'), usage }])
+    await orch.handleTranscript("'출근'이라고 하면 디코 좀 띄우고 메일 보여줘")
+    expect(learning.record).toHaveBeenCalledWith(
+      expect.objectContaining({ kind: 'defineMacro', ai: [{ model: 'claude-haiku-5-5', ms: 900, usd: 0.0002 }] })
+    )
+  })
+
   test('a step the rules cannot read goes to the AI alone', async () => {
     const { orch, presented, interpret } = macroSetup([aiLaunch('Discord', '디코')])
     await orch.handleTranscript("'출근'이라고 하면 디코 좀 띄우고 메일 보여줘")

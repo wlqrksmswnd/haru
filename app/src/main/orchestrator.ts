@@ -15,7 +15,7 @@ import type { TaskRunner } from './tools/taskRunner'
 import { normalizePhrase, type LearnedMatch } from './learn/phrases'
 import { REPEAT_WINDOW_MS, shouldEscalate, type Recent, type RecentOutcome } from './ai/escalate'
 import { SONNET } from './ai/models'
-import { NEEDS_CONFIRM, stepLabel, type Macro } from './learn/macros'
+import { NEEDS_CONFIRM, macroKey, stepLabel, type Macro } from './learn/macros'
 import type { AiBudget, AiSpend, HandledBy, HistoryEntry, HistoryResult } from './learn/history'
 import type { Candidate } from './learn/candidates'
 import type { GoogleTools } from './google/tools'
@@ -140,6 +140,15 @@ const NOT_EXEC = new Set<string>([
   'forgetMacro'
 ])
 const isExec = (i: Intent): i is ExecIntent => !NOT_EXEC.has(i.kind)
+
+/** The sentence only names the macro: the rules read nothing, or read the name as an app/project. */
+function namesOnly(intent: Intent | null, macro: Macro): boolean {
+  if (!intent) return true
+  const key = macroKey(macro.name)
+  if (intent.kind === 'launchApp') return macroKey(intent.app) === key
+  if (intent.kind === 'openProject') return intent.project !== undefined && macroKey(intent.project) === key
+  return false
+}
 
 /** The text of what a step showed, for the macro's result card. */
 function presentationText(p: Presentation): string {
@@ -366,12 +375,15 @@ export class Orchestrator {
     if (intent?.kind === 'remember') return this.keepRule(intent.text)
     if (intent?.kind === 'showRules') return this.showRules()
     if (intent?.kind === 'forgetRule') return this.forgetRule(intent)
-    if (intent?.kind === 'defineMacro') return this.guarded(() => this.defineMacro(intent.name, intent.steps, opts.ai !== false))
+    if (intent?.kind === 'defineMacro') return this.guarded(() => this.defineMacro(intent.name, intent.steps, opts.ai !== false, source))
     if (intent?.kind === 'showMacros') return this.showMacros()
     if (intent?.kind === 'forgetMacro') return this.forgetMacro(intent.name)
-    // A macro's name, before the rules (which would read "집중 모드 켜줘" as an app)
+    // A macro's name, before the rules (which would read "집중 모드 켜줘" as an app). Only when the
+    // rules read nothing else: a macro named "서버" must not take over "서버 켜줘".
     const macro = this.deps.macros ? this.safely(() => this.deps.macros!.find(text)) : null
-    if (macro) return this.guarded(() => this.runMacro(macro, opts.source ?? 'hotkey'))
+    if (macro && namesOnly(intent, macro)) {
+      return this.guarded(() => this.runMacro(macro, opts.source ?? 'hotkey'))
+    }
     const correction = matchCorrection(text)
     if (correction && this.pending) {
       // A confirm card is waiting: "아니, …" is a no before it is anything else.
@@ -812,7 +824,7 @@ export class Orchestrator {
    * "'집중 모드'라고 하면 A하고 B": each step read by the rules, else by the AI alone (Haiku), then a
    * card listing the steps; yes saves. Steps that ask first (port kill, event) are refused.
    */
-  private async defineMacro(name: string, steps: string[], allowAi: boolean): Promise<void> {
+  private async defineMacro(name: string, steps: string[], allowAi: boolean, source: SpeechSource): Promise<void> {
     this.pending = null
     const m = this.deps.macros
     if (!m) return this.notify(bubble('묶음을 만들 수 없어요'))
@@ -820,18 +832,28 @@ export class Orchestrator {
       return this.notify(bubble(`'${name}'${name.endsWith('켜') ? '는' : eun(name)} 다른 명령과 겹쳐서 이름으로 쓸 수 없어요`))
     }
     const intents: ExecIntent[] = []
+    // AI calls for steps go into the history like any other ("AI 얼마나 썼어?")
+    const u: Utterance = { text: name, source, recorded: false }
+    const keep = (): void => {
+      const l = this.deps.learning
+      if (!u.ai || !l) return
+      this.safely(() => l.record({ text: name, source: u.source, by: 'ai', kind: 'defineMacro', result: 'ok', ai: u.ai }))
+    }
     for (const step of steps) {
       const read = this.deps.match(step)
       let intent: ExecIntent | null = read && isExec(read) ? read : null
-      if (!intent && allowAi && this.deps.ai) {
-        const r = await this.deps.ai.interpreter.interpret(step, await this.deps.ai.context())
+      const ai = this.deps.ai
+      if (!intent && allowAi && ai) {
+        const r = await this.interpret(ai, u, step, await ai.context())
         if (r.kind === 'intent') intent = r.intent
       }
       if (!intent) {
+        keep()
         return this.notify(bubble(`'${step}'${eul(step)} 알아듣지 못해서 묶음을 만들지 않았어요`))
       }
       intents.push(intent)
     }
+    keep()
     const asks = intents.filter((i) => NEEDS_CONFIRM.has(i.kind))
     if (asks.length > 0) {
       const what = asks.map((i) => (i.kind === 'killPort' ? '포트 끄기' : '일정 저장')).join(', ')
