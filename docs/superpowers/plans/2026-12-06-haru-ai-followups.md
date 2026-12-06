@@ -22,6 +22,7 @@
 - 검증: 각 Task 끝에 `app/`에서 `npm test`·`npm run typecheck`·`npx electron-vite build`, Python을 바꾸면 `voice/`에서 `.venv\Scripts\python -m pytest tests -q`.
 - AI 지시문을 바꾸면 `tests/ai/budget.test.ts`(프롬프트+도구 29,000자, strict 선택 속성 24개)가 통과해야 한다.
 - 해석을 바꾸면 평가 세트(`app/eval/cases.ts`)에 문장을 더하고, 끝에 `EVAL_REPEAT=3 npm run eval`로 기준 점수(계획 `2026-12-06-haru-ai-improvements.md` "기록")와 비교한다.
+- **PC 확인은 모두 Claude가 한다**(사용자 결정 2026-12-06): 배운 표현 잊기 PC 확인과, 이 계획을 하다 생기는 PC 확인 전부. 방법은 4단계 PC 확인과 같다. 사용자 `%APPDATA%\Haru`를 PowerShell로 백업하고, 하루를 PowerShell에서 가짜 음성(`HARU_VOICE_DIR`, `inbox.txt` 한 줄 = 받아쓴 말, `wake|` 앞붙임 = 호출어)으로 띄우고, 오버레이는 CDP(9333)로 읽고, 실제 API 키로 AI까지 돌린다. 끝나면 되돌린다. 마이크로 말해야만 볼 수 있는 것은 사용자 녹음(`bench_asr` 세트)을 실제 음성 프로세스 코드에 넣어 대신하고, 그래도 안 되는 것만 "사용자 확인 필요"로 기록에 남긴다.
 - OS 호출은 주입한 `Exec`/`Spawner`로만. 셸 heredoc으로 코드를 고치지 않는다(Edit/Write).
 
 ## Review Focus
@@ -73,6 +74,7 @@ test('크롭 is guessed as 크롬 (already true, kept as a check)', () => {
 - [ ] **Step 5: 평가 세트** — `cases.ts`의 "하루 열어줘"·"북담 열어줘"가 이제 AI 없이 맞는지 `npx vitest run tests/eval`로 보고, 맞으면 `layer: 'rule'`로 바꾼다(평가 하네스가 `guessName`을 쓰는 경로인지 먼저 확인. 아니면 `ai`로 두고 Ruling을 기록).
 
 - [ ] **Step 6: 전체 검증 후 커밋** — `feat(names): match Hangul names to English ones by romanization`
+- [ ] **Step 7: PC 확인(Claude, 키 없이)** — 가짜 음성으로 `wake|하루야 하루 열어줘`, `하루 서버 켜줘`(단축키 말) → "'Haru'로 알아들었어요"와 함께 Haru가 열리는지, 호출어 없는 `하루 열어줘`(영상 소리 같은 말)는 추측하지 않는지. 결과는 "기록"에.
 
 ### Task 2: AI 지시문에 "하루"와 한글로 읽은 이름 한 줄
 
@@ -85,6 +87,7 @@ test('크롭 is guessed as 크롬 (already true, kept as a check)', () => {
 - [ ] **Step 3: 한 줄 더하기** — `'10) "하루"는 네 이름이지만, 목록에 같은 소리의 프로젝트·앱(예: Haru)이 있으면 "하루 열어줘"·"하루 서버 켜줘"의 하루는 그 이름이다. 영어 이름을 한글로 읽은 말(예: 북담 → bookdam)도 같은 이름으로 본다.'`
 - [ ] **Step 4: 통과 확인** — 위 두 파일 PASS(29,000자 안).
 - [ ] **Step 5: 커밋** — `feat(ai): tell the interpreter that 하루 can be a project name`
+- [ ] **Step 6: PC 확인(Claude, 실제 키)** — Task 1의 로마자 비교로 안 풀리는 말(예: "하루 프로젝트 서버 로그 보여줘"를 AI로 보내게 되는 말, "패스믹스 열어줘")을 가짜 음성으로 넣어 AI가 맞는 이름을 고르는지, "AI 얼마나 썼어?"의 시간·비용이 목표($0.002·6초) 안인지.
 
 ### Task 3: 규칙이 잘못 읽는 말 (비교 ①~③)
 
@@ -120,6 +123,7 @@ expect(matchIntent('latest 열어줘')).toEqual({ kind: 'launchApp', app: 'lates
 - [ ] **Step 4: 통과 확인**, 기존 매처·평가 테스트 모두 PASS.
 - [ ] **Step 5: 평가 세트에 위 문장 중 5개 이상 더하기**(`layer: 'rule'`), `npx vitest run tests/eval`.
 - [ ] **Step 6: 커밋** — `fix(matcher): VS Code phrasing, 개발 서버, and English task words`
+- [ ] **Step 7: PC 확인(Claude)** — 가짜 음성으로 "VS 코드로 열어줘"(앞 창이 Haru VS Code일 때 그 프로젝트가 열림), "VS 코드를 열어줘"(VS Code 앱이 켜짐), "개발 서버 로그 보여줘", "Build 해줘"·"Test 멈춰"(빌드·테스트 카드가 뜨고 멈춤).
 
 ### Task 4: 받아쓴 글이 힌트 단어뿐이면 힌트 없이 다시 (비교 ⑤)
 
@@ -133,6 +137,7 @@ expect(matchIntent('latest 열어줘')).toEqual({ kind: 'launchApp', app: 'lates
 - [ ] **Step 4: 통과 확인**, pytest 전체 PASS.
 - [ ] **Step 5: 받아쓰기 비교로 확인** — 비교 녹음 210개(`build_sets`)에서 힌트 있음 설정으로 다시 돌려 "응"→"Addictionary"가 사라지고 다른 문장이 나빠지지 않았는지 본다(`haru_voice.train.bench_asr`).
 - [ ] **Step 6: 커밋** — `fix(voice): retry without hints when the transcript is only hint words`
+- [ ] **Step 7: PC 확인(Claude)** — 진짜 음성 프로세스(`python -m haru_voice`)를 띄우고 앱이 보내는 것과 같은 `hints`를 준 뒤, 비교에서 "Addictionary"로 나온 "응" 녹음을 마이크 대신 넣어(녹음기에 파일을 주는 개발용 입력이 없으면 `Transcriber`를 실제 모델로 만들어 그 녹음을 직접 받아쓰게 함) "응"이 나오는지, 앱의 후속 듣기에서 그 "응"이 확인 카드를 누르는지(가짜 음성으로 같은 글을 넣어). 마이크로 직접 말하는 확인은 사용자 몫으로 기록에 남긴다.
 
 ### Task 5: 가끔 느린 테스트
 
@@ -145,11 +150,12 @@ expect(matchIntent('latest 열어줘')).toEqual({ kind: 'launchApp', app: 'lates
 
 ### Task 6: PC 확인과 마무리
 
-Claude가 가짜 음성(`HARU_VOICE_DIR`)으로 실제 앱을 띄워 한다(4단계 PC 확인과 같은 방식, 사용자 `%APPDATA%\Haru`는 PowerShell로 백업하고 끝나면 되돌림).
+Claude가 한다(Global Constraints의 방법). 각 Task의 PC 확인은 그 Task 끝에서 하고, 여기서는 배운 표현 잊기 확인과 전체를 한 번 더 이어서 본다.
 
 - [ ] **Step 1: 배운 표현 잊기 (3-3 PC 확인 ②와 같은 날 넣은 것)**
   ① AI로 배운 표현을 하나 만든 뒤 "잘못 알아들었어" → 지워짐(1분 뒤에도, 5분 안이면) ② 그사이 다른 카드가 뜨면 지워지지 않음 ③ 맨 "아니"는 30초 안에만 ④ 배운 표현 카드의 "잘못 알아들었어" 버튼 ⑤ 이름이 고정된 표현이 못 찾으면 지우고 AI로 ⑥ 30일 안 쓴 표현은 시작할 때 지워짐(`memory.json`의 `lastUsed`를 31일 전으로 바꿔서).
-- [ ] **Step 2: 이 계획의 것** — "하루 열어줘"·"북담 열어줘"·"VS 코드로 열어줘"·"개발 서버 로그 보여줘"·"Build 해줘"가 실제 앱에서 맞게 도는지.
+  ⑦ AI 개선 계획의 기억("○○ 기억해"·"기억한 거 보여줘"·"N번 기억 잊어줘")과 묶음 만들기·쓰기·지우기도 한 번 더(실제 키).
+- [ ] **Step 2: 이 계획의 것 한 번에** — Task 1~4의 PC 확인 문장을 한 번에 다시 돌려 서로 깨뜨리지 않았는지. 바꾼 것이 생기면 그 확인도 여기서 한다.
 - [ ] **Step 3: 평가** — `EVAL_REPEAT=3 npm run eval`, 기준 점수와 비교해 "기록"에 남긴다.
 - [ ] **Step 4: 문서** — 로드맵 3단계에 결과 `[추가]`, CLAUDE.md(이름 추측에 로마자 비교, 힌트 다시 받아쓰기) 고치고 커밋. main에 합치는 것은 사용자에게 묻는다.
 
