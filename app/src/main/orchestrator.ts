@@ -68,6 +68,12 @@ const bubble = (text: string): Presentation => ({ kind: 'bubble', text })
 const NO_KEY = 'AI 키가 없어서 이 말은 못 알아들어요 (ANTHROPIC_API_KEY)'
 /** A deferred notice shows this long after the card it waited for was answered. */
 export const FLUSH_DELAY_MS = 5_000
+/**
+ * "잘못 알아들었어" (or the forget button) forgets the learned phrase just used this long after,
+ * as long as nothing else was shown since. A bare "아니" keeps the short CORRECTION_TTL_MS: it is
+ * common speech that may be meant for someone else.
+ */
+export const FORGET_TTL_MS = 5 * 60_000
 /** Answers longer than this, with sources, or with a command go on a card. */
 const ANSWER_BUBBLE_MAX = 40
 /** A short answer bubble stays this long (as long as an answer card), and a click closes it. */
@@ -420,6 +426,9 @@ export class Orchestrator {
       const o = await this.run(m.intent)
       if (isMiss(o)) {
         firstMiss ??= o
+        // The name was fixed in the phrase, not said: the phrase itself is wrong (the AI may
+        // learn the sentence again). A slot phrase only missed on the name said this time.
+        if (m.key.startsWith('none|')) this.safely(() => l.forget(m.key))
         continue
       }
       this.safely(() => l.used(m.key))
@@ -652,7 +661,7 @@ export class Orchestrator {
       void this.answer(false, source)
       return
     }
-    const key = p ? p.learnedKey : this.freshLearned()?.key
+    const key = p ? p.learnedKey : this.freshLearned(FORGET_TTL_MS)?.key
     if (!l || !key || (p && this.now() - p.at >= CONFIRM_TTL_MS)) {
       this.pending = null
       return this.notify(bubble('잊을 게 없어요'))
@@ -664,9 +673,9 @@ export class Orchestrator {
     this.notify(bubble(FORGOT))
   }
 
-  private freshLearned(): LastLearned | null {
+  private freshLearned(ttl = CORRECTION_TTL_MS): LastLearned | null {
     const l = this.lastLearned
-    return l && this.now() - l.at < CORRECTION_TTL_MS ? l : null
+    return l && this.now() - l.at < ttl ? l : null
   }
 
   private showStats(): void {

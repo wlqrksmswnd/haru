@@ -190,3 +190,21 @@ test('PhraseBook learn/forget/used and cap 500 drops least recently used', () =>
   expect(keys).not.toContain('none|그거 1호 꺼') // least recently used
   expect(keys).not.toContain('app|{} 띄워')
 })
+
+test('PhraseBook: a phrase unused for 30 days stops matching and is removed', () => {
+  const DAY = 86_400_000
+  let t = 0
+  const memory = new JsonStore(path.join(dir, 'memory.json'), DEFAULT_MEMORY)
+  const book = new PhraseBook(memory, () => t)
+  book.learn('8081 날려', { kind: 'killPort', port: 8081 })
+  book.learn('9000 뭐야', { kind: 'checkPort', port: 9000 })
+  t = 20 * DAY
+  book.used('port|{} 뭐야') // used on day 20: kept until day 50
+  t = 30 * DAY + 1
+  expect(book.match('3000 날려')).toEqual([])
+  expect(book.match('3000 뭐야')).toHaveLength(1)
+  expect(Object.keys(memory.get().learnedPhrases)).toEqual(['port|{} 뭐야'])
+  expect(book.count()).toBe(1)
+  t = 50 * DAY + 1
+  expect(book.count()).toBe(0)
+})

@@ -935,6 +935,21 @@ test('learned app miss tries the next match, then AI', async () => {
   expect(interpret).toHaveBeenCalledTimes(1)
   expect(learning.used).not.toHaveBeenCalled()
   expect(presented).toEqual([bubble("'어쩌구' 바로가기를 못 찾았어요")]) // the first miss
+  // a slot phrase missed on the name said, not on itself: kept
+  expect(learning.forget).not.toHaveBeenCalled()
+})
+
+test('learned phrase with a fixed name that misses is forgotten; the AI result is learned instead', async () => {
+  const launchApp = launcher()
+  const { orch, interpret, learning } = learnSetup([aiLaunch('Discord', '디코')], { launchApp }, {
+    matches: { '디코 띄워': [{ key: 'none|디코 띄워', intent: { kind: 'launchApp', app: 'Dicsord' } }] }
+  })
+  await orch.handleTranscript('디코 띄워')
+  expect(launchApp).toHaveBeenNthCalledWith(1, 'Dicsord')
+  expect(learning.forget).toHaveBeenCalledWith('none|디코 띄워')
+  expect(interpret).toHaveBeenCalledTimes(1)
+  expect(launchApp).toHaveBeenLastCalledWith('Discord')
+  expect(learning.learn).toHaveBeenCalled()
 })
 
 test('AI intent is learned when run, with a note', async () => {
@@ -1116,7 +1131,7 @@ test('ai:false uses learned phrases but no candidate card', async () => {
   expect(presented[1]).toEqual(bubble('아직 모르는 명령이에요: 8081 날려'))
 })
 
-test('misheard forgets the last learned phrase within 30s', async () => {
+test('misheard forgets the last learned phrase', async () => {
   const now = { t: 0 }
   const { orch, presented, deps, learning } = learnSetup([], {}, { matches: learnedCheck, now })
   await orch.handleTranscript('3000 뭐야')
@@ -1131,11 +1146,43 @@ test('misheard forgets the last learned phrase within 30s', async () => {
   expect(presented[2]).toEqual(bubble('잊을 게 없어요'))
 })
 
-test('misheard after 30s → 잊을 게 없어요', async () => {
+test('misheard still forgets a few minutes later, while nothing else was shown', async () => {
   const now = { t: 0 }
   const { orch, presented, deps, learning } = learnSetup([], {}, { matches: learnedCheck, now })
   await orch.handleTranscript('3000 뭐야')
+  now.t = 4 * 60_000
+  vi.mocked(deps.match).mockReturnValueOnce({ kind: 'misheard' })
+  await orch.handleTranscript('잘못 알아들었어')
+  expect(learning.forget).toHaveBeenCalledWith('port|{} 뭐야')
+  expect(presented[1]).toEqual(bubble('그 말은 잊을게요'))
+})
+
+test('misheard after another command → 잊을 게 없어요', async () => {
+  const { orch, presented, deps, learning } = learnSetup([], {}, { matches: learnedCheck })
+  await orch.handleTranscript('3000 뭐야')
+  vi.mocked(deps.match).mockReturnValueOnce({ kind: 'checkPort', port: 5173 })
+  await orch.handleTranscript('5173 확인')
+  vi.mocked(deps.match).mockReturnValueOnce({ kind: 'misheard' })
+  await orch.handleTranscript('잘못 알아들었어')
+  expect(learning.forget).not.toHaveBeenCalled()
+  expect(presented[2]).toEqual(bubble('잊을 게 없어요'))
+})
+
+test('bare 아니 after 30s forgets nothing (a plain 아니 is common speech)', async () => {
+  const now = { t: 0 }
+  const { orch, deps, learning } = learnSetup([], {}, { matches: learnedCheck, now })
+  await orch.handleTranscript('3000 뭐야')
   now.t = 30_000
+  vi.mocked(deps.match).mockReturnValueOnce({ kind: 'confirm', yes: false })
+  await orch.handleTranscript('아니')
+  expect(learning.forget).not.toHaveBeenCalled()
+})
+
+test('misheard after 5 minutes → 잊을 게 없어요', async () => {
+  const now = { t: 0 }
+  const { orch, presented, deps, learning } = learnSetup([], {}, { matches: learnedCheck, now })
+  await orch.handleTranscript('3000 뭐야')
+  now.t = 5 * 60_000
   vi.mocked(deps.match).mockReturnValueOnce({ kind: 'misheard' })
   await orch.handleTranscript('잘못 알아들었어')
   expect(learning.forget).not.toHaveBeenCalled()

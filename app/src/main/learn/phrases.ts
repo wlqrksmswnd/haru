@@ -24,6 +24,8 @@ export type LearnedMatch = { key: string; intent: ExecIntent; spoken?: string }
 type Template = Omit<LearnedPhrase, 'learnedAt' | 'lastUsedAt' | 'uses'>
 
 export const MAX_PHRASES = 500
+/** A phrase not used (or learned) for this long is dropped: a wrong one does not stay forever. */
+export const PHRASE_TTL_MS = 30 * 86_400_000
 const SLOT = '{}'
 /** Fixed text (slot and spaces removed) shorter than this is too common to learn. */
 const MIN_FIXED = 2
@@ -212,8 +214,16 @@ export class PhraseBook {
     private readonly now: () => number = Date.now
   ) {}
 
+  /** The phrases still in use; expired ones are removed from memory.json on the way. */
   private all(): Record<string, LearnedPhrase> {
-    return this.memory.get().learnedPhrases ?? {}
+    const book = this.memory.get().learnedPhrases ?? {}
+    const since = this.now() - PHRASE_TTL_MS
+    const expired = Object.keys(book).filter((k) => book[k].lastUsedAt < since)
+    if (expired.length === 0) return book
+    this.memory.update((m) => {
+      for (const k of expired) delete m.learnedPhrases[k]
+    })
+    return this.memory.get().learnedPhrases
   }
 
   /** Saves the template and returns its key; null when the sentence must not be learned. */
@@ -222,6 +232,7 @@ export class PhraseBook {
     if (!t) return null
     const key = phraseKey(t)
     const at = this.now()
+    this.all() // drop expired phrases first, so they do not count toward the cap
     this.memory.update((m) => {
       const book = (m.learnedPhrases ??= {})
       book[key] = { ...t, learnedAt: at, lastUsedAt: at, uses: 0 }
