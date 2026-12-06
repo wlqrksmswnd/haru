@@ -12,3 +12,6 @@ voice/models/ko-zipformer/
 google-client.json
 google-token.bin
 client_secret*.json
+
+# AI eval results (npm run eval)
+app/eval/results/

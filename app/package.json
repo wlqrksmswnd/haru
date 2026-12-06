@@ -8,6 +8,7 @@
   "homepage": "https://electron-vite.org",
   "scripts": {
     "test": "vitest run",
+    "eval": "vitest run -c vitest.eval.config.mts",
     "format": "prettier --write .",
     "lint": "eslint --cache .",
     "typecheck:node": "tsc --noEmit -p tsconfig.node.json --composite false",

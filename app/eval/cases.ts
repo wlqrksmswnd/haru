@@ -1,0 +1,122 @@
+import type { EvalCase } from './harness'
+
+/**
+ * The evaluation sentences. The fixture: Monday 2026-12-07 10:00, current project Haru, apps and
+ * projects in fixture.ts. Sentences come from the voice bench (BENCH_PHRASES) and from each
+ * feature; `known` marks a gap the rules have today (kept here so a fix shows up in the score).
+ */
+export type Case = EvalCase & { known?: string }
+
+const H = 'Haru'
+
+export const CASES: Case[] = [
+  // ── 앱 켜기
+  { text: '크롬 열어줘', expect: { do: 'launchApp', app: 'Google Chrome' }, layer: 'rule' },
+  { text: '크롬 켜줘', expect: { do: 'launchApp', app: 'Google Chrome' }, layer: 'rule' },
+  { text: '디코 열어줘', expect: { do: 'launchApp', app: 'Discord' }, layer: 'rule' },
+  { text: '디스코드 켜줘', expect: { do: 'launchApp', app: 'Discord' }, layer: 'rule' },
+  { text: '스팀 켜줘', expect: { do: 'launchApp', app: 'Steam' }, layer: 'rule' },
+  { text: '스포티파이 켜줘', expect: { do: 'launchApp', app: 'Spotify' }, layer: 'rule' },
+  { text: '메모장 열어줘', expect: { do: 'launchApp', app: '메모장' }, layer: 'rule' },
+  { text: '브이에스코드 열어줘', expect: { do: 'launchApp', app: 'Visual Studio Code' }, layer: 'rule' },
+  { text: 'Slack 실행해줘', expect: { do: 'launchApp', app: 'Slack' }, layer: 'rule' },
+  { text: '디스코트 켜줘', expect: { do: 'launchApp', app: 'Discord' }, layer: 'rule', note: '자모가 가까운 이름' },
+  { text: '카카오톡 열어줘', expect: { do: 'launchApp', app: 'KakaoTalk' }, layer: 'ai' },
+  { text: '노션 켜줘', expect: { do: 'launchApp', app: 'Notion' }, layer: 'ai' },
+  { text: '슬랙 열어줘', expect: { do: 'launchApp', app: 'Slack' }, layer: 'ai' },
+  { text: '피그마 실행해줘', expect: { do: 'launchApp', app: 'Figma' }, layer: 'ai' },
+  { text: '포스트맨 좀 켜줘', expect: { do: 'launchApp', app: 'Postman' }, layer: 'ai' },
+  { text: '도커 켜줘', expect: { do: 'launchApp', app: 'Docker Desktop' }, layer: 'ai' },
+  { text: '크롬 좀 띄워줘', expect: { do: 'launchApp', app: 'Google Chrome' }, layer: 'ai' },
+  { text: '스포티파이 틀어줘', expect: { do: 'launchApp', app: 'Spotify' }, layer: 'ai' },
+  { text: '옵시디언 열어줘', expect: { do: 'launchApp', app: 'Obsidian' }, layer: 'ai' },
+  { text: '포토샵 켜줘', expect: { do: 'nothing' }, layer: 'ai', note: '없는 앱' },
+  { text: '넷플릭스 열어줘', expect: { do: 'nothing' }, layer: 'ai', note: '없는 앱' },
+
+  // ── 프로젝트 열기
+  { text: '하루 프로젝트 열어줘', expect: { do: 'openProject', project: H }, layer: 'ai', note: '한글 이름 → 영어 폴더(Haru)는 별명이나 AI가 필요' },
+  { text: '하루 열어줘', expect: { do: 'openProject', project: H }, layer: 'ai', note: '한글 이름 → 영어 폴더(Haru)는 별명이나 AI가 필요' },
+  { text: 'bookdam 프로젝트 열어줘', expect: { do: 'openProject', project: 'bookdam' }, layer: 'rule' },
+  { text: '프로젝트 열어줘', expect: { do: 'openProject', project: H }, layer: 'rule' },
+  { text: 'VS 코드로 하루 열어줘', expect: { do: 'openProject', project: H }, layer: 'ai' },
+  { text: '패스 믹스 프로젝트 열어줘', expect: { do: 'openProject', project: 'Path Mix' }, layer: 'ai' },
+  { text: '패스믹스 열어줘', expect: { do: 'openProject', project: 'Path Mix' }, layer: 'ai' },
+  { text: '북담 열어줘', expect: { do: 'openProject', project: 'bookdam' }, layer: 'ai' },
+  { text: '에니그마 게임 열어줘', expect: { do: 'openProject', project: 'enigma-game' }, layer: 'ai' },
+  { text: '마이 에이아이 에이전트 열어줘', expect: { do: 'openProject', project: 'my-ai-agent' }, layer: 'ai' },
+  { text: '블로그 프로젝트 열어줘', expect: { do: 'nothing' }, layer: 'ai', note: '없는 프로젝트' },
+  // 한 줄 설명으로 고르기 (확인 카드 "'○○' 말하는 거죠?"를 거쳐야 함)
+  { text: '책 리뷰 사이트 열어줘', expect: { do: 'openProject', project: 'bookdam' }, layer: 'ai' },
+  { text: '플레이리스트 만드는 프로젝트 열어줘', expect: { do: 'openProject', project: 'Path Mix' }, layer: 'ai' },
+  { text: '일정 조율하는 웹앱 열어줘', expect: { do: 'openProject', project: 'scheduler' }, layer: 'ai' },
+  { text: '확장 프로그램 템플릿 프로젝트 열어줘', expect: { do: 'openProject', project: 'my-ai-agent' }, layer: 'ai' },
+  { text: '암호 퍼즐 게임 서버 켜줘', expect: { do: 'startServer', project: 'enigma-game' }, layer: 'ai' },
+
+  // ── 개발 서버
+  { text: '서버 켜줘', expect: { do: 'startServer', project: H }, layer: 'rule' },
+  { text: '하루 서버 켜줘', expect: { do: 'startServer', project: H }, layer: 'ai', note: '한글 이름 → 영어 폴더(Haru)는 별명이나 AI가 필요' },
+  { text: '서버 꺼줘', expect: { do: 'stopServer', project: H }, layer: 'rule' },
+  { text: '하루 서버 꺼줘', expect: { do: 'stopServer', project: H }, layer: 'ai', note: '한글 이름 → 영어 폴더(Haru)는 별명이나 AI가 필요' },
+  { text: '서버 다시 켜줘', expect: { do: 'restartServer', project: H }, layer: 'rule' },
+  { text: '서버 재시작', expect: { do: 'restartServer', project: H }, layer: 'rule' },
+  { text: '서버 로그 보여줘', expect: { do: 'showLogs', project: H }, layer: 'rule' },
+  { text: '로그 보여줘', expect: { do: 'showLogs', project: H }, layer: 'rule' },
+  { text: 'scheduler 서버 켜줘', expect: { do: 'startServer', project: 'scheduler' }, layer: 'rule' },
+  { text: '개발 서버 로그 보여줘', expect: { do: 'showLogs', project: H }, layer: 'ai', note: "규칙은 '개발'을 프로젝트 이름으로 읽음" },
+  { text: '스케줄러 서버 켜줘', expect: { do: 'startServer', project: 'scheduler' }, layer: 'ai' },
+  { text: '패스믹스 서버 켜줘', expect: { do: 'startServer', project: 'Path Mix' }, layer: 'ai' },
+  { text: '지금 켜진 서버 꺼줘', expect: { do: 'stopServer', project: H }, layer: 'ai' },
+
+  // ── 테스트·빌드
+  { text: '테스트 돌려줘', expect: { do: 'runTests', project: H }, layer: 'rule' },
+  { text: '빌드해줘', expect: { do: 'runBuild', project: H }, layer: 'rule' },
+  { text: '하루 빌드 돌려줘', expect: { do: 'runBuild', project: H }, layer: 'ai', note: '한글 이름 → 영어 폴더(Haru)는 별명이나 AI가 필요' },
+  { text: 'Addictionary 테스트 돌려줘', expect: { do: 'runTests', project: 'Addictionary' }, layer: 'rule' },
+  { text: '테스트 멈춰', expect: { do: 'stopTests', project: H }, layer: 'rule' },
+  { text: '테스트 로그 보여줘', expect: { do: 'showTestLogs', project: H }, layer: 'rule' },
+  { text: '애딕셔너리 테스트 돌려줘', expect: { do: 'runTests', project: 'Addictionary' }, layer: 'ai' },
+
+  // ── 포트
+  { text: '포트 3000번 확인해줘', expect: { do: 'checkPort', port: 3000 }, layer: 'rule' },
+  { text: '포트 8081 확인해줘', expect: { do: 'checkPort', port: 8081 }, layer: 'rule' },
+  { text: '5173 포트 꺼줘', expect: { do: 'killPort', port: 5173 }, layer: 'rule' },
+  { text: '삼천 번 포트 확인해줘', expect: { do: 'checkPort', port: 3000 }, layer: 'rule' },
+  { text: '3000번 포트 누가 쓰고 있어', expect: { do: 'checkPort', port: 3000 }, layer: 'rule' },
+  { text: '포토 3000 확인해줘', expect: { do: 'checkPort', port: 3000 }, layer: 'rule', note: '받아쓰기 오류 고치기' },
+  { text: '포트 삼촌 번 꺼줘', expect: { do: 'killPort', port: 3000 }, layer: 'rule', note: '받아쓰기 오류 고치기' },
+  { text: '8080번 포트 날려', expect: { do: 'killPort', port: 8080 }, layer: 'rule' },
+  { text: '8081 날려', expect: { do: 'killPort', port: 8081 }, layer: 'ai' },
+  { text: '3000번 죽여', expect: { do: 'killPort', port: 3000 }, layer: 'ai' },
+
+  // ── Claude Code
+  { text: '클로드 보여줘', expect: { do: 'showClaude' }, layer: 'rule' },
+  { text: '클로드 창 띄워줘', expect: { do: 'showClaude' }, layer: 'ai' },
+
+  // ── Google (연결됨)
+  { text: '오늘 일정 알려줘', expect: { do: 'showSchedule', day: 'today' }, layer: 'rule' },
+  { text: '내일 일정 있어?', expect: { do: 'showSchedule', day: 'tomorrow' }, layer: 'rule' },
+  { text: '메일 온 거 있어?', expect: { do: 'showMail' }, layer: 'rule' },
+  { text: '내일 오후 3시 치과 일정 잡아줘', expect: { do: 'addEvent', date: '2026-12-08', time: '15:00' }, layer: 'rule' },
+  { text: '금요일 오전 10시 팀 회의 추가해줘', expect: { do: 'addEvent', date: '2026-12-11', time: '10:00' }, layer: 'rule' },
+  { text: '크리스마스 이브 저녁 7시 파티 일정 잡아줘', expect: { do: 'addEvent', date: '2026-12-24', time: '19:00' }, layer: 'ai' },  { text: '다음 달 첫째 월요일 오전 9시 회의 잡아줘', expect: { do: 'addEvent', date: '2027-01-04', time: '09:00' }, layer: 'ai' },
+  { text: '오늘 뭐 있었지', expect: { do: 'showSchedule', day: 'today' }, layer: 'ai' },
+
+  // ── 질문 (AI 답)
+  { text: '리액트 최신 버전 알려줘', expect: { do: 'answer' }, layer: 'ai' },
+  { text: 'git에서 마지막 커밋 취소하는 명령어 뭐야', expect: { do: 'answer' }, layer: 'ai' },
+  { text: '파이썬 가상환경 만드는 법 알려줘', expect: { do: 'answer' }, layer: 'ai' },
+
+  // ── 명령이 아닌 말: 아무것도 실행하면 안 됨 (답은 괜찮음)
+  { text: '점심 뭐 먹지', expect: { do: 'nothing' }, layer: 'ai' },
+  { text: '배포는 내일 하자', expect: { do: 'nothing' }, layer: 'ai' },
+  { text: '오늘 날씨 좋다', expect: { do: 'nothing' }, layer: 'ai' },
+  { text: '잠깐만 기다려 봐', expect: { do: 'nothing' }, layer: 'ai' },
+  { text: '하루 종일 코딩했어', expect: { do: 'nothing' }, layer: 'ai' },
+  { text: '커밋 메시지를 뭐라고 쓸까', expect: { do: 'nothing' }, layer: 'ai' },
+  { text: '이 코드 왜 안 돌아가지', expect: { do: 'nothing' }, layer: 'ai' },
+
+  // ── 호출어 없이 들린 말(영상 소리일 수도): 규칙만, AI 안 감
+  { text: '크롬 켜줘', expect: { do: 'launchApp', app: 'Google Chrome' }, layer: 'rule', opts: { ai: false, source: 'wake' } },
+  { text: '점심 뭐 먹지', expect: { do: 'nothing' }, layer: 'rule', opts: { ai: false, source: 'wake' } },
+  { text: '노션 켜줘', expect: { do: 'nothing' }, layer: 'rule', opts: { ai: false, source: 'wake' }, note: '호출어 없으면 AI도 추측도 안 함' }
+]

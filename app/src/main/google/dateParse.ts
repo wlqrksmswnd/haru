@@ -6,7 +6,8 @@ import type { NewEvent } from './calendar'
 const ADD_VERB = /(잡아|추가|저장|넣어|등록|만들어)/
 const EVENT_WORD = /(일정|약속|회의|마감|할\s*일|스케줄|미팅)/
 /** Date words the rules do not handle: left in the title, they mean "ask the AI". */
-const UNREAD_DATE = /((다음|이번|다다음|지난)\s*주|째|주말|월말|말일)/
+const UNREAD_DATE =
+  /((다음|이번|다다음|지난)\s*(주|달)|째|주말|월말|말일|월초|연말|연초|새해|크리스마스|성탄절|이브|설날|추석|명절|연휴|어린이날|어버이날|광복절|개천절|한글날|신정)/
 const SINO = '[일이삼사오육칠팔구십]'
 const NUM = `(\\d{1,2}|${SINO}{1,4})`
 const NATIVE_HOURS: Record<string, number> = {
