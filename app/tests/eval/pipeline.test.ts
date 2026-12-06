@@ -47,7 +47,8 @@ describe('eval set without AI', () => {
 
   test('no duplicate sentences with the same options', () => {
     const keys = CASES.map(
-      (c) => `${c.text}|${JSON.stringify(c.opts ?? {})}|${JSON.stringify(c.learned ?? [])}`
+      (c) =>
+        `${c.text}|${JSON.stringify(c.opts ?? {})}|${JSON.stringify(c.learned ?? [])}|${JSON.stringify(c.rules ?? [])}`
     )
     expect(keys.length).toBe(new Set(keys).size)
   })

@@ -621,3 +621,30 @@ describe('cache TTL per model (Task C)', () => {
     expect([ttl(0), ttl(1)]).toEqual(['1h', '5m'])
   })
 })
+
+describe('remembered rules (Task E)', () => {
+  it('go before the sentence in the user turn, never in the cached system prompt', async () => {
+    const { client, calls } = fakeClient(msg([text('모르겠음')]))
+    const rules = ['블로그는 bookdam이야', '노트 앱은 옵시디언이야']
+    await createClaudeInterpreter(() => client).interpret('블로그 서버 켜줘', {
+      ...ctx,
+      rules,
+      google: { today: '2026-12-07 월요일' }
+    })
+    const content = (calls[0].body.messages as { content: string }[])[0].content
+    expect(content).toBe(
+      '(사용자가 기억해 달라고 한 것)\n- 블로그는 bookdam이야\n- 노트 앱은 옵시디언이야\n\n(오늘: 2026-12-07 월요일)\n블로그 서버 켜줘'
+    )
+    expect(JSON.stringify(calls[0].body.system)).not.toContain('bookdam')
+  })
+
+  it('no rules, no block', async () => {
+    const { client, calls } = fakeClient(msg([text('모르겠음')]))
+    await createClaudeInterpreter(() => client).interpret('x', { ...ctx, rules: [] })
+    expect((calls[0].body.messages as { content: string }[])[0].content).toBe('x')
+  })
+
+  it('the system prompt says to follow them', () => {
+    expect(systemPrompt()).toContain('(사용자가 기억해 달라고 한 것)')
+  })
+})

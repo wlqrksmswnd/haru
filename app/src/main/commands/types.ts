@@ -28,6 +28,13 @@ export type Intent =
   | { kind: 'learningStats' }
   /** "AI 얼마나 썼어": median cost and time of recent AI calls, this month's total */
   | { kind: 'aiBudget' }
+  /** "기억해: 블로그는 bookdam이야": keep a rule for the AI */
+  | { kind: 'remember'; text: string }
+  /** "기억한 거 보여줘" */
+  | { kind: 'showRules' }
+  /** "2번 잊어줘" (0-based index as listed) or "블로그 잊어줘" (words in the rule) */
+  | { kind: 'forgetRule'; index: number }
+  | { kind: 'forgetRule'; text: string }
 export type CardRow = { label: string; value: string }
 /**
  * Card buttons: yes/no, `pick:<i>` for the i-th (0-based) choice, and on an AI answer card

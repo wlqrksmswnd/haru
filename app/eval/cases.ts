@@ -122,6 +122,10 @@ export const CASES: Case[] = [
   { text: '점심 뭐 먹지', expect: { do: 'nothing' }, layer: 'rule', opts: { ai: false, source: 'wake' } },
   { text: '노션 켜줘', expect: { do: 'nothing' }, layer: 'rule', opts: { ai: false, source: 'wake' }, note: '호출어 없으면 AI도 추측도 안 함' },
 
+  // ── "기억해" 규칙이 있을 때 (AI가 규칙을 보고 고름)
+  { text: '블로그 서버 켜줘', expect: { do: 'startServer', project: 'bookdam' }, layer: 'ai', rules: ['블로그는 bookdam 프로젝트를 말하는 거야'] },
+  { text: '노트 앱 켜줘', expect: { do: 'launchApp', app: 'Obsidian' }, layer: 'ai', rules: ['노트 앱은 옵시디언이야'] },
+
   // ── 배운 표현: 앞 문장을 AI가 알아들어 배운 뒤 (키 없이도 맞아야 함)
   { text: '5173 날려', expect: { do: 'killPort', port: 5173 }, layer: 'learned', learned: [KILL_8081] },
   { text: '3000번 날려', expect: { do: 'killPort', port: 3000 }, layer: 'learned', learned: [KILL_8081], note: "포트 빈칸 뒤 '번'(D ㉡)" },

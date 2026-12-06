@@ -8,6 +8,16 @@ const YES = /^(응|음|어|네|예|넵|그래|좋아|맞아|웅)(\s*(그래|좋�
 const MISHEARD = /^(잘못\s*(알아\s*)?들었(어|어요|네|잖아)?|그거\s*아니(야|에요|라고))$/
 const LEARNING_STATS = /^(얼마나|뭐|뭘|뭐뭐)\s*배웠(어|어요|니|나)?$/
 const AI_BUDGET = /^(ai|에이아이)\s*(얼마나|얼마|많이)?\s*(썼|쓴|비용)/i
+// "기억해" rules (Task E). "기억해: …", "…라고 기억해", "… 기억해 둬", "앞으로 …".
+const REMEMBER_LEAD = /^기억해(?:\s*[:：,]\s*|\s+)(.+)$/
+const REMEMBER_TAIL = /^(.+?)\s*(?:이?라고|고)\s*기억해(?:\s*(?:줘|둬|놔|줄래))?$/
+const REMEMBER_PLAIN = /^(.+?)\s+기억해(?:\s*(?:줘|둬|놔|줄래))?$/
+const FROM_NOW = /^앞으로(?:는)?\s+(.+)$/
+const SHOW_RULES =
+  /^(?:(?:뭐|뭘)\s*기억(?:해|하고|하는)|기억(?:한|하는|해\s*둔)\s*(?:거|것|걸|게|내용|것들)?\s*(?:보여|알려|뭐|말해))/
+const FORGET_RULE_N = /^(\S+?)\s*번\s*(?:기억\s*)?(?:잊어|지워|삭제)/
+const FORGET_RULE_TEXT =
+  /^(.+?)\s*(?:(?:이)?라는\s*거|(?:이)?란\s*거)?\s*(?:잊어|기억\s*(?:에서\s*)?(?:지워|삭제))/
 const NO = /^(아니|아니요|아니에요|아니야|아냐|아뇨|싫어|취소|취소해|취소해줘|하지\s*마|그만|됐어)$/
 
 function normalize(text: string): string {
@@ -75,6 +85,22 @@ function matchChoice(t: string): Intent | null {
   return { kind: 'choose', index: n - 1 }
 }
 
+/** "기억해" rules: keep, show or forget one. */
+function matchRule(t: string): Intent | null {
+  if (SHOW_RULES.test(t)) return { kind: 'showRules' }
+  const n = t.match(FORGET_RULE_N)?.[1]
+  if (n !== undefined) {
+    const i = ORDINALS[n] ?? parseKoreanNumber(n)
+    if (i !== null && i >= 1 && i <= 100) return { kind: 'forgetRule', index: i - 1 }
+  }
+  const part = t.match(FORGET_RULE_TEXT)?.[1]?.trim()
+  if (part) return { kind: 'forgetRule', text: part }
+  const said = (t.match(REMEMBER_LEAD) ?? t.match(REMEMBER_TAIL) ?? t.match(REMEMBER_PLAIN) ?? t.match(FROM_NOW))?.[1]
+  const text = said?.trim()
+  if (text && !/^(줘|둬|놔|줄래)$/.test(text)) return { kind: 'remember', text }
+  return null
+}
+
 /** `now`: for event dates ("내일 3시"). */
 export function matchIntent(text: string, now: Date = new Date()): Intent | null {
   const t = normalize(text)
@@ -85,6 +111,8 @@ export function matchIntent(text: string, now: Date = new Date()): Intent | null
   if (MISHEARD.test(t)) return { kind: 'misheard' }
   if (LEARNING_STATS.test(t)) return { kind: 'learningStats' }
   if (AI_BUDGET.test(t)) return { kind: 'aiBudget' }
+  const rule = matchRule(t)
+  if (rule) return rule
 
   const choice = matchChoice(t)
   if (choice) return choice

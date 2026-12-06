@@ -56,7 +56,10 @@ export function routeTranscript(
       intent.kind === 'choose' ||
       intent.kind === 'misheard' ||
       intent.kind === 'learningStats' ||
-      intent.kind === 'aiBudget'
+      intent.kind === 'aiBudget' ||
+      intent.kind === 'remember' ||
+      intent.kind === 'showRules' ||
+      intent.kind === 'forgetRule'
     if (isAnswer && !(intent === null && learned(text))) {
       return { kind: 'ignore', reason: 'no wake word, not a command' }
     }

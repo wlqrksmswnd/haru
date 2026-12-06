@@ -45,6 +45,7 @@ import { RecentProjects, SAMPLE_MS } from './context/recentProjects'
 import { buildCandidates } from './learn/candidates'
 import { HistoryLog } from './learn/history'
 import { PhraseBook } from './learn/phrases'
+import { RuleBook } from './learn/rules'
 import { Orchestrator, type HaruState } from './orchestrator'
 import { createOverlayWindow, initialLayout, OverlayMover } from './overlayWindow'
 import { realExec } from './shell'
@@ -390,6 +391,8 @@ function start(): void {
   )
   // Phrase learning: templates in memory.json, the history next to it (this PC only).
   const phrases = new PhraseBook(memory)
+  // "기억해" rules: the user's own words, sent to the AI with each sentence it reads.
+  const ruleBook = new RuleBook(memory)
   const history = new HistoryLog(path.join(app.getPath('userData'), 'history.jsonl'))
   let shortcutNames: { names: string[]; at: number } | null = null
   const appNames = async (): Promise<string[]> => {
@@ -407,6 +410,7 @@ function start(): void {
       apps: byUse(await appNames(), used.apps),
       projects: byUse(projectNames(), used.projects),
       descriptions: descriptionsOf(listProjects(config.get().projectRoots), memory.get()),
+      rules: ruleBook.list(),
       ...(g ? { google: g } : {})
     }
   }
@@ -484,6 +488,7 @@ function start(): void {
     servers: devServers,
     tasks: taskRunner,
     ai: { interpreter, context: aiContext },
+    rules: ruleBook,
     learning: {
       match: (text) => phrases.match(text),
       learn: (text, intent, spokenName) => phrases.learn(text, intent, spokenName),

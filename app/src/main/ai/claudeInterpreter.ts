@@ -1,6 +1,7 @@
 import Anthropic from '@anthropic-ai/sdk'
 import type { AiContext, AiResult, AiSource, AiUsage, ExecIntent, Interpreter } from './types'
 import { HAIKU, SONNET, costOf } from './models'
+import { relevantRules } from '../learn/rules'
 
 export const MODEL = HAIKU
 /** web_search_20260209 is not listed for Haiku 5.5; the basic version is. Checked live in Task 5. */
@@ -152,7 +153,8 @@ export function systemPrompt(): string {
     // PC check: a spoken command once went to web search and came back as an answer card.
     '6) 하루가 할 수 있는 일을 시키는 말이면 웹 검색하지 말고 도구를 호출한다.',
     `7) 프로젝트 이름 대신 하는 일로 말하면 설명 목록에서 가장 맞는 것을 고르고 sure를 false로 한다. 맞는 것이 없으면 "${UNKNOWN_REPLY}".`,
-    '8) 일정을 넣으라는 말이면 addEvent를 쓴다. 날짜는 메시지 첫 줄의 오늘 날짜를 기준으로 계산한다.'
+    '8) 일정을 넣으라는 말이면 addEvent를 쓴다. 날짜는 메시지 첫 줄의 오늘 날짜를 기준으로 계산한다.',
+    '9) 메시지 앞에 "(사용자가 기억해 달라고 한 것)"이 있으면 그 내용과 맞게 고른다(예: 별명, 어떤 프로젝트를 말하는지).'
   ].join('\n')
 }
 
@@ -303,7 +305,13 @@ export function createClaudeInterpreter(make: () => Pick<Anthropic, 'messages'>)
         }
       ]
       // The date goes in the user turn, not the system prompt, so the cached prefix stays valid.
-      const content = ctx.google ? `(오늘: ${ctx.google.today})\n${text}` : text
+      // So are the remembered rules: they change, the cached prefix must not.
+      const rules = relevantRules(text, ctx.rules ?? [])
+      const remembered =
+        rules.length > 0
+          ? `(사용자가 기억해 달라고 한 것)\n${rules.map((r) => `- ${r}`).join('\n')}\n\n`
+          : ''
+      const content = remembered + (ctx.google ? `(오늘: ${ctx.google.today})\n${text}` : text)
       const messages: Anthropic.MessageParam[] = [{ role: 'user', content }]
       const started = Date.now()
       const usage: AiUsage = {

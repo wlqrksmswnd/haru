@@ -1982,3 +1982,71 @@ describe('model escalation (Task C)', () => {
     )
   })
 })
+
+describe('"기억해" rules (Task E)', () => {
+  function rulesSetup(intent: Intent) {
+    const list: string[] = []
+    const rules = {
+      add: vi.fn((t: string) => (t.length < 5 ? null : (list.unshift(t), t))),
+      list: vi.fn(() => [...list]),
+      removeAt: vi.fn((i: number) => (i < list.length ? list.splice(i, 1)[0] : null)),
+      removeText: vi.fn((p: string) => {
+        const i = list.findIndex((r) => r.includes(p))
+        return i < 0 ? null : list.splice(i, 1)[0]
+      })
+    }
+    const s = learnSetup([], { rules, match: vi.fn(() => intent) })
+    return { ...s, rules, list }
+  }
+
+  test('saves without a card and says so', async () => {
+    const { orch, presented, rules } = rulesSetup({ kind: 'remember', text: '블로그는 bookdam이야' })
+    await orch.handleTranscript('기억해: 블로그는 bookdam이야')
+    expect(rules.add).toHaveBeenCalledWith('블로그는 bookdam이야')
+    expect(presented[0]).toEqual(bubble('기억할게요: 블로그는 bookdam이야'))
+  })
+
+  test('refused rules are said to be refused', async () => {
+    const { orch, presented } = rulesSetup({ kind: 'remember', text: '짧아' })
+    await orch.handleTranscript('기억해 짧아')
+    expect(presented[0]).toEqual(bubble('이건 기억하지 않았어요'))
+  })
+
+  test('"잘못 알아들었어" right after forgets the rule just saved', async () => {
+    const { orch, presented, deps, rules, list } = rulesSetup({ kind: 'remember', text: '블로그는 bookdam이야' })
+    await orch.handleTranscript('기억해: 블로그는 bookdam이야')
+    vi.mocked(deps.match).mockReturnValueOnce({ kind: 'misheard' })
+    await orch.handleTranscript('잘못 알아들었어')
+    expect(rules.removeText).toHaveBeenCalledWith('블로그는 bookdam이야')
+    expect(list).toEqual([])
+    expect(presented[1]).toEqual(bubble('그 말은 잊을게요'))
+  })
+
+  test('shows the rules newest first, and forgets by number or words', async () => {
+    const { orch, presented, deps, list } = rulesSetup({ kind: 'showRules' })
+    await orch.handleTranscript('기억한 거 보여줘')
+    expect(presented[0]).toEqual(bubble('기억한 게 없어요'))
+    list.push('노트 앱은 옵시디언이야', '블로그는 bookdam이야')
+    await orch.handleTranscript('기억한 거 보여줘')
+    expect(presented[1]).toMatchObject({
+      kind: 'card',
+      title: '기억한 것 2개',
+      rows: [
+        { label: '1번', value: '노트 앱은 옵시디언이야' },
+        { label: '2번', value: '블로그는 bookdam이야' }
+      ]
+    })
+    vi.mocked(deps.match).mockReturnValueOnce({ kind: 'forgetRule', index: 1 })
+    await orch.handleTranscript('2번 잊어줘')
+    expect(presented[2]).toEqual(bubble("'블로그는 bookdam이야' 잊었어요"))
+    vi.mocked(deps.match).mockReturnValueOnce({ kind: 'forgetRule', index: 4 })
+    await orch.handleTranscript('5번 잊어줘')
+    expect(presented[3]).toEqual(bubble('5번 기억은 없어요'))
+    vi.mocked(deps.match).mockReturnValueOnce({ kind: 'forgetRule', text: '노트' })
+    await orch.handleTranscript('노트 잊어줘')
+    expect(presented[4]).toEqual(bubble("'노트 앱은 옵시디언이야' 잊었어요"))
+    vi.mocked(deps.match).mockReturnValueOnce({ kind: 'forgetRule', text: '없는' })
+    await orch.handleTranscript('없는 거 잊어줘')
+    expect(presented[5]).toEqual(bubble("'없는'에 대한 기억은 없어요"))
+  })
+})

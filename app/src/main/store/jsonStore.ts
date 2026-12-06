@@ -2,6 +2,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { defaultShortcutDirs } from '../tools/apps'
 import type { LearnedPhrase } from '../learn/phrases'
+import type { RuleEntry } from '../learn/rules'
 
 export type Config = {
   hotkey: string
@@ -43,6 +44,8 @@ export type Memory = {
   learnedPhrases: Record<string, LearnedPhrase>
   /** projectPath -> one-line description and the README/package.json mtime it was made from. */
   projectDescriptions: Record<string, { text: string | null; mtime: number }>
+  /** "기억해: …": what the user asked Haru to keep in mind, oldest first (sent to the AI). */
+  rules: RuleEntry[]
   /**
    * Google, when connected (the token itself is in google-token.bin, encrypted): the account,
    * mail ids already looked at (null until the first check), reminders already shown
@@ -67,6 +70,7 @@ export const DEFAULT_MEMORY: Memory = {
   claudeNotify: null,
   learnedPhrases: {},
   projectDescriptions: {},
+  rules: [],
   google: null
 }
 

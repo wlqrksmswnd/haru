@@ -3,7 +3,17 @@ import type { Intent } from '../commands/types'
 /** The Intents the AI may choose: everything that does something (no card answers). */
 export type ExecIntent = Exclude<
   Intent,
-  { kind: 'confirm' | 'choose' | 'misheard' | 'learningStats' | 'aiBudget' }
+  {
+    kind:
+      | 'confirm'
+      | 'choose'
+      | 'misheard'
+      | 'learningStats'
+      | 'aiBudget'
+      | 'remember'
+      | 'showRules'
+      | 'forgetRule'
+  }
 >
 
 /** Everything the AI is told besides the spoken sentence: names only, never paths. */
@@ -14,6 +24,8 @@ export type AiContext = {
   descriptions?: Record<string, string>
   /** Google is connected: the event/mail tools are offered. today: "2026-12-05 토요일" */
   google?: { today: string }
+  /** "기억해" rules, newest first, in the user's own words; the interpreter sends the relevant ones. */
+  rules?: string[]
 }
 
 export type AiSource = { host: string; url: string }

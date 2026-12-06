@@ -38,6 +38,14 @@ export type Learning = {
   budget?: () => AiBudget
 }
 
+/** "기억해" rules (learn/rules.ts RuleBook): the list is newest first. */
+export type Rules = {
+  add: (text: string) => string | null
+  list: () => string[]
+  removeAt: (index: number) => string | null
+  removeText: (part: string) => string | null
+}
+
 export type Deps = {
   match: (t: string) => Intent | null
   launchApp: (app: string) => Promise<ToolOutcome>
@@ -53,6 +61,8 @@ export type Deps = {
   /** Without it nothing is learned or recorded. */
   learning?: Learning
   learnAlias: (kind: AliasKind, spoken: string, target: string) => void
+  /** "기억해" rules; without it those sentences say nothing can be kept. */
+  rules?: Rules
   /** The one known app/project name close to a misspelled one (fuzzyName.guessName), or null. */
   guessName?: (kind: 'app' | 'project', spoken: string) => Promise<string | null>
   copy: (text: string) => void
@@ -115,6 +125,8 @@ const withNote = (o: ToolOutcome, note: string): ToolOutcome =>
 
 /** The AI's last app/project command, which "아니, ○○" may correct. */
 type LastAi = { kind: AliasKind; spokenName?: string; at: number; shown: Presentation }
+/** The rule just saved, which "잘못 알아들었어" may forget. */
+type LastRule = { text: string; at: number; shown: Presentation }
 /** The learned phrase that just ran, which "잘못 알아들었어" may forget. */
 type LastLearned = { key: string; at: number; shown: Presentation }
 /**
@@ -195,6 +207,7 @@ export class Orchestrator {
   private pending: Pending | null = null
   private lastAi: LastAi | null = null
   private lastLearned: LastLearned | null = null
+  private lastRule: LastRule | null = null
   /** The key a candidate pick just learned, handed from the choice to `accepted`. */
   private learnedByChoice: string | null = null
   /** The project the last command ran on (for the history). */
@@ -220,6 +233,7 @@ export class Orchestrator {
     if (this.pending && p !== this.pending.action.prompt) this.pending = null
     if (this.lastAi && p !== this.lastAi.shown) this.lastAi = null
     if (this.lastLearned && p !== this.lastLearned.shown) this.lastLearned = null
+    if (this.lastRule && p !== this.lastRule.shown) this.lastRule = null
     if (this.lastAnswer && p !== this.lastAnswer.shown) this.lastAnswer = null
     this.deps.present(p)
     // Whatever ended the pending card (answer, choice, new command) has just been shown:
@@ -312,6 +326,9 @@ export class Orchestrator {
     if (intent?.kind === 'misheard') return this.forgetLast(source)
     if (intent?.kind === 'learningStats') return this.showStats()
     if (intent?.kind === 'aiBudget') return this.showBudget()
+    if (intent?.kind === 'remember') return this.keepRule(intent.text)
+    if (intent?.kind === 'showRules') return this.showRules()
+    if (intent?.kind === 'forgetRule') return this.forgetRule(intent)
     const correction = matchCorrection(text)
     if (correction && this.pending) {
       // A confirm card is waiting: "아니, …" is a no before it is anything else.
@@ -716,10 +733,48 @@ export class Orchestrator {
     return true
   }
 
+  /** "기억해: …": saved without a card; "잘못 알아들었어" within 5 minutes takes it back. */
+  private keepRule(text: string): void {
+    this.pending = null
+    const saved = this.deps.rules ? this.safely(() => this.deps.rules!.add(text)) : null
+    if (!saved) return this.notify(bubble('이건 기억하지 않았어요'))
+    const shown = bubble(`기억할게요: ${saved}`)
+    this.notify(shown)
+    this.lastRule = { text: saved, at: this.now(), shown }
+  }
+
+  private showRules(): void {
+    const list = this.deps.rules ? (this.safely(() => this.deps.rules!.list()) ?? []) : []
+    if (list.length === 0) return this.notify(bubble('기억한 게 없어요'))
+    this.notify({
+      kind: 'card',
+      title: `기억한 것 ${list.length}개`,
+      rows: list.map((value, i) => ({ label: `${i + 1}번`, value })),
+      holdMs: ANSWER_HOLD_MS,
+      dismiss: true
+    })
+  }
+
+  private forgetRule(i: { index: number } | { text: string }): void {
+    const r = this.deps.rules
+    const gone = r
+      ? this.safely(() => ('index' in i ? r.removeAt(i.index) : r.removeText(i.text)))
+      : null
+    if (gone) return this.notify(bubble(`'${gone}' 잊었어요`))
+    if ('index' in i) return this.notify(bubble(`${i.index + 1}번 기억은 없어요`))
+    this.notify(bubble(`'${i.text}'에 대한 기억은 없어요`))
+  }
+
   /** "잘못 알아들었어", the forget button, or a bare "아니" right after a learned phrase. */
   private forgetLast(source: SpeechSource): void {
     const l = this.deps.learning
     const p = this.pending
+    const rule = this.lastRule
+    if (!p && rule && this.now() - rule.at < FORGET_TTL_MS && this.deps.rules) {
+      this.lastRule = null
+      this.safely(() => this.deps.rules!.removeText(rule.text))
+      return this.notify(bubble(FORGOT))
+    }
     if (p && !p.learnedKey) {
       // A card no learned phrase brought up: "잘못 알아들었어" is a no to it.
       void this.answer(false, source)

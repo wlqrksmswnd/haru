@@ -29,6 +29,7 @@ test('returns defaults for missing file', () => {
     claudeNotify: null,
     learnedPhrases: {},
     projectDescriptions: {},
+    rules: [],
     google: null
   })
 })
@@ -97,6 +98,7 @@ test('update persists immediately, creating parent dir, and reloads', () => {
     claudeNotify: null,
     learnedPhrases: {},
     projectDescriptions: {},
+    rules: [],
     google: null
   })
   expect(fs.existsSync(f + '.tmp')).toBe(false)

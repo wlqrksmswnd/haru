@@ -63,6 +63,8 @@ export type EvalCase = {
    * learned beforehand (`learned`), without the AI too.
    */
   layer: 'rule' | 'ai' | 'learned'
+  /** "기억해" rules the user gave before this sentence (sent to the AI). */
+  rules?: string[]
   /** Sentences learned before this one, as if the AI had understood them (spoken: the name said). */
   learned?: { text: string; intent: ExecIntent; spoken?: string }[]
   /** How the sentence arrived; 'wake' with ai:false is speech without the wake word. */
@@ -102,8 +104,14 @@ function shortcuts(): string {
   return shortcutDir
 }
 
-export function aiContext(): AiContext {
-  return { apps: APPS, projects: PROJECT_NAMES, descriptions: DESCRIPTIONS, google: { today: TODAY } }
+export function aiContext(rules: string[] = []): AiContext {
+  return {
+    apps: APPS,
+    projects: PROJECT_NAMES,
+    descriptions: DESCRIPTIONS,
+    google: { today: TODAY },
+    ...(rules.length > 0 ? { rules } : {})
+  }
 }
 
 /** The live interpreter: the real one, on the real client. Usage comes back on each result. */
@@ -254,7 +262,7 @@ export async function runCase(
           return r
         }
       },
-      context: async () => aiContext()
+      context: async () => aiContext(c.rules)
     }
   }
   const orch = new Orchestrator(deps)
