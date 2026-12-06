@@ -2,20 +2,26 @@ import type { Heard } from '../main/voice/heard'
 
 /** A sentence with no result after it (an ignored or slow command) goes this long after it came. */
 const UNANSWERED_FINAL_MS = 8_000
+/** Live text that never ended (the voice paused for a game, or hung) goes this long after it last changed. */
+const STALE_LIVE_MS = 20_000
 
 export type HeardView = { text: string; mode: 'live' | 'final' }
 
 /**
  * When the "heard" line shows what (pure, so it can be tested without a DOM).
  * Live text while recording → the final sentence → kept while that sentence's result is on
- * screen, gone with it. A sentence no result follows goes 8 seconds after it came.
+ * screen, gone with it. A sentence no result follows goes 8 seconds after it came (or after Haru
+ * stopped working on it). Live text that never ends goes 20 seconds after it last changed.
  */
 export class HeardLine {
   private line: HeardView | null = null
   /** The final sentence belongs to the result on screen: it goes when that closes. */
   private pinned = false
-  /** When an unpinned final sentence came (for its 8-second expiry). */
-  private finalAt: number | null = null
+  /** Since when the line may expire (an unpinned final sentence, or live text), and after how long. */
+  private since: number | null = null
+  private limit = UNANSWERED_FINAL_MS
+  /** Haru is working (AI, a slow tool): an unpinned sentence waits for the result. */
+  private busy = false
   /** Live text after a final sentence is a late piece of that recording until a result shows. */
   private acceptLive = true
 
@@ -25,26 +31,37 @@ export class HeardLine {
     if (h === null) {
       this.line = null
       this.pinned = false
-      this.finalAt = null
+      this.since = null
       this.acceptLive = true
     } else if (!h.final) {
       if (!this.acceptLive) return
       this.line = { text: h.text, mode: 'live' }
       this.pinned = false
-      this.finalAt = null
+      this.expireFrom(STALE_LIVE_MS)
     } else {
       this.line = { text: h.text, mode: 'final' }
       this.pinned = false
-      this.finalAt = this.now()
+      this.expireFrom(UNANSWERED_FINAL_MS)
       this.acceptLive = false
     }
+  }
+
+  /** The character's working state (haru:state). The 8 seconds of an unpinned sentence start when it ends. */
+  working(on: boolean): void {
+    this.busy = on
+    if (!on && this.line?.mode === 'final' && !this.pinned) this.expireFrom(UNANSWERED_FINAL_MS)
+  }
+
+  private expireFrom(limit: number): void {
+    this.since = this.now()
+    this.limit = limit
   }
 
   /** A bubble, card or log is shown. */
   presented(): void {
     if (this.line?.mode !== 'final' || this.pinned) return
     this.pinned = true
-    this.finalAt = null
+    this.since = null
     this.acceptLive = true
   }
 
@@ -54,19 +71,26 @@ export class HeardLine {
     if (!this.pinned) return
     this.line = null
     this.pinned = false
+    this.since = null
   }
 
   view(): HeardView | null {
-    if (this.finalAt !== null && this.now() - this.finalAt >= UNANSWERED_FINAL_MS) {
+    if (this.since !== null && !this.waiting() && this.now() - this.since >= this.limit) {
       this.line = null
-      this.finalAt = null
+      this.since = null
     }
     return this.line
   }
 
   /** Milliseconds until the line may change by itself, or null if it will not. */
   nextCheckMs(): number | null {
-    return this.finalAt === null ? null : Math.max(0, this.finalAt + UNANSWERED_FINAL_MS - this.now())
+    if (this.since === null || this.waiting()) return null
+    return Math.max(0, this.since + this.limit - this.now())
+  }
+
+  /** An unpinned sentence while Haru works on it does not expire. */
+  private waiting(): boolean {
+    return this.busy && this.line?.mode === 'final'
   }
 }
 

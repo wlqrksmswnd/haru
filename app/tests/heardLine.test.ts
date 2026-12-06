@@ -68,3 +68,32 @@ test('fitTail keeps the end on one line', () => {
   expect(fitTail('  짧은  말 ', 10)).toBe('짧은 말')
   expect(fitTail('<b>x</b>', 20)).toBe('<b>x</b>') // 글 그대로(textContent로만 넣음)
 })
+
+test('live text with no end goes 20 seconds after it last changed (voice paused for a game, or hung)', () => {
+  const t = { now: 0 }
+  const h = new HeardLine(() => t.now)
+  h.heard({ text: '포트', final: false })
+  t.now = 5_000
+  h.heard({ text: '포트삼천', final: false })
+  expect(h.nextCheckMs()).toBe(20_000)
+  t.now = 24_999
+  expect(h.view()?.text).toBe('포트삼천')
+  t.now = 25_000
+  expect(h.view()).toBeNull()
+})
+
+test('while Haru is working on the sentence it stays; the 8 seconds start when the work ends', () => {
+  const t = { now: 0 }
+  const h = new HeardLine(() => t.now)
+  h.heard({ text: '하루 서버 켜줘', final: true })
+  t.now = 1_000
+  h.working(true)
+  expect(h.nextCheckMs()).toBeNull()
+  t.now = 60_000
+  expect(h.view()?.text).toBe('하루 서버 켜줘')
+  h.working(false)
+  t.now = 67_999
+  expect(h.view()).not.toBeNull()
+  t.now = 68_000
+  expect(h.view()).toBeNull()
+})

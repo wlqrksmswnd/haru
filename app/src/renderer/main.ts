@@ -35,11 +35,34 @@ function renderHeard(): void {
   const v = heardLine.view()
   heardEl.hidden = v === null
   heardEl.classList.toggle('live', v?.mode === 'live')
-  heardEl.textContent = v ? (v.mode === 'final' ? '들은 말: ' : '') + fitTail(v.text, HEARD_MAX_CHARS) : ''
+  placeHeard()
+  heardEl.textContent = ''
+  if (v) {
+    // One line: as much of the end as fits
+    const prefix = v.mode === 'final' ? '들은 말: ' : ''
+    for (let max = HEARD_MAX_CHARS; max >= 4; max--) {
+      heardEl.textContent = prefix + fitTail(v.text, max)
+      if (heardEl.scrollWidth <= heardEl.clientWidth) break
+    }
+  }
   // The bubble moves out of the line's way
   document.documentElement.style.setProperty('--heard-h', v ? `${heardEl.offsetHeight + 6}px` : '0px')
   const next = heardLine.nextCheckMs()
   if (next !== null) heardTimer = window.setTimeout(renderHeard, next)
+}
+/** Above an open card or log (it sits beside the character); otherwise just above the character. */
+function placeHeard(): void {
+  const panel = !card.hidden ? card : !logPanel.hidden ? logPanel : null
+  const s = heardEl.style
+  heardEl.classList.toggle('over-panel', panel !== null)
+  s.left = s.right = s.top = s.bottom = s.width = ''
+  if (!panel) return
+  const r = panel.getBoundingClientRect()
+  s.left = `${r.left}px`
+  s.width = `${r.width}px`
+  if (document.body.classList.contains('open-down')) s.top = `${Math.min(r.bottom + 6, window.innerHeight - 26)}px`
+  else s.bottom = `${Math.min(window.innerHeight - r.top + 6, window.innerHeight - 26)}px`
+  s.right = 'auto'
 }
 window.haru.onHeard((h) => {
   heardLine.heard(h)
@@ -202,6 +225,8 @@ window.haru.onPresent((p) => {
 window.haru.onState((s) => {
   character.classList.remove('idle', 'listening', 'working')
   character.classList.add(s)
+  heardLine.working(s === 'working')
+  renderHeard()
 })
 
 window.haru.onLook((l) => {

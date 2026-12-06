@@ -337,14 +337,16 @@ body.open-down .logpanel::after {
 }
 
 /*
- * 들은 말: 캐릭터 바로 위(아래로 열리면 바로 아래), 캐릭터 폭 안에서만(옆의 카드와 겹치지 않게).
- * 말풍선은 --heard-h만큼 비켜 선다. 클릭은 받지 않는다.
+ * 들은 말: 한 줄. 카드·로그가 열려 있으면 그 위(main.ts가 자리를 잡음), 아니면 캐릭터 바로 위
+ * (아래로 열리면 바로 아래). 말풍선은 --heard-h만큼 비켜 선다. 클릭은 받지 않는다.
  */
 .heard {
   position: absolute;
   right: 4px;
   bottom: calc(var(--char-size) + 14px);
-  width: calc(var(--char-size) + 8px);
+  max-width: 460px;
+  white-space: nowrap;
+  overflow: hidden;
   box-sizing: border-box;
   padding: 3px 8px;
   border-radius: 8px;
@@ -352,9 +354,6 @@ body.open-down .logpanel::after {
   box-shadow: 0 1px 4px rgb(0 0 0 / 15%);
   font-size: 12px;
   line-height: 1.35;
-  text-align: center;
-  word-break: keep-all;
-  overflow-wrap: anywhere;
   pointer-events: none;
 }
 

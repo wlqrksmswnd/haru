@@ -450,6 +450,7 @@ function start(): void {
     if (change === 'on') {
       announceReady = false
       voice?.pause() // the Python process ends: VRAM, RAM and the microphone are given back
+      send('haru:heard', null) // a recording cut short sends nothing more
       setState('idle')
       notify(bubble('게임 모드: 쉬는 중이에요'))
     } else {
