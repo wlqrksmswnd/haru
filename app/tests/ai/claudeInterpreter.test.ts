@@ -648,3 +648,12 @@ describe('remembered rules (Task E)', () => {
     expect(systemPrompt()).toContain('(사용자가 기억해 달라고 한 것)')
   })
 })
+
+describe('Hangul names', () => {
+  it('the system prompt says 하루 and Hangul-read names can be project names', () => {
+    const line = systemPrompt().split('\n').find((l) => l.startsWith('10)'))
+    expect(line).toBeDefined()
+    expect(line).toContain('하루')
+    expect(line).toContain('한글로')
+  })
+})

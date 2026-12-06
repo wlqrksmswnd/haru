@@ -155,6 +155,7 @@ test.each([
   ['2번 잊어줘', { kind: 'forgetRule', index: 1 }],
   ['3번 기억 지워줘', { kind: 'forgetRule', index: 2 }],
   ['블로그 잊어줘', { kind: 'forgetRule', text: '블로그' }],
+  ['블로그 기억 잊어줘', { kind: 'forgetRule', text: '블로그' }],
   ['블로그는 bookdam이라는 거 잊어버려', { kind: 'forgetRule', text: '블로그는 bookdam' }]
 ])('forget a rule: %s', (text, intent) => expect(matchIntent(text)).toEqual(intent))
 
@@ -173,4 +174,27 @@ test('macros: define, show, forget', () => {
   expect(matchIntent('묶음 보여줘')).toEqual({ kind: 'showMacros' })
   expect(matchIntent('묶음 뭐 있어?')).toEqual({ kind: 'showMacros' })
   expect(matchIntent('집중 모드 묶음 지워줘')).toEqual({ kind: 'forgetMacro', name: '집중 모드' })
+})
+
+test('VS Code phrasing and object particles (bench ①)', () => {
+  expect(matchIntent('VS 코드로 열어줘')).toEqual({ kind: 'openProject' })
+  expect(matchIntent('VS 코드로 하루 열어줘')).toEqual({ kind: 'openProject', project: '하루' })
+  expect(matchIntent('vscode에서 bookdam 프로젝트 열어줘')).toEqual({ kind: 'openProject', project: 'bookdam' })
+  expect(matchIntent('VS 코드를 열어줘')).toEqual({ kind: 'launchApp', app: 'VS 코드' })
+  expect(matchIntent('크롬을 켜줘')).toEqual({ kind: 'launchApp', app: '크롬' })
+  expect(matchIntent('을 켜줘')).toEqual({ kind: 'launchApp', app: '을' })
+})
+
+test('"개발 서버" is no project name (bench ②)', () => {
+  expect(matchIntent('개발 서버 로그 보여줘')).toEqual({ kind: 'showLogs' })
+  expect(matchIntent('개발 서버 켜줘')).toEqual({ kind: 'startServer' })
+  expect(matchIntent('하루 개발 서버 꺼줘')).toEqual({ kind: 'stopServer', project: '하루' })
+  expect(matchIntent('하루 개발 서버 로그 보여줘')).toEqual({ kind: 'showLogs', project: '하루' })
+})
+
+test('English task words (bench ③)', () => {
+  expect(matchIntent('Build 해줘')).toEqual({ kind: 'runBuild' })
+  expect(matchIntent('Test 멈춰')).toEqual({ kind: 'stopTests' })
+  expect(matchIntent('test 돌려줘')).toEqual({ kind: 'runTests' })
+  expect(matchIntent('latest 열어줘')).toEqual({ kind: 'launchApp', app: 'latest' })
 })

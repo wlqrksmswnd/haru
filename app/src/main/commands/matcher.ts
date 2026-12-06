@@ -21,9 +21,11 @@ const SHOW_RULES =
   /^(?:(?:뭐|뭘)\s*기억(?:해|하고|하는)|기억(?:한|하는|해\s*둔)\s*(?:거|것|걸|게|내용|것들)?\s*(?:보여|알려|뭐|말해))/
 const FORGET_RULE_N = /^(\S+?)\s*번\s*(?:기억\s*)?(?:잊어|지워|삭제)/
 const FORGET_RULE_TEXT =
-  /^(.+?)\s*(?:(?:이)?라는\s*거|(?:이)?란\s*거)?\s*(?:잊어|기억\s*(?:에서\s*)?(?:지워|삭제))/
+  /^(.+?)\s*(?:(?:이)?라는\s*거|(?:이)?란\s*거)?\s*(?:(?:기억\s*)?잊어|기억\s*(?:에서\s*)?(?:지워|삭제))/
 const SHOW_MACROS = /^(?:묶음|매크로)\s*(?:목록|들)?\s*(?:보여|알려|뭐)/
 const FORGET_MACRO = /^(.+?)\s*(?:묶음|매크로)\s*(?:지워|삭제|없애)/
+const VS_CODE_OPEN =
+  /^(?:vs\s*코드|vscode|브이에스\s*코드|비주얼\s*스튜디오\s*코드)(?:로|에서)\s*(?:(.+?)\s+)?열/i
 const NO = /^(아니|아니요|아니에요|아니야|아냐|아뇨|싫어|취소|취소해|취소해줘|하지\s*마|그만|됐어)$/
 
 function normalize(text: string): string {
@@ -144,7 +146,9 @@ export function matchIntent(text: string, now: Date = new Date()): Intent | null
     if (port) return port
   }
 
-  const server = t.match(/^(?:(.*?)\s*)서버/)
+  // "개발 서버" is the dev server, not a project called 개발 (bench 2026-12-06 ②). A project
+  // really named 개발 can still be said as "개발 프로젝트 서버 켜줘".
+  const server = t.match(/^(?:(.*?)\s*)(?:개발\s*)?서버/)
   if (server) {
     const project = server[1]
     if (/(다시\s*켜|재시작|리스타트)/.test(t)) return withProject('restartServer', project)
@@ -169,7 +173,11 @@ export function matchIntent(text: string, now: Date = new Date()): Intent | null
   if (build) return withProject('runBuild', build[1])
 
   const logs = t.match(/^(?:(.*?)\s+)?로그(?:\s*(?:보여|보기|확인|줘|열어)|$)/)
-  if (logs) return withProject('showLogs', logs[1]?.replace(/\s*서버$/, ''))
+  if (logs) return withProject('showLogs', logs[1]?.replace(/\s*(?:개발\s*)?서버$/, '').replace(/^개발$/, ''))
+
+  // "VS 코드로 (하루) 열어줘": open a project in VS Code; "VS 코드를 열어줘" is the app
+  const inCode = t.match(VS_CODE_OPEN)
+  if (inCode) return withProject('openProject', inCode[1]?.replace(/\s*프로젝트$/, ''))
 
   const project = t.match(/^(?:(.+?)\s+)?프로젝트\s*열/)
   if (project) return withProject('openProject', project[1])
@@ -178,7 +186,11 @@ export function matchIntent(text: string, now: Date = new Date()): Intent | null
 
   // "열어줘" too: "프로젝트 열어"·"로그 열어"·"클로드 열어" were taken above.
   const app = t.match(/^(.+?)\s*(켜|실행|열어)/)
-  if (app) return { kind: 'launchApp', app: app[1] }
+  if (app) {
+    // "크롬을 켜줘": drop the object particle unless that leaves under 2 characters
+    const name = app[1].replace(/\s*(?:을|를)$/, '')
+    return { kind: 'launchApp', app: name.length >= 2 ? name : app[1] }
+  }
 
   return null
 }

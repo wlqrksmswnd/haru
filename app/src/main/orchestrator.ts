@@ -429,7 +429,10 @@ export class Orchestrator {
         // without the wake word, which may be a video, unless aiOnNameMiss)
         const nameHelp = allowAsk || opts.aiOnNameMiss === true
         if (nameHelp) ai = this.deps.ai
-        const guessed = nameHelp ? await this.withGuessedName(intent) : null
+        let guessed = nameHelp ? await this.withGuessedName(intent) : null
+        // "하루 열어줘": no app sounds like it, but a project may ("Haru")
+        if (nameHelp && !guessed && intent.kind === 'launchApp' && /열어/.test(text))
+          guessed = await this.withGuessedName({ kind: 'openProject', project: intent.app })
         if (guessed) {
           this.log(u, 'rule', resultOf(guessed.outcome), guessed.intent)
           // "아니, ○○" fixes a wrong guess and teaches the misheard name (as for an AI answer)

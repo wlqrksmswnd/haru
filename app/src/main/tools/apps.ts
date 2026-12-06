@@ -13,6 +13,16 @@ export const APP_ALIASES: Record<string, string> = {
   브이에스코드: 'Visual Studio Code'
 }
 
+/**
+ * The alias for a spoken app name, ignoring spaces and case, with a leading "VS" read as
+ * 브이에스 ("VS 코드" = 브이에스코드). No Latin alias key: the keys are name-guess candidates too,
+ * and "vs코드" would pull "코드" to VS Code.
+ */
+function aliasOf(name: string): string | undefined {
+  const k = name.replace(/\s+/g, '').toLowerCase()
+  return APP_ALIASES[name] ?? APP_ALIASES[k] ?? APP_ALIASES[k.replace(/^vs/, '브이에스')]
+}
+
 export function defaultShortcutDirs(): string[] {
   const dirs: string[] = []
   const sub = path.join('Microsoft', 'Windows', 'Start Menu', 'Programs')
@@ -53,7 +63,7 @@ export async function findShortcut(
   learned?: string
 ): Promise<string | null> {
   // A learned alias may point at a name the user said ("디코" -> "크롬"), so expand it too.
-  const needles = [learned && APP_ALIASES[learned], learned, APP_ALIASES[name], name]
+  const needles = [learned && aliasOf(learned), learned, aliasOf(name), name]
     .filter((s): s is string => !!s)
     .map((s) => s.toLowerCase())
   const files: string[] = []

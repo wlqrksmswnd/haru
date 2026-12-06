@@ -35,3 +35,18 @@ test('the matcher reads the bench mishearings as answers', () => {
   expect(matchIntent('일본')).toEqual({ kind: 'choose', index: 0 })
   expect(matchIntent('이 번')).toEqual({ kind: 'choose', index: 1 })
 })
+
+test.each([
+  ['Build 해줘', '빌드 해줘'],
+  ['test 돌려줘', '테스트 돌려줘'],
+  ['Tests 멈춰', '테스트 멈춰'],
+  ['latest 열어줘', 'latest 열어줘'],
+  ['contest 열어줘', 'contest 열어줘'],
+  ['Build-Tools 켜줘', 'Build-Tools 켜줘'],
+  ['test2 열어줘', 'test2 열어줘'],
+  ['Build Tools 켜줘', 'Build Tools 켜줘'],
+  ['test 프로젝트 열어줘', 'test 프로젝트 열어줘'],
+  ['Test 로그 보여줘', '테스트 로그 보여줘']
+])('English task word: %s → %s', (input, out) => {
+  expect(fixMishearing(input)).toBe(out)
+})

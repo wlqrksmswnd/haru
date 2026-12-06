@@ -40,21 +40,56 @@ export function jamoDistance(a: string, b: string): number {
   return levenshtein(jamo(a), jamo(b))
 }
 
+// Revised Romanization of Korean; finals use their representative sound (ㄱ류 k, ㄷ류 t, ㅂ류 p …).
+const INITIALS = ['g', 'kk', 'n', 'd', 'tt', 'r', 'm', 'b', 'pp', 's', 'ss', '', 'j', 'jj', 'ch', 'k', 't', 'p', 'h']
+const MEDIALS = ['a', 'ae', 'ya', 'yae', 'eo', 'e', 'yeo', 'ye', 'o', 'wa', 'wae', 'oe', 'yo', 'u', 'wo', 'we', 'wi', 'yu', 'eu', 'ui', 'i']
+const FINALS = ['', 'k', 'k', 'k', 'n', 'n', 'n', 't', 'l', 'k', 'm', 'l', 'l', 'l', 'p', 'l', 'm', 'p', 'p', 't', 't', 'ng', 't', 't', 'k', 't', 'p', 't']
+
+/** Hangul syllables → romanized letters; other characters lowercased; spaces, `_` and `-` dropped. */
+export function romanize(s: string): string {
+  let out = ''
+  for (const ch of s.toLowerCase()) {
+    if (/[\s_-]/.test(ch)) continue
+    const c = ch.codePointAt(0) ?? 0
+    if (c >= HANGUL_START && c <= HANGUL_END) {
+      const i = c - HANGUL_START
+      out += INITIALS[Math.floor(i / 588)] + MEDIALS[Math.floor((i % 588) / 28)] + FINALS[i % 28]
+    } else {
+      out += ch
+    }
+  }
+  return out
+}
+
 const key = (s: string): string => s.toLowerCase().replace(/\s+/g, '')
+const hasHangul = (s: string): boolean => /[가-힣]/.test(s)
+const hasLatin = (s: string): boolean => /[a-z]/i.test(s)
 
 /**
  * The one known name close to `spoken`, or null: spoken has 2+ characters, no name matches it
- * exactly, and exactly one name is within max(1, floor(0.4 × its jamo count)).
+ * exactly, and exactly one name is close. A Hangul spoken name and a Latin known name ("하루" /
+ * "Haru") are compared romanized, within max(1, floor(0.3 × romanized name length)); otherwise
+ * jamo are compared, within max(1, floor(0.4 × the name's jamo count)).
  */
 export function guessName(spoken: string, names: string[]): string | null {
   if (key(spoken).length < 2) return null
   const close = new Map<string, string>()
+  const spokenHangul = hasHangul(spoken)
+  const spokenRoman = romanize(spoken)
   for (const name of names) {
     const k = key(name)
     if (!k) continue
-    const d = jamoDistance(spoken, name)
-    if (d === 0) return null
-    if (d <= Math.max(1, Math.floor(jamo(name).length * 0.4)) && !close.has(k)) close.set(k, name)
+    if (k === key(spoken)) return null
+    let near: boolean
+    if (spokenHangul && hasLatin(name)) {
+      const r = romanize(name)
+      near = levenshtein([...spokenRoman], [...r]) <= Math.max(1, Math.floor(r.length * 0.3))
+    } else {
+      const d = jamoDistance(spoken, name)
+      if (d === 0) return null
+      near = d <= Math.max(1, Math.floor(jamo(name).length * 0.4))
+    }
+    if (near && !close.has(k)) close.set(k, name)
   }
   return close.size === 1 ? [...close.values()][0] : null
 }

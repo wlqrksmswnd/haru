@@ -166,3 +166,9 @@ test('learned alias that is itself a built-in alias name resolves through it', a
   const out = await launchAppTool(fakeExec(), '디코', [tmp], { 디코: '크롬' })
   expect(out).toMatchObject({ ok: true })
 })
+
+test('"VS 코드" finds VS Code (aliases ignore spaces and case)', async () => {
+  await writeFile(path.join(tmp, 'Visual Studio Code.lnk'), '')
+  for (const said of ['VS 코드', 'vs코드', '브이에스 코드'])
+    expect(await findShortcut(said, [tmp])).toBe(path.join(tmp, 'Visual Studio Code.lnk'))
+})

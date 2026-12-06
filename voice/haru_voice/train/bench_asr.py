@@ -207,6 +207,12 @@ def main(argv: list[str] | None = None) -> int:
     }
     for name, opts in configs.items():
         print(f"{name}: {score(sets, make(opts))}", flush=True)
+    # 앱과 같은 길(Transcriber): 힌트 단어뿐이면 힌트 없이 다시 받아쓴다
+    from ..transcriber import Transcriber
+
+    t = Transcriber(model, "cuda")
+    t.set_hints(hints)
+    print(f"지금+다시: {score(sets, t.transcribe)}", flush=True)
     return 0
 
 
