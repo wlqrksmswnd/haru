@@ -55,8 +55,12 @@ class Transcriber:
         if audio.size == 0:
             return ""
         hotwords = " ".join(self._hints) or None
-        segments, _ = self._model.transcribe(audio, **TRANSCRIBE_OPTIONS, hotwords=hotwords)
-        text = "".join(s.text for s in segments).strip()
+        text = self._run(audio, hotwords)
+        if hotwords and only_hint_words(text, self._hints):
+            # 받아쓰기 비교 ⑤: 짧은 "응"이 힌트 단어("Addictionary")로 끌려간다. 힌트 없이 한 번 더.
+            plain = self._run(audio, None)
+            if plain:
+                text = plain
         if not text:
             # 진단: 녹음은 됐는데 Whisper(VAD 포함)가 아무것도 못 받아씀
             peak = float(np.sqrt(np.mean(audio**2))) if audio.size else 0.0
@@ -66,6 +70,20 @@ class Transcriber:
                 flush=True,
             )
         return text
+
+    def _run(self, audio: np.ndarray, hotwords: str | None) -> str:
+        segments, _ = self._model.transcribe(audio, **TRANSCRIBE_OPTIONS, hotwords=hotwords)
+        return "".join(s.text for s in segments).strip()
+
+
+def only_hint_words(text: str, hints: list[str]) -> bool:
+    """받아쓴 낱말이 모두 힌트 단어인가(끝 문장부호 무시, 대소문자 무시). 호출어 하나만은 정상이라 아니다."""
+    words = [w.strip(".,!?~…。") for w in text.split()]
+    words = [w for w in words if w]
+    if not words or words == ["하루야"]:
+        return False
+    known = {h.casefold() for h in hints}
+    return all(w.casefold() in known for w in words)
 
 
 def load_transcriber(model: str = "large-v3-turbo") -> Transcriber:

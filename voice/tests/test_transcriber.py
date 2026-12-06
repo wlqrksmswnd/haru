@@ -55,3 +55,44 @@ def test_clean_hints():
     assert clean_hints([" 크롬 ", 3, "", "크롬", "가" * 21]) == ["크롬"]
     assert clean_hints([f"w{i}" for i in range(15)]) == [f"w{i}" for i in range(MAX_HINTS)]
     assert MAX_HINTS == 12
+
+
+class HintModel:
+    """With hotwords it hears a hint word; without, `plain`."""
+
+    def __init__(self, hinted, plain):
+        self.hinted, self.plain, self.calls = hinted, plain, []
+
+    def transcribe(self, audio, **kwargs):
+        self.calls.append(kwargs.get("hotwords"))
+        return [Seg(self.hinted if kwargs.get("hotwords") else self.plain)], None
+
+
+def hinted(m):
+    t = Transcriber(m, "cuda")
+    t.set_hints(["하루야", "Addictionary", "크롬"])
+    return t.transcribe(np.ones(1600, "float32"))
+
+
+def test_only_hint_words_retries_without_hints():
+    m = HintModel(" Addictionary.", " 응")
+    assert hinted(m) == "응"
+    assert m.calls == ["하루야 Addictionary 크롬", None]
+
+
+def test_empty_retry_keeps_the_hinted_text():
+    m = HintModel(" Addictionary", "")
+    assert hinted(m) == "Addictionary"
+    assert len(m.calls) == 2
+
+
+def test_other_words_transcribe_once():
+    m = HintModel(" 크롬 켜줘", "x")
+    assert hinted(m) == "크롬 켜줘"
+    assert len(m.calls) == 1
+
+
+def test_wake_word_alone_is_normal():
+    m = HintModel(" 하루야", "x")
+    assert hinted(m) == "하루야"
+    assert len(m.calls) == 1
