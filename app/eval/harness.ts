@@ -16,6 +16,9 @@ import { guessName } from '../src/main/commands/fuzzyName'
 import { createClaudeInterpreter } from '../src/main/ai/claudeInterpreter'
 import type { AiContext, AiResult, Interpreter } from '../src/main/ai/types'
 import type { HandledBy, HistoryEntry } from '../src/main/learn/history'
+import { PhraseBook } from '../src/main/learn/phrases'
+import { DEFAULT_MEMORY, JsonStore } from '../src/main/store/jsonStore'
+import type { ExecIntent } from '../src/main/ai/types'
 import {
   APPS,
   CURRENT_PROJECT,
@@ -56,15 +59,19 @@ export type EvalCase = {
   expect: Action
   /**
    * Where it should be understood today. 'rule': without the AI too (checked in `npm test`).
-   * 'ai': needs the AI; without it the rules must not do something else.
+   * 'ai': needs the AI; without it the rules must not do something else. 'learned': by a phrase
+   * learned beforehand (`learned`), without the AI too.
    */
-  layer: 'rule' | 'ai'
+  layer: 'rule' | 'ai' | 'learned'
+  /** Sentences learned before this one, as if the AI had understood them (spoken: the name said). */
+  learned?: { text: string; intent: ExecIntent; spoken?: string }[]
   /** How the sentence arrived; 'wake' with ai:false is speech without the wake word. */
   opts?: { ai?: boolean; aiOnNameMiss?: boolean; source?: SpeechSource }
   note?: string
 }
 
 export type AiCall = {
+  model: string
   ms: number
   inputTokens: number
   outputTokens: number
@@ -139,6 +146,7 @@ export function liveInterpreter(
         const msg = await create(body, opts)
         const u = msg.usage
         sink.calls.push({
+          model: String((body as { model?: unknown }).model),
           ms: Date.now() - started,
           inputTokens: u.input_tokens,
           outputTokens: u.output_tokens,
@@ -152,6 +160,19 @@ export function liveInterpreter(
     }
     return { messages } as unknown as Pick<Anthropic, 'messages'>
   })
+}
+
+/** A phrase book in a temp folder holding only the case's `learned` sentences. */
+function learnedBook(c: EvalCase): PhraseBook {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'haru-eval-memory-'))
+  const book = new PhraseBook(new JsonStore(path.join(dir, 'memory.json'), DEFAULT_MEMORY), () =>
+    NOW.getTime()
+  )
+  for (const l of c.learned ?? []) {
+    // A seed that is not learnable would make the case meaningless: say so instead.
+    if (!book.learn(l.text, l.intent, l.spoken)) throw new Error(`not learnable: ${l.text}`)
+  }
+  return book
 }
 
 const say = (text: string): ToolOutcome => ({ present: { kind: 'bubble', text } })
@@ -187,14 +208,16 @@ export async function runCase(
     actions.push({ do: kind, project: p.name })
     return say(`${kind} ${p.name}`)
   }
+  // A fresh phrase book per case: nothing learned by another case (or run) leaks in.
+  const book = learnedBook(c)
   const learning: Learning = {
-    match: () => [],
-    learn: () => null,
-    used: () => {},
-    forget: () => {},
+    match: (t) => book.match(t),
+    learn: (t, intent, spoken) => book.learn(t, intent, spoken),
+    used: (key) => book.used(key),
+    forget: (key) => book.forget(key),
     candidates: async () => [],
     record: (e) => void records.push(e),
-    stats: () => ({ phrases: 0, noAiRate: null })
+    stats: () => ({ phrases: book.count(), noAiRate: null })
   }
   const deps: Deps = {
     match: (t) => matchIntent(t, NOW),
@@ -325,6 +348,24 @@ function median(xs: number[]): number | null {
   return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2
 }
 
+export type AiStats = {
+  calls: number
+  totalUsd: number
+  medianUsd: number | null
+  medianMs: number | null
+  maxMs: number | null
+}
+
+function aiStats(calls: AiCall[]): AiStats {
+  return {
+    calls: calls.length,
+    totalUsd: calls.reduce((s, c) => s + c.usd, 0),
+    medianUsd: median(calls.map((c) => c.usd)),
+    medianMs: median(calls.map((c) => c.ms)),
+    maxMs: calls.length ? Math.max(...calls.map((c) => c.ms)) : null
+  }
+}
+
 export type Summary = {
   cases: number
   correct: number
@@ -335,7 +376,9 @@ export type Summary = {
   /** Share of correctly handled sentences that needed no AI. */
   noAiShare: number | null
   aiErrors: number
-  ai: { calls: number; totalUsd: number; medianUsd: number | null; medianMs: number | null; maxMs: number | null }
+  ai: AiStats
+  /** The same, per model (Haiku, and Sonnet once escalation exists). */
+  byModel: Record<string, AiStats>
   byLayer: Record<string, { cases: number; correct: number }>
 }
 
@@ -361,13 +404,10 @@ export function summarize(results: CaseResult[]): Summary {
     byHandler,
     noAiShare: correct ? good.filter((r) => r.aiCalls.length === 0).length / correct : null,
     aiErrors: results.filter((r) => r.ai.includes('error')).length,
-    ai: {
-      calls: calls.length,
-      totalUsd: calls.reduce((s, c) => s + c.usd, 0),
-      medianUsd: median(calls.map((c) => c.usd)),
-      medianMs: median(calls.map((c) => c.ms)),
-      maxMs: calls.length ? Math.max(...calls.map((c) => c.ms)) : null
-    },
+    ai: aiStats(calls),
+    byModel: Object.fromEntries(
+      [...new Set(calls.map((c) => c.model))].map((m) => [m, aiStats(calls.filter((c) => c.model === m))])
+    ),
     byLayer
   }
 }
@@ -377,4 +417,34 @@ export function describe(a: Action): string {
   const { do: kind, ...rest } = a
   const v = Object.values(rest)
   return v.length ? `${kind}(${v.join(', ')})` : kind
+}
+
+export type RepeatSummary = {
+  runs: number
+  meanAccuracy: number
+  minAccuracy: number
+  maxAccuracy: number
+  /** Sentences wrong at least once: how many runs got them right. */
+  wobbly: { text: string; layer: EvalCase['layer']; correct: number; of: number }[]
+}
+
+/** Several runs of the same cases (same order): accuracy spread and the sentences that wobble. */
+export function summarizeRuns(runs: CaseResult[][]): RepeatSummary {
+  const acc = runs.map((r) => (r.length ? r.filter((x) => x.correct).length / r.length : 0))
+  const wobbly: RepeatSummary['wobbly'] = []
+  const n = runs[0]?.length ?? 0
+  for (let i = 0; i < n; i++) {
+    const correct = runs.filter((r) => r[i].correct).length
+    if (correct < runs.length) {
+      const first = runs[0][i]
+      wobbly.push({ text: first.text, layer: first.layer, correct, of: runs.length })
+    }
+  }
+  return {
+    runs: runs.length,
+    meanAccuracy: acc.length ? acc.reduce((a, b) => a + b, 0) / acc.length : 0,
+    minAccuracy: acc.length ? Math.min(...acc) : 0,
+    maxAccuracy: acc.length ? Math.max(...acc) : 0,
+    wobbly
+  }
 }

@@ -27,6 +27,16 @@ describe('eval set without AI', () => {
     })
   }
 
+  for (const c of CASES.filter((c) => c.layer === 'learned' && !c.known)) {
+    test(`learned: ${name(c)}`, async () => {
+      const r = await runCase(c)
+      expect({ actual: r.actions.map(show), handledBy: r.handledBy }).toEqual({
+        actual: c.expect.do === 'nothing' ? [] : [show(c.expect)],
+        handledBy: c.expect.do === 'nothing' ? r.handledBy : 'learned'
+      })
+    })
+  }
+
   // A known gap: fails here once the rules are fixed, so the case can lose its `known` note.
   for (const c of CASES.filter((c) => c.known)) {
     test(`known gap: ${name(c)} (${c.known})`, async () => {
@@ -36,7 +46,9 @@ describe('eval set without AI', () => {
   }
 
   test('no duplicate sentences with the same options', () => {
-    const keys = CASES.map((c) => `${c.text}|${JSON.stringify(c.opts ?? {})}`)
+    const keys = CASES.map(
+      (c) => `${c.text}|${JSON.stringify(c.opts ?? {})}|${JSON.stringify(c.learned ?? [])}`
+    )
     expect(keys.length).toBe(new Set(keys).size)
   })
 })
