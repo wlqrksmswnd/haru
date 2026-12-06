@@ -65,6 +65,9 @@ export type Intent =
   | { kind: 'openSite'; url: string; label: string }
   /** "16 곱하기 5는?": answered on a card, no AI; value null for a division by zero */
   | { kind: 'calc'; expr: string; value: number | null }
+  /** "복사한 거 보여줘" / "복사한 거 영어로": the copied text, shown or reworked by the AI once */
+  | { kind: 'clipboard'; op: 'show' }
+  | { kind: 'clipboard'; op: 'transform'; instruction: string }
 export type CardRow = { label: string; value: string }
 /**
  * Card buttons: yes/no, `pick:<i>` for the i-th (0-based) choice, and on an AI answer card

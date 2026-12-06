@@ -30,6 +30,10 @@ const SHOW_MACROS = /^(?:묶음|매크로)\s*(?:목록|들)?\s*(?:보여|알려|
 const FORGET_MACRO = /^(.+?)\s*(?:묶음|매크로)\s*(?:지워|삭제|없애)/
 const VS_CODE_OPEN =
   /^(?:vs\s*코드|vscode|브이에스\s*코드|비주얼\s*스튜디오\s*코드)(?:로|에서)\s*(?:(.+?)\s+)?열/i
+// The copied text: "복사한 거 보여줘", "클립보드에 있는 거 요약해줘" (stage 3.5-2)
+const CLIPBOARD =
+  /^(?:지금\s*)?(?:복사한\s*(?:거|것|글|내용)|클립보드(?:에\s*있는\s*(?:거|것|글|내용))?)(?:을|를|은|는|이|가|에|좀)?\s*(.*)$/
+const CLIPBOARD_SHOW = /^(?:좀\s*)?(?:보여|뭐|확인|읽어|알려|띄워)/
 const NO = /^(아니|아니요|아니에요|아니야|아냐|아뇨|싫어|취소|취소해|취소해줘|하지\s*마|그만|됐어)$/
 
 function normalize(text: string): string {
@@ -134,6 +138,14 @@ export function matchIntent(text: string, now: Date = new Date()): Intent | null
   if (macro) return { kind: 'defineMacro', ...macro }
   const rule = matchRule(t)
   if (rule) return rule
+
+  const copied = t.match(CLIPBOARD)
+  if (copied) {
+    const rest = copied[1].trim()
+    return rest === '' || CLIPBOARD_SHOW.test(rest)
+      ? { kind: 'clipboard', op: 'show' }
+      : { kind: 'clipboard', op: 'transform', instruction: t }
+  }
 
   const choice = matchChoice(t)
   if (choice) return choice

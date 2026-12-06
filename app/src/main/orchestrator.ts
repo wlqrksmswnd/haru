@@ -21,6 +21,7 @@ import type { AiBudget, AiSpend, HandledBy, HistoryEntry, HistoryResult } from '
 import type { Candidate } from './learn/candidates'
 import type { GoogleTools } from './google/tools'
 import type { DesktopTools } from './tools/windows'
+import type { AskText } from './ai/oneShot'
 import { siteFor } from './commands/sites'
 
 export type HaruState = 'idle' | 'listening' | 'working'
@@ -85,6 +86,12 @@ export type Deps = {
   showClaude: () => Promise<ToolOutcome>
   /** Windows, volume and media keys (stage 3.5-2); without it those commands say they can't. */
   desktop?: DesktopTools
+  /** The copied text ("복사한 거 영어로"); without it those sentences say there is none. */
+  clipboard?: { read(): string | Promise<string> }
+  /** One short AI call (the clipboard rework); null when it failed or there is no key. */
+  askText?: AskText
+  /** Whether the last AI call found no key (to say so instead of "AI가 답하지 못했어요"). */
+  noAiKey?: () => boolean
   /** Gmail and Calendar; without it those commands say how to connect. */
   google?: GoogleTools
   /**
@@ -109,6 +116,11 @@ export const FLUSH_DELAY_MS = 5_000
  * common speech that may be meant for someone else.
  */
 export const FORGET_TTL_MS = 5 * 60_000
+/** The copied text sent to the AI is cut here (the card says so); a shown one at 500. */
+export const CLIPBOARD_MAX_CHARS = 4_000
+const CLIPBOARD_SHOW_CHARS = 500
+const CLIPBOARD_SYSTEM =
+  '사용자가 복사한 글을 사용자의 지시대로 바꾸거나 요약하거나 설명한다. 결과 글만 쓴다. 머리말·설명·마크다운 없이.'
 /** Answers longer than this, with sources, or with a command go on a card. */
 const ANSWER_BUBBLE_MAX = 40
 /** A short answer bubble stays this long (as long as an answer card), and a click closes it. */
@@ -148,7 +160,8 @@ const NOT_EXEC = new Set<string>([
   'defineMacro',
   'showMacros',
   'forgetMacro',
-  'calc'
+  'calc',
+  'clipboard'
 ])
 const isExec = (i: Intent): i is ExecIntent => !NOT_EXEC.has(i.kind)
 
@@ -402,6 +415,7 @@ export class Orchestrator {
     if (intent?.kind === 'markGame' || intent?.kind === 'gameMode') return this.game(intent, source)
     if (intent?.kind === 'aiBudget') return this.showBudget()
     if (intent?.kind === 'calc') return this.showCalc(intent, source)
+    if (intent?.kind === 'clipboard') return this.guarded(() => this.copied(intent, opts.ai !== false, source))
     if (intent?.kind === 'remember') return this.keepRule(intent.text)
     if (intent?.kind === 'showRules') return this.showRules()
     if (intent?.kind === 'forgetRule') return this.forgetRule(intent)
@@ -1009,6 +1023,67 @@ export class Orchestrator {
     this.notify(
       bubble(intent.game ? `게임으로 기억할게요: ${exe}` : `게임이 아닌 걸로 기억할게요: ${exe}`)
     )
+  }
+
+  /**
+   * "복사한 거 보여줘" / "복사한 거 영어로". The text goes to the AI only for this one sentence, said
+   * with the wake word or hotkey; it is never kept, and the history has neither text nor instruction.
+   */
+  private async copied(
+    c: Extract<Intent, { kind: 'clipboard' }>,
+    allowAi: boolean,
+    source: SpeechSource
+  ): Promise<void> {
+    this.pending = null
+    let text = ''
+    try {
+      text = this.deps.clipboard ? await this.deps.clipboard.read() : ''
+    } catch (e) {
+      console.error('[haru] clipboard read failed:', e)
+    }
+    const l = this.deps.learning
+    const record = (by: HandledBy, result: HistoryResult): void => {
+      if (l) this.safely(() => l.record({ text: null, source, by, kind: 'clipboard', result }))
+    }
+    if (text.trim() === '') {
+      record('rule', 'miss')
+      return this.notify(bubble('복사한 글이 없어요'))
+    }
+    const card = (lines: string[], copyText: string): void => {
+      const p: Presentation = {
+        kind: 'card',
+        title: '복사한 글',
+        rows: lines.map((value) => ({ label: '', value })),
+        actions: [{ id: 'copy', label: '복사' }],
+        holdMs: ANSWER_HOLD_MS,
+        dismiss: true
+      }
+      this.notify(p)
+      this.lastAnswer = { copyText, urls: [], shown: p }
+    }
+    if (c.op === 'show') {
+      record('rule', 'ok')
+      const shown = text.length > CLIPBOARD_SHOW_CHARS ? text.slice(0, CLIPBOARD_SHOW_CHARS) + '…' : text
+      return card([shown], text)
+    }
+    const ask = this.deps.askText
+    if (!allowAi || !ask) {
+      record('none', 'unknown')
+      return this.notify(bubble(allowAi ? NO_KEY : '이 말은 "하루야"라고 부르고 말해 주세요'))
+    }
+    const sent = text.slice(0, CLIPBOARD_MAX_CHARS)
+    const answer = await ask(CLIPBOARD_SYSTEM, `지시: ${c.instruction}\n\n글:\n${sent}`, 2_000)
+    if (answer === null) {
+      record('none', 'error')
+      return this.notify(bubble(this.deps.noAiKey?.() ? NO_KEY : 'AI가 답하지 못했어요'))
+    }
+    record('ai', 'ok')
+    const result = plainText(answer)
+    const lines = result
+      .split('\n')
+      .map((s) => s.trim())
+      .filter((s) => s !== '')
+    card(text.length > CLIPBOARD_MAX_CHARS ? [...lines, '앞부분만 봤어요'] : lines, result)
   }
 
   /** "16 곱하기 5는?": a card with a copy button. The history keeps neither the sentence nor the sum. */

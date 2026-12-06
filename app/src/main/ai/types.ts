@@ -19,6 +19,7 @@ export type ExecIntent = Exclude<
       | 'markGame'
       | 'gameMode'
       | 'calc'
+      | 'clipboard'
   }
 >
 

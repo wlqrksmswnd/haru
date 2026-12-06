@@ -740,6 +740,9 @@ function start(): void {
     showClaude: () => showClaudeTool(exec),
     google: google.tools,
     desktop,
+    clipboard: { read: () => clipboard.readText() },
+    askText,
+    noAiKey: () => noKey,
     games: {
       mark: markGame,
       mode: (on) => {

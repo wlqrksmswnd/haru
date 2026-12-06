@@ -248,3 +248,16 @@ test('volume and media keys (stage 3.5-2)', () => {
   expect(matchIntent('볼륨 200으로')).toBeNull() // outside 0..100
   expect(matchIntent('서버 멈춰')).toEqual({ kind: 'stopServer' })
 })
+
+test('clipboard (stage 3.5-2)', () => {
+  expect(matchIntent('복사한 거 보여줘')).toEqual({ kind: 'clipboard', op: 'show' })
+  expect(matchIntent('클립보드 보여줘')).toEqual({ kind: 'clipboard', op: 'show' })
+  expect(matchIntent('복사한 거 영어로')).toEqual({ kind: 'clipboard', op: 'transform', instruction: '복사한 거 영어로' })
+  expect(matchIntent('클립보드에 있는 거 요약해줘')).toEqual({
+    kind: 'clipboard',
+    op: 'transform',
+    instruction: '클립보드에 있는 거 요약해줘'
+  })
+  expect(matchIntent('복사해줘')?.kind).not.toBe('clipboard')
+  expect(matchIntent('크롬 켜줘')).toEqual({ kind: 'launchApp', app: '크롬' })
+})

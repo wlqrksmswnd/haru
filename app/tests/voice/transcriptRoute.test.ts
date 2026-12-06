@@ -157,3 +157,8 @@ test('wake without wake word: arithmetic is not answered (a video saying "2 더�
   expect(routeTranscript('2 더하기 2', 'wake').kind).toBe('ignore')
   expect(routeTranscript('하루야 2 더하기 2', 'wake')).toEqual({ kind: 'handle', text: '2 더하기 2', ai: true })
 })
+
+test('wake without wake word: the clipboard is not sent anywhere', () => {
+  expect(routeTranscript('복사한 거 영어로', 'wake').kind).toBe('ignore')
+  expect(routeTranscript('복사한 거 보여줘', 'wake').kind).toBe('ignore')
+})
