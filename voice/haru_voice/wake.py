@@ -174,6 +174,7 @@ class SherpaDetector:
     """WakeDetector: 받아쓴 글에 "하루야"가 나오면 1.0, 아니면 0.0."""
 
     def __init__(self, rec):
+        self.rec = rec  # 녹음 중 실시간 글(partial.py)이 자기 스트림을 만든다
         self._spotter = Spotter(rec)
 
     def feed(self, chunk: np.ndarray) -> float:

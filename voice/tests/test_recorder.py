@@ -267,3 +267,20 @@ def test_recorder_followup_record_needs_voiced_run_and_waits_longer(monkeypatch)
     monkeypatch.setattr(R, "collect", spy)
     rec.record(followup=True)
     assert calls == [(R.HOTKEY_PREROLL_FRAMES, 3, False, R.FOLLOWUP_START_SECONDS)]
+
+
+def test_collect_calls_on_frame_for_preroll_and_every_live_frame():
+    pre = [frame(0.3), frame(0.3)]
+    live = [frame(0.3)] * 5 + [frame(0.0)] * 25
+    seen = []
+    collect(pre, feeder(live), on_frame=lambda f: seen.append(f[0]))
+    assert len(seen) == 2 + 30
+
+
+def test_collect_keeps_recording_when_on_frame_fails():
+    def boom(f):
+        raise RuntimeError("partial failed")
+
+    live = [frame(0.3)] * 5 + [frame(0.0)] * 25
+    audio = collect([], feeder(live), on_frame=boom)
+    assert audio.size == 30 * FRAME_SAMPLES
