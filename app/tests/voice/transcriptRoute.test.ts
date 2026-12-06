@@ -152,3 +152,8 @@ test('wake without wake word: closing an app is not taken (video speech)', () =>
   // windows can be put back: taken like other commands
   expect(routeTranscript('크롬 왼쪽으로', 'wake').kind).toBe('handle')
 })
+
+test('wake without wake word: arithmetic is not answered (a video saying "2 더하기 2")', () => {
+  expect(routeTranscript('2 더하기 2', 'wake').kind).toBe('ignore')
+  expect(routeTranscript('하루야 2 더하기 2', 'wake')).toEqual({ kind: 'handle', text: '2 더하기 2', ai: true })
+})

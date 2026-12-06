@@ -2348,3 +2348,41 @@ describe('sites (stage 3.5-2)', () => {
     expect(interpret).toHaveBeenCalled()
   })
 })
+
+describe('calc (stage 3.5-2)', () => {
+  test('a card with the result and a copy button; no AI; recorded without the sum', async () => {
+    const interpret = vi.fn()
+    const record = vi.fn()
+    const copy = vi.fn()
+    const { presented, orch } = setup({
+      match: matchIntentReal,
+      copy,
+      ai: { interpreter: { interpret }, context: async () => ({ apps: [], projects: [] }) },
+      learning: {
+        match: () => [],
+        learn: () => null,
+        used: vi.fn(),
+        forget: vi.fn(),
+        candidates: async () => [],
+        record,
+        stats: () => ({ phrases: 0, noAiRate: null })
+      }
+    })
+    await orch.handleTranscript('16 곱하기 5는?')
+    expect(presented[0]).toMatchObject({
+      kind: 'card',
+      title: '16 × 5 = 80',
+      actions: [{ id: 'copy', label: '복사' }]
+    })
+    await orch.handleAction('copy')
+    expect(copy).toHaveBeenCalledWith('80')
+    expect(interpret).not.toHaveBeenCalled()
+    expect(record).toHaveBeenCalledWith({ text: null, source: 'hotkey', by: 'rule', kind: 'calc', result: 'ok' })
+  })
+
+  test('division by zero', async () => {
+    const { presented, orch } = setup({ match: matchIntentReal })
+    await orch.handleTranscript('7 나누기 0')
+    expect(presented).toEqual([bubble('0으로 나눌 수 없어요')])
+  })
+})

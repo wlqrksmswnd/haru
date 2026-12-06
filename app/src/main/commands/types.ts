@@ -63,6 +63,8 @@ export type Intent =
   | { kind: 'media'; op: MediaOp }
   /** "유튜브 들어가줘", "○○ 검색해줘": a known site or a search page in the browser */
   | { kind: 'openSite'; url: string; label: string }
+  /** "16 곱하기 5는?": answered on a card, no AI; value null for a division by zero */
+  | { kind: 'calc'; expr: string; value: number | null }
 export type CardRow = { label: string; value: string }
 /**
  * Card buttons: yes/no, `pick:<i>` for the i-th (0-based) choice, and on an AI answer card

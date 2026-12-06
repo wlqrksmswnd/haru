@@ -18,6 +18,7 @@ export type ExecIntent = Exclude<
       | 'forgetMacro'
       | 'markGame'
       | 'gameMode'
+      | 'calc'
   }
 >
 

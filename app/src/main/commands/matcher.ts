@@ -6,6 +6,7 @@ import { isMailQuery, parseAddEvent, parseScheduleQuery } from '../google/datePa
 import { parseArrange, parseCloseApp } from './windowParse'
 import { parseMedia, parseVolume } from './mediaParse'
 import { parseSite } from './sites'
+import { parseCalc } from './calc'
 
 // "음": Whisper often writes a short "응" that way (PC test 2026-12-05)
 const YES = /^(응|음|어|네|예|넵|그래|좋아|맞아|웅)(\s*(그래|좋아|해|해줘))?$/
@@ -136,6 +137,9 @@ export function matchIntent(text: string, now: Date = new Date()): Intent | null
 
   const choice = matchChoice(t)
   if (choice) return choice
+
+  const calc = parseCalc(t)
+  if (calc) return { kind: 'calc', expr: calc.expr, value: 'value' in calc ? calc.value : null }
 
   // Google, before the app rule: "일정 만들어줘" is no app called 일정
   const day = parseScheduleQuery(t)

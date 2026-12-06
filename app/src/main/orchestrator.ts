@@ -147,7 +147,8 @@ const NOT_EXEC = new Set<string>([
   'forgetRule',
   'defineMacro',
   'showMacros',
-  'forgetMacro'
+  'forgetMacro',
+  'calc'
 ])
 const isExec = (i: Intent): i is ExecIntent => !NOT_EXEC.has(i.kind)
 
@@ -400,6 +401,7 @@ export class Orchestrator {
     if (intent?.kind === 'learningStats') return this.showStats()
     if (intent?.kind === 'markGame' || intent?.kind === 'gameMode') return this.game(intent, source)
     if (intent?.kind === 'aiBudget') return this.showBudget()
+    if (intent?.kind === 'calc') return this.showCalc(intent, source)
     if (intent?.kind === 'remember') return this.keepRule(intent.text)
     if (intent?.kind === 'showRules') return this.showRules()
     if (intent?.kind === 'forgetRule') return this.forgetRule(intent)
@@ -1007,6 +1009,25 @@ export class Orchestrator {
     this.notify(
       bubble(intent.game ? `게임으로 기억할게요: ${exe}` : `게임이 아닌 걸로 기억할게요: ${exe}`)
     )
+  }
+
+  /** "16 곱하기 5는?": a card with a copy button. The history keeps neither the sentence nor the sum. */
+  private showCalc(c: Extract<Intent, { kind: 'calc' }>, source: SpeechSource): void {
+    this.pending = null
+    const l = this.deps.learning
+    if (l) this.safely(() => l.record({ text: null, source, by: 'rule', kind: 'calc', result: 'ok' }))
+    if (c.value === null) return this.notify(bubble('0으로 나눌 수 없어요'))
+    const result = String(c.value)
+    const card: Presentation = {
+      kind: 'card',
+      title: `${c.expr} = ${result}`,
+      rows: [],
+      actions: [{ id: 'copy', label: '복사' }],
+      holdMs: ANSWER_HOLD_MS,
+      dismiss: true
+    }
+    this.notify(card)
+    this.lastAnswer = { copyText: result, urls: [], shown: card }
   }
 
   private showStats(): void {
