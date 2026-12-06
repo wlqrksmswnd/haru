@@ -282,3 +282,10 @@ test('a sentence the rules read as closing an app can still be learned as anothe
     slot: 'project'
   })
 })
+
+test('openFolder is learned with the folder name as a project slot (stage 3.5-3)', () => {
+  const t = makeTemplate('블로그 폴더 열어줘', { kind: 'openFolder', folder: null, name: '블로그' })
+  expect(t && phraseKey(t)).toBe('project|{} 폴더 열어')
+  const m = matchPhrases('다운로드 폴더 열어줘', one('블로그 폴더 열어줘', { kind: 'openFolder', folder: null, name: '블로그' }))
+  expect(m[0]?.intent).toEqual({ kind: 'openFolder', folder: 'downloads', name: '다운로드' })
+})

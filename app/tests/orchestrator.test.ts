@@ -2490,3 +2490,74 @@ describe('clipboard (stage 3.5-2)', () => {
     expect(askText).not.toHaveBeenCalled()
   })
 })
+
+describe('files (stage 3.5-3)', () => {
+  const learningWith = (record = vi.fn()) => ({
+    match: () => [],
+    learn: vi.fn(() => null),
+    used: vi.fn(),
+    forget: vi.fn(),
+    candidates: async () => [],
+    record,
+    stats: () => ({ phrases: 0, noAiRate: null })
+  })
+  const fileTools = () => {
+    const reveal = vi.fn()
+    const open = vi.fn(async () => bubble('opened'))
+    const card: Presentation = { kind: 'card', title: "'도쿄' 파일 2개", rows: [] }
+    return {
+      reveal,
+      open,
+      tools: {
+        find: vi.fn(async (): Promise<ToolOutcome> => ({
+          confirm: { prompt: card, run: open, choices: [open, open], reveal: [vi.fn(), reveal] }
+        })),
+        openFolder: vi.fn(async (): Promise<ToolOutcome> => ({ present: bubble('folder'), ok: true })),
+        recent: vi.fn(async (): Promise<ToolOutcome> => ({ present: bubble('recent') }))
+      }
+    }
+  }
+
+  test('find, open-folder and recent go to the file tools by rule; the search words stay out of the history', async () => {
+    const f = fileTools()
+    const record = vi.fn()
+    const interpret = vi.fn()
+    const { presented, orch } = setup({
+      files: f.tools,
+      match: matchIntentReal,
+      learning: learningWith(record),
+      ai: { interpreter: { interpret }, context: async () => ({ apps: [], projects: [] }) }
+    })
+    await orch.handleTranscript('도쿄 여행 메모 찾아줘')
+    expect(f.tools.find).toHaveBeenCalledWith({ words: ['도쿄', '여행', '메모'], kind: 'any' })
+    await orch.handleAction('reveal:1')
+    expect(f.reveal).toHaveBeenCalled()
+    await orch.handleTranscript('다운로드 폴더 열어줘')
+    expect(f.tools.openFolder).toHaveBeenCalledWith('downloads', '다운로드')
+    await orch.handleTranscript('최근 파일 보여줘')
+    expect(f.tools.recent).toHaveBeenCalled()
+    expect(interpret).not.toHaveBeenCalled()
+    expect(presented.at(-1)).toEqual(bubble('recent'))
+    expect(record.mock.calls.map((c) => [c[0].text, c[0].by, c[0].kind])).toEqual([
+      [null, 'rule', 'findFiles'],
+      ['다운로드 폴더 열어줘', 'rule', 'openFolder'],
+      [null, 'rule', 'recentFiles']
+    ])
+  })
+
+  test('a card choice opens; reveal after another card is gone does nothing', async () => {
+    const f = fileTools()
+    const { orch } = setup({ files: f.tools, match: matchIntentReal })
+    await orch.handleTranscript('도쿄 찾아줘')
+    await orch.handleAction('pick:0')
+    expect(f.open).toHaveBeenCalledTimes(1)
+    await orch.handleAction('reveal:1')
+    expect(f.reveal).not.toHaveBeenCalled()
+  })
+
+  test('without the file tools: says so', async () => {
+    const { presented, orch } = setup({}, { kind: 'recentFiles' })
+    await orch.handleTranscript('최근 파일 보여줘')
+    expect(presented).toEqual([bubble('파일을 다룰 수 없어요')])
+  })
+})
