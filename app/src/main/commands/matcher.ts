@@ -1,6 +1,7 @@
 import { parseKoreanNumber } from './koreanNumber'
 import { fixMishearing } from './mishearing'
 import type { Intent } from './types'
+import { isMailQuery, parseAddEvent, parseScheduleQuery } from '../google/dateParse'
 
 // "음": Whisper often writes a short "응" that way (PC test 2026-12-05)
 const YES = /^(응|음|어|네|예|넵|그래|좋아|맞아|웅)(\s*(그래|좋아|해|해줘))?$/
@@ -73,7 +74,8 @@ function matchChoice(t: string): Intent | null {
   return { kind: 'choose', index: n - 1 }
 }
 
-export function matchIntent(text: string): Intent | null {
+/** `now`: for event dates ("내일 3시"). */
+export function matchIntent(text: string, now: Date = new Date()): Intent | null {
   const t = normalize(text)
   if (!t) return null
 
@@ -84,6 +86,13 @@ export function matchIntent(text: string): Intent | null {
 
   const choice = matchChoice(t)
   if (choice) return choice
+
+  // Google, before the app rule: "일정 만들어줘" is no app called 일정
+  const day = parseScheduleQuery(t)
+  if (day) return { kind: 'showSchedule', day }
+  if (isMailQuery(t)) return { kind: 'showMail' }
+  const ev = parseAddEvent(t, now)
+  if (ev) return 'event' in ev ? { kind: 'addEvent', event: ev.event } : null // null: the AI reads the date
 
   if (t.includes('포트')) {
     const port = matchPort(t)

@@ -7,3 +7,8 @@ __pycache__/
 .superpowers/
 voice/data/
 voice/models/ko-zipformer/
+
+# Google OAuth client and token (Haru keeps them in %APPDATA%\Haru; never commit)
+google-client.json
+google-token.bin
+client_secret*.json

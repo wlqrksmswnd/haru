@@ -1627,3 +1627,122 @@ test('yes to an unsure project that then misses learns no alias', async () => {
   expect(openProject).toHaveBeenCalled()
   expect(deps.learnAlias).not.toHaveBeenCalled()
 })
+
+// ── Google (2026-12-05) ──
+
+function googleTools() {
+  const prompt: Presentation = {
+    kind: 'card',
+    title: '일정을 저장할까요?',
+    rows: [],
+    actions: [
+      { id: 'yes', label: '저장' },
+      { id: 'no', label: '취소' }
+    ]
+  }
+  const run = vi.fn(async (): Promise<ToolOutcome> => ({ present: bubble('저장했어요') }))
+  return {
+    prompt,
+    run,
+    google: {
+      addEvent: vi.fn(async (): Promise<ToolOutcome> => ({ confirm: { prompt, run } })),
+      showSchedule: vi.fn(async (): Promise<ToolOutcome> => ({ present: bubble('오늘 일정') })),
+      showMail: vi.fn(async (): Promise<ToolOutcome> => ({ present: bubble('메일') })),
+      action: vi.fn(async (): Promise<ToolOutcome | null> => ({ present: bubble('복사했어요') }))
+    }
+  }
+}
+const event = { title: '치과', date: '2026-12-06', time: '15:00' }
+
+test('Google: an event asks first, "응" saves it', async () => {
+  const g = googleTools()
+  const { orch, presented } = setup({ google: g.google }, { kind: 'addEvent', event })
+  await orch.handleTranscript('내일 3시 치과 일정 잡아줘')
+  expect(g.google.addEvent).toHaveBeenCalledWith(event)
+  expect(presented).toEqual([g.prompt])
+  await orch.handleAction('yes')
+  expect(g.run).toHaveBeenCalledTimes(1)
+  expect(presented[1]).toEqual(bubble('저장했어요'))
+})
+
+test('Google: schedule and mail questions', async () => {
+  const g = googleTools()
+  const s = setup({ google: g.google }, { kind: 'showSchedule', day: 'tomorrow' })
+  await s.orch.handleTranscript('내일 일정 알려줘')
+  expect(g.google.showSchedule).toHaveBeenCalledWith('tomorrow')
+  vi.mocked(s.deps.match).mockReturnValueOnce({ kind: 'showMail' })
+  await s.orch.handleTranscript('메일 온 거 있어')
+  expect(s.presented).toEqual([bubble('오늘 일정'), bubble('메일')])
+})
+
+test('Google: without the Google tools it says how to connect', async () => {
+  const { orch, presented } = setup({}, { kind: 'showMail' })
+  await orch.handleTranscript('메일 온 거 있어')
+  expect(presented).toEqual([
+    bubble("Google에 연결되지 않았어요. 트레이에서 'Google 연결'을 눌러 주세요")
+  ])
+})
+
+test('Google: a google:<n> click goes to the tools; null shows nothing', async () => {
+  const g = googleTools()
+  const { orch, presented } = setup({ google: g.google })
+  await orch.handleAction('google:7')
+  expect(g.google.action).toHaveBeenCalledWith(7)
+  expect(presented).toEqual([bubble('복사했어요')])
+  g.google.action.mockResolvedValueOnce(null)
+  await orch.handleAction('google:8')
+  expect(presented).toHaveLength(1)
+})
+
+test('Google: an AI-read event is not learned as a phrase, and the history has no title', async () => {
+  const g = googleTools()
+  const { orch, learning, interpret } = learnSetup(
+    [{ kind: 'intent', intent: { kind: 'addEvent', event } }],
+    { google: g.google }
+  )
+  await orch.handleTranscript('다음 주 셋째 금요일 치과 잡아줘')
+  expect(interpret).toHaveBeenCalledTimes(1)
+  await orch.handleAction('yes')
+  expect(g.run).toHaveBeenCalledTimes(1)
+  expect(learning.learn).not.toHaveBeenCalled()
+  const rec = learning.record.mock.calls.map((c) => c[0] as Record<string, unknown>)
+  expect(rec[0]).toMatchObject({ by: 'ai', kind: 'addEvent', result: 'asked' })
+  expect(rec[0]).not.toHaveProperty('value')
+  // no calendar or mail content: not the sentence (it holds the title), not the event fields
+  expect(rec[0].text).toBe(null)
+  expect(JSON.stringify(rec)).not.toContain('치과')
+  expect(JSON.stringify(rec)).not.toContain('2026-12-06')
+})
+
+test('Google: a rule-read event keeps no sentence in the history either', async () => {
+  const g = googleTools()
+  const { orch, learning } = learnSetup([], { google: g.google })
+  vi.mocked(orch['deps'].match).mockReturnValueOnce({ kind: 'addEvent', event })
+  await orch.handleTranscript('내일 3시 치과 일정 잡아줘')
+  const rec = learning.record.mock.calls.map((c) => c[0] as Record<string, unknown>)
+  expect(rec[0]).toMatchObject({ by: 'rule', kind: 'addEvent', text: null })
+})
+
+test('notifyWhenFree: a waiting priority notice is not pushed out by a plain one', async () => {
+  const { orch, presented, deps, runTimers } = deferSetup()
+  vi.mocked(deps.match).mockReturnValueOnce({ kind: 'killPort', port: 3000 })
+  await orch.handleTranscript('3000 포트 꺼줘')
+  const code: Presentation = { kind: 'bubble', text: '인증번호 482913' }
+  orch.notifyWhenFree(code, { priority: true })
+  orch.notifyWhenFree(notice)
+  await orch.handleAction('no')
+  runTimers()
+  expect(presented.slice(1)).toEqual([bubble('취소했어요'), code])
+})
+
+test('notifyWhenFree: a priority notice replaces a plain waiting one', async () => {
+  const { orch, presented, deps, runTimers } = deferSetup()
+  vi.mocked(deps.match).mockReturnValueOnce({ kind: 'killPort', port: 3000 })
+  await orch.handleTranscript('3000 포트 꺼줘')
+  const code: Presentation = { kind: 'bubble', text: '인증번호 482913' }
+  orch.notifyWhenFree(notice)
+  orch.notifyWhenFree(code, { priority: true })
+  await orch.handleAction('no')
+  runTimers()
+  expect(presented.slice(1)).toEqual([bubble('취소했어요'), code])
+})

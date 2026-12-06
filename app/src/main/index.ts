@@ -8,10 +8,13 @@ import {
   Menu,
   net,
   protocol,
+  safeStorage,
   shell,
   Tray
 } from 'electron'
 import fs from 'node:fs'
+import http from 'node:http'
+import type { AddressInfo } from 'node:net'
 import path from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { electronApp, optimizer } from '@electron-toolkit/utils'
@@ -59,6 +62,8 @@ import { checkPortTool, killPortTool, type PortContext } from './tools/ports'
 import { TaskRunner } from './tools/taskRunner'
 import { openProjectTool } from './tools/vscode'
 import { guessName } from './commands/fuzzyName'
+import type { Listen } from './google/oauth'
+import { GoogleService } from './google/service'
 import { FollowUp } from './voice/followUp'
 import { buildHints } from './voice/hints'
 import { routeTranscript } from './voice/transcriptRoute'
@@ -86,11 +91,38 @@ let tasks: TaskRunner | null = null
 let voice: VoiceClient | null = null
 let orchestrator: Orchestrator | null = null
 let notifyServer: NotifyServer | null = null
+let google: GoogleService | null = null
 /** The front-window sampling for "recently viewed project"; stopped on quit. */
 let recentTimer: NodeJS.Timeout | null = null
 let quitting = false
 
 const bubble = (text: string): Presentation => ({ kind: 'bubble', text })
+
+/** Only web links leave Haru (AI sources, Gmail, Calendar, Meet). */
+function openWebUrl(url: string): void {
+  try {
+    const { protocol } = new URL(url)
+    if (protocol === 'http:' || protocol === 'https:') void shell.openExternal(url)
+  } catch {
+    // not a URL: ignore
+  }
+}
+
+/** The Google sign-in's one-shot listener on 127.0.0.1 (port chosen by the OS). */
+const listenLoopback: Listen = (handler) =>
+  new Promise((resolve, reject) => {
+    const srv = http.createServer((req, res) => {
+      handler(new URL(req.url ?? '/', 'http://127.0.0.1'), (status, html) => {
+        res.writeHead(status, { 'content-type': 'text/html; charset=utf-8' })
+        res.end(html)
+      })
+    })
+    srv.once('error', reject)
+    srv.listen(0, '127.0.0.1', () =>
+      resolve({ port: (srv.address() as AddressInfo).port, close: () => srv.close() })
+    )
+  })
+
 /** Walking the Start Menu on every AI call is slow; shortcuts rarely change. */
 const SHORTCUT_NAMES_TTL_MS = 60_000
 /** Most used first; names used equally keep their order. */
@@ -192,10 +224,64 @@ function start(): void {
     onToggleClaudeNotify: (on) => {
       setClaudeHooks(on)
       refreshTray()
-    }
+    },
+    googleState: () => google?.state ?? 'disconnected',
+    googleEmail: () => google?.email ?? null,
+    onGoogleConnect: () => void google?.connect(),
+    onGoogleDisconnect: () => void google?.disconnect()
   }
   const refreshTray = (): void => tray?.setContextMenu(buildTrayMenu(trayItems))
   const memory = new JsonStore<Memory>(path.join(userData, 'memory.json'), DEFAULT_MEMORY)
+
+  // ── Google (Gmail, Calendar): the user's own OAuth client, the token encrypted with DPAPI. ──
+  google = new GoogleService({
+    dir: userData,
+    fetch: (url, init) => fetch(url, init),
+    listen: listenLoopback,
+    openExternal: openWebUrl,
+    io: {
+      read: (p) => {
+        try {
+          return fs.readFileSync(p)
+        } catch {
+          return null
+        }
+      },
+      write: (p, b) => {
+        fs.mkdirSync(path.dirname(p), { recursive: true })
+        fs.writeFileSync(p, b)
+      },
+      remove: (p) => fs.rmSync(p, { force: true }),
+      exists: (p) => fs.existsSync(p),
+      list: (dir) => fs.readdirSync(dir)
+    },
+    crypt: {
+      available: () => safeStorage.isEncryptionAvailable(),
+      encrypt: (t) => safeStorage.encryptString(t),
+      decrypt: (b) => safeStorage.decryptString(b)
+    },
+    now: () => Date.now(),
+    timers: {
+      set: (fn, ms) => setTimeout(fn, ms),
+      clear: (h) => clearTimeout(h as NodeJS.Timeout)
+    },
+    memory: {
+      get: () => memory.get().google,
+      set: (g) =>
+        memory.update((m) => {
+          m.google = g
+        })
+    },
+    notify: (p) => notify(p),
+    notifyWhenFree: (p, priority) =>
+      orchestrator ? orchestrator.notifyWhenFree(p, { priority }) : present(p),
+    copy: (t) => clipboard.writeText(t),
+    openUrl: openWebUrl,
+    showItemInFolder: (f) => shell.showItemInFolder(f),
+    downloads: () => app.getPath('downloads'),
+    tz: Intl.DateTimeFormat().resolvedOptions().timeZone,
+    onChange: () => refreshTray()
+  })
 
   // ── Claude Code notices: hooks in the user's ~/.claude/settings.json post to Haru. ──
   const claudeSettings = defaultClaudeSettingsPath(app.getPath('home'))
@@ -316,10 +402,12 @@ function start(): void {
   // Names (never paths) plus one-line descriptions; the ones used most come first.
   const aiContext = async (): Promise<AiContext> => {
     const used = history.frequency()
+    const g = google?.aiContext()
     return {
       apps: byUse(await appNames(), used.apps),
       projects: byUse(projectNames(), used.projects),
-      descriptions: descriptionsOf(listProjects(config.get().projectRoots), memory.get())
+      descriptions: descriptionsOf(listProjects(config.get().projectRoots), memory.get()),
+      ...(g ? { google: g } : {})
     }
   }
   // Whisper hint words: the apps and projects used most, by the names the user says.
@@ -423,20 +511,15 @@ function start(): void {
       return guessName(spoken, names)
     },
     copy: (text) => clipboard.writeText(text),
-    openUrl: (url) => {
-      // The orchestrator only passes http(s) source links; checked again before leaving Haru.
-      try {
-        const { protocol } = new URL(url)
-        if (protocol === 'http:' || protocol === 'https:') void shell.openExternal(url)
-      } catch {
-        // not a URL: ignore
-      }
-    },
+    // The orchestrator only passes http(s) source links; checked again before leaving Haru.
+    openUrl: openWebUrl,
     showClaude: () => showClaudeTool(exec),
+    google: google.tools,
     present,
     setState
   })
   orchestrator = orch
+  google.start()
 
   const storeWarnings = [config, memory].map(storeWarning).filter((w) => w !== null)
   if (storeWarnings.length) notify(bubble(storeWarnings.join(' / ')))
@@ -547,6 +630,25 @@ type TrayItems = {
   /** Whether Haru's hooks are in ~/.claude/settings.json (read from the file each time). */
   claudeNotifyEnabled: () => boolean
   onToggleClaudeNotify: (on: boolean) => void
+  googleState: () => 'disconnected' | 'connected' | 'expired'
+  googleEmail: () => string | null
+  onGoogleConnect: () => void
+  onGoogleDisconnect: () => void
+}
+
+function googleMenuItem(items: TrayItems): Electron.MenuItemConstructorOptions {
+  const state = items.googleState()
+  if (state === 'connected') {
+    const email = items.googleEmail()
+    return {
+      label: `Google 연결 끊기${email ? ` (${email})` : ''}`,
+      click: items.onGoogleDisconnect
+    }
+  }
+  return {
+    label: state === 'expired' ? 'Google 다시 연결' : 'Google 연결',
+    click: items.onGoogleConnect
+  }
 }
 
 /** Rebuilt on wakeStatus so the wake checkbox follows the voice service. */
@@ -570,6 +672,7 @@ function buildTrayMenu(items?: TrayItems): Menu {
             checked: items.claudeNotifyEnabled(),
             click: (item: Electron.MenuItem) => items.onToggleClaudeNotify(item.checked)
           },
+          googleMenuItem(items),
           { type: 'separator' as const }
         ]
       : []),
@@ -607,6 +710,7 @@ app.on('before-quit', (e) => {
   cleanup = 'running'
   quitting = true
   if (recentTimer) clearTimeout(recentTimer)
+  google?.stop()
   // A hung taskkill must not keep Haru from quitting.
   let timer: NodeJS.Timeout | undefined
   const timeout = new Promise<void>((resolve) => {
