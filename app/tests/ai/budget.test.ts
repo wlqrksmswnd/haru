@@ -1,6 +1,7 @@
 import { expect, test } from 'vitest'
 import { buildTools, systemPrompt } from '../../src/main/ai/claudeInterpreter'
 import type { AiContext } from '../../src/main/ai/types'
+import type { Bundle } from '../../src/main/ai/toolBundles'
 
 /**
  * Prompt-size guard (Atticus's BUDGET idea): the system prompt plus every tool, for a large
@@ -9,6 +10,9 @@ import type { AiContext } from '../../src/main/ai/types'
  * repeated in each of the 9 project tools.
  */
 const MAX_PROMPT_CHARS = 29_000
+/** Every tool bundle on at once (stage 3.5-2): window, media, web and docker tools added. */
+const MAX_PROMPT_CHARS_ALL = 33_000
+const ALL: Bundle[] = ['window', 'media', 'web', 'docker']
 
 function bigContext(): AiContext {
   const projects = Array.from({ length: 30 }, (_, i) => `project-${i + 1}`)
@@ -27,12 +31,17 @@ test('system prompt and tools for 30 described projects, 60 apps and Google stay
   expect(size).toBeLessThanOrEqual(MAX_PROMPT_CHARS)
 })
 
+test('with every bundle on, the prompt stays under the larger limit', () => {
+  const size = systemPrompt().length + JSON.stringify(buildTools(bigContext(), undefined, ALL)).length
+  expect(size).toBeLessThanOrEqual(MAX_PROMPT_CHARS_ALL)
+})
+
 test('strict tools stay within 24 optional parameters with every tool on', () => {
   type T = {
     strict?: boolean
     input_schema?: { properties?: Record<string, unknown>; required?: string[] }
   }
-  const optional = (buildTools(bigContext()) as T[])
+  const optional = (buildTools(bigContext(), undefined, ALL) as T[])
     .filter((t) => t.strict)
     .reduce((n, t) => {
       const req = t.input_schema?.required ?? []

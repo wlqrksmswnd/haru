@@ -2,6 +2,7 @@ import Anthropic from '@anthropic-ai/sdk'
 import type { AiContext, AiResult, AiSource, AiUsage, ExecIntent, Interpreter } from './types'
 import { HAIKU, SONNET, costOf } from './models'
 import { relevantRules } from '../learn/rules'
+import { bundleIntent, bundlesFor, bundleTools, type Bundle } from './toolBundles'
 
 export const MODEL = HAIKU
 /** web_search_20260209 is not listed for Haiku 5.5; the basic version is. Checked live in Task 5. */
@@ -66,7 +67,12 @@ function tool(
   }
 }
 
-export function buildTools(input: AiContext, model: string = MODEL): Anthropic.Messages.ToolUnion[] {
+/** `bundles`: window/media/web/docker tools for this sentence (toolBundles.bundlesFor). */
+export function buildTools(
+  input: AiContext,
+  model: string = MODEL,
+  bundles: Bundle[] = []
+): Anthropic.Messages.ToolUnion[] {
   const ctx = { apps: [...new Set(input.apps)], projects: [...new Set(input.projects)] }
   // Same text as before when there are no descriptions, so the cached prefix stays valid.
   const described = ctx.projects
@@ -134,6 +140,8 @@ export function buildTools(input: AiContext, model: string = MODEL): Anthropic.M
       tool('showMail', 'Gmail 기본 탭의 안 읽은 메일을 보여 준다.', {}, [])
     )
   }
+  // After the base tools: without bundles the prefix is the same as before
+  tools.push(...bundleTools(bundles))
   tools.push(
     model === SONNET
       ? { type: SONNET_WEB_SEARCH_TOOL, name: 'web_search', max_uses: 2 }
@@ -155,7 +163,8 @@ export function systemPrompt(): string {
     `7) 프로젝트 이름 대신 하는 일로 말하면 설명 목록에서 가장 맞는 것을 고르고 sure를 false로 한다. 맞는 것이 없으면 "${UNKNOWN_REPLY}".`,
     '8) 일정을 넣으라는 말이면 addEvent를 쓴다. 날짜는 메시지 첫 줄의 오늘 날짜를 기준으로 계산한다.',
     '9) 메시지 앞에 "(사용자가 기억해 달라고 한 것)"이 있으면 그 내용과 맞게 고른다(예: 별명, 어떤 프로젝트를 말하는지).',
-    '10) "하루"는 네 이름이지만, 목록에 같은 소리의 프로젝트·앱(예: Haru)이 있으면 "하루 열어줘"·"하루 서버 켜줘"의 하루는 그 이름이다. 영어 이름을 한글로 읽은 말(예: 패스믹스 → Path Mix)도 같은 이름으로 본다.'
+    '10) "하루"는 네 이름이지만, 목록에 같은 소리의 프로젝트·앱(예: Haru)이 있으면 "하루 열어줘"·"하루 서버 켜줘"의 하루는 그 이름이다. 영어 이름을 한글로 읽은 말(예: 패스믹스 → Path Mix)도 같은 이름으로 본다.',
+    '11) 창·앱 끄기·볼륨·미디어·사이트·도커 도구는 말과 관련 있을 때만 주어진다. 그 도구의 app·name에는 사용자가 말한 이름을 그대로 넣는다.'
   ].join('\n')
 }
 
@@ -184,6 +193,8 @@ function spoken(input: Record<string, unknown>): { spokenName?: string } {
 function toIntent(block: Anthropic.Messages.ToolUseBlock, ctx: AiContext): AiResult {
   const input = (block.input ?? {}) as Record<string, unknown>
   const unknown: AiResult = { kind: 'unknown' }
+  const bundled = bundleIntent(block.name, input)
+  if (bundled) return bundled
   switch (block.name) {
     case 'launchApp': {
       const app = input.app
@@ -293,7 +304,7 @@ export function createClaudeInterpreter(make: () => Pick<Anthropic, 'messages'>)
       }
       const model = opts.model ?? MODEL
       const big = model !== MODEL
-      const tools = buildTools(ctx, model)
+      const tools = buildTools(ctx, model, bundlesFor(text))
       // The breakpoint on the system block caches tools + system (they render first). 1h, not 5m:
       // spoken commands are often more than five minutes apart.
       // Sonnet only on escalation, which is rare: a 1h write (2x) would cost more than the call.
