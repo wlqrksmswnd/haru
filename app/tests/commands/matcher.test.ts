@@ -261,3 +261,14 @@ test('clipboard (stage 3.5-2)', () => {
   expect(matchIntent('복사해줘')?.kind).not.toBe('clipboard')
   expect(matchIntent('크롬 켜줘')).toEqual({ kind: 'launchApp', app: '크롬' })
 })
+
+test('docker (stage 3.5-2)', () => {
+  expect(matchIntent('컨테이너 뭐 떠 있어?')).toEqual({ kind: 'docker', op: 'list' })
+  expect(matchIntent('도커 컨테이너 보여줘')).toEqual({ kind: 'docker', op: 'list' })
+  expect(matchIntent('도커 목록')).toEqual({ kind: 'docker', op: 'list' })
+  expect(matchIntent('postgres 컨테이너 켜줘')).toEqual({ kind: 'docker', op: 'start', name: 'postgres' })
+  expect(matchIntent('레디스 컨테이너 꺼줘')).toEqual({ kind: 'docker', op: 'stop', name: '레디스' })
+  expect(matchIntent('도커 postgres 컨테이너 멈춰')).toEqual({ kind: 'docker', op: 'stop', name: 'postgres' })
+  expect(matchIntent('서버 꺼줘')).toEqual({ kind: 'stopServer' })
+  expect(matchIntent('도커 켜줘')).toEqual({ kind: 'launchApp', app: '도커' })
+})

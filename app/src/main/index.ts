@@ -71,6 +71,7 @@ import {
 } from './store/jsonStore'
 import { APP_ALIASES, findShortcut, launchAppTool, listShortcutNames } from './tools/apps'
 import { createWindowTools, toDisplays, type Win } from './tools/windows'
+import { createDockerTools } from './tools/docker'
 import { DevServerManager, realSpawner } from './tools/devServer'
 import { DesktopHost, realHostSpawner } from './tools/desktopHost'
 import { HOST_SCRIPT } from './tools/desktopNative'
@@ -740,6 +741,7 @@ function start(): void {
     showClaude: () => showClaudeTool(exec),
     google: google.tools,
     desktop,
+    docker: createDockerTools(exec, { safeMode: () => config.get().safeMode }),
     clipboard: { read: () => clipboard.readText() },
     askText,
     noAiKey: () => noKey,

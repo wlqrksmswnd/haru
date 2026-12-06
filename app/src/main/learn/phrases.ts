@@ -141,6 +141,7 @@ function valueOf(intent: ExecIntent): { slot: SlotKind; value: string | number }
     case 'volume':
     case 'media':
     case 'openSite':
+    case 'docker':
       return null
     default:
       return intent.project ? { slot: 'project', value: intent.project } : null

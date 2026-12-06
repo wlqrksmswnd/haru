@@ -16,12 +16,13 @@ import { normalizePhrase, type LearnedMatch } from './learn/phrases'
 import { REPEAT_WINDOW_MS, shouldEscalate, type Recent, type RecentOutcome } from './ai/escalate'
 import { SONNET } from './ai/models'
 import { plainText } from './ai/plainText'
-import { NEEDS_CONFIRM, macroKey, stepLabel, type Macro } from './learn/macros'
+import { confirmStepLabel, isConfirmStep, macroKey, stepLabel, type Macro } from './learn/macros'
 import type { AiBudget, AiSpend, HandledBy, HistoryEntry, HistoryResult } from './learn/history'
 import type { Candidate } from './learn/candidates'
 import type { GoogleTools } from './google/tools'
 import type { DesktopTools } from './tools/windows'
 import type { AskText } from './ai/oneShot'
+import type { DockerTools } from './tools/docker'
 import { siteFor } from './commands/sites'
 
 export type HaruState = 'idle' | 'listening' | 'working'
@@ -86,6 +87,8 @@ export type Deps = {
   showClaude: () => Promise<ToolOutcome>
   /** Windows, volume and media keys (stage 3.5-2); without it those commands say they can't. */
   desktop?: DesktopTools
+  /** Docker containers; without it those commands say Docker is not there. */
+  docker?: DockerTools
   /** The copied text ("복사한 거 영어로"); without it those sentences say there is none. */
   clipboard?: { read(): string | Promise<string> }
   /** One short AI call (the clipboard rework); null when it failed or there is no key. */
@@ -246,7 +249,8 @@ const NO_PROJECT = new Set<string>([
   'closeApp',
   'volume',
   'media',
-  'openSite'
+  'openSite',
+  'docker'
 ])
 /** Google commands carry a title and a date: no one-slot phrase template fits them, and the
  * history keeps no sentence for them. */
@@ -259,7 +263,8 @@ const NOT_LEARNED = new Set<string>([
   'volume',
   'media',
   // a search page's address holds what was searched: kept out of the history like a question
-  'openSite'
+  'openSite',
+  'docker'
 ])
 
 const isMiss = (o: ToolOutcome): boolean => 'present' in o && o.miss === true
@@ -909,9 +914,9 @@ export class Orchestrator {
       intents.push(intent)
     }
     keep()
-    const asks = intents.filter((i) => NEEDS_CONFIRM.has(i.kind))
+    const asks = intents.filter(isConfirmStep)
     if (asks.length > 0) {
-      const what = asks.map((i) => (i.kind === 'killPort' ? '포트 끄기' : '일정 저장')).join(', ')
+      const what = [...new Set(asks.map(confirmStepLabel))].join(', ')
       return this.notify(bubble(`확인이 필요한 명령(${what})은 묶을 수 없어요`))
     }
     const prompt: Presentation = {
@@ -1365,6 +1370,11 @@ export class Orchestrator {
         return d.desktop ? d.desktop.volume(intent.op, intent.level) : { present: bubble(NO_DESKTOP) }
       case 'media':
         return d.desktop ? d.desktop.media(intent.op) : { present: bubble(NO_DESKTOP) }
+      case 'docker': {
+        const k = d.docker
+        if (!k) return { present: bubble('Docker가 없거나 꺼져 있어요') }
+        return intent.op === 'list' ? k.list() : intent.op === 'start' ? k.start(intent.name) : k.stop(intent.name)
+      }
       case 'openSite':
         if (!isWebUrl(intent.url)) return { present: bubble('열 수 없는 주소예요') }
         d.openUrl(intent.url)

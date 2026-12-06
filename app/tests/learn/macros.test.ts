@@ -3,7 +3,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { parseMacroDefinition, splitSteps } from '../../src/main/commands/macroParse'
-import { MAX_MACROS, MacroBook, macroKey, stepLabel } from '../../src/main/learn/macros'
+import { MAX_MACROS, MacroBook, isConfirmStep, macroKey, stepLabel } from '../../src/main/learn/macros'
 import { matchIntent } from '../../src/main/commands/matcher'
 import { DEFAULT_MEMORY, JsonStore } from '../../src/main/store/jsonStore'
 
@@ -71,4 +71,11 @@ test('MacroBook: save, find by what is said, list, remove, cap', () => {
   for (let i = 0; i < MAX_MACROS + 2; i++) book.save(`묶음 ${i}번`, [{ kind: 'showMail' }])
   expect(book.list()).toHaveLength(MAX_MACROS)
   expect(book.find('묶음 0번')).toBeNull() // the oldest went
+})
+
+test('isConfirmStep: port kill, event save and container stop cannot be macro steps', () => {
+  expect(isConfirmStep({ kind: 'killPort', port: 3000 })).toBe(true)
+  expect(isConfirmStep({ kind: 'docker', op: 'stop', name: 'x' })).toBe(true)
+  expect(isConfirmStep({ kind: 'docker', op: 'start', name: 'x' })).toBe(false)
+  expect(isConfirmStep({ kind: 'launchApp', app: '크롬' })).toBe(false)
 })

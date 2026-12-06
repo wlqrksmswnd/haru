@@ -66,6 +66,9 @@ export type Intent =
   /** "16 곱하기 5는?": answered on a card, no AI; value null for a division by zero */
   | { kind: 'calc'; expr: string; value: number | null }
   /** "복사한 거 보여줘" / "복사한 거 영어로": the copied text, shown or reworked by the AI once */
+  /** "컨테이너 뭐 떠 있어?", "postgres 컨테이너 켜줘/꺼줘" (stopping asks first in safe mode) */
+  | { kind: 'docker'; op: 'list' }
+  | { kind: 'docker'; op: 'start' | 'stop'; name: string }
   | { kind: 'clipboard'; op: 'show' }
   | { kind: 'clipboard'; op: 'transform'; instruction: string }
 export type CardRow = { label: string; value: string }

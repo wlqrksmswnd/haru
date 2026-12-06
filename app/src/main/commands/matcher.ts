@@ -101,6 +101,19 @@ function matchChoice(t: string): Intent | null {
   return { kind: 'choose', index: n - 1 }
 }
 
+const CONTAINER_DO = /^(?:(?:도커|docker)\s+)?(.+?)\s*컨테이너\s*(?:을|를)?\s*(켜|시작|실행|돌려|꺼|중지|멈춰|정지|종료|내려)/i
+const CONTAINER_LIST = /(?:컨테이너|도커|docker).*(?:뭐|뭘|목록|보여|떠\s*있|돌고\s*있|켜져\s*있|리스트|있어|확인)|^(?:도커|docker)\s*(?:컨테이너)?$/i
+
+/** "postgres 컨테이너 켜줘" → start postgres; "컨테이너 뭐 떠 있어?" → list. */
+function matchDocker(t: string): Intent | null {
+  const m = t.match(CONTAINER_DO)
+  if (m && !/^(?:도커|docker)$/i.test(m[1].trim())) {
+    const op = /켜|시작|실행|돌려/.test(m[2]) ? 'start' : 'stop'
+    return { kind: 'docker', op, name: m[1].trim() }
+  }
+  return CONTAINER_LIST.test(t) ? { kind: 'docker', op: 'list' } : null
+}
+
 /** "기억해" rules: keep, show or forget one. */
 function matchRule(t: string): Intent | null {
   if (SHOW_RULES.test(t)) return { kind: 'showRules' }
@@ -163,6 +176,12 @@ export function matchIntent(text: string, now: Date = new Date()): Intent | null
   if (t.includes('포트')) {
     const port = matchPort(t)
     if (port) return port
+  }
+
+  // Docker, before the server rule: "레디스 컨테이너 꺼줘" (stage 3.5-2)
+  if (/컨테이너|도커|docker/i.test(t)) {
+    const docker = matchDocker(t)
+    if (docker) return docker
   }
 
   // "개발 서버" is the dev server, not a project called 개발 (bench 2026-12-06 ②). A project

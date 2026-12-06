@@ -26,6 +26,8 @@ export const RISK_LABEL: Record<Risk, string> = {
   integrationChange: '연동 바꾸기'
 }
 
+/** docker sub-commands that stop or remove something (stage 3.5-2). */
+const DOCKER_ASK = new Set(['stop', 'kill', 'rm', 'restart', 'rmi'])
 const BLOCK: Record<string, string> = {}
 const ASK: Record<string, string> = {}
 const put = (table: Record<string, string>, reason: string, words: string[]): void =>
@@ -143,6 +145,9 @@ function judgeWords(words: string[], shell: 'ps' | 'cmd'): Verdict {
   if (NET_DELETE.test(words[0])) return { class: 'block', reason: '휴지통을 거치지 않는 지우기' }
   if (name === 'format') {
     return args.some((a) => /^[a-z]:/i.test(a)) ? { class: 'block', reason: '포맷' } : READ
+  }
+  if (name === 'docker' && DOCKER_ASK.has(args[0]?.toLowerCase() ?? '')) {
+    return { class: 'ask', reason: '컨테이너 끄기·지우기' }
   }
   if (name === 'git' && args[0]?.toLowerCase() === 'clean') {
     return { class: 'block', reason: '휴지통을 거치지 않는 지우기' }

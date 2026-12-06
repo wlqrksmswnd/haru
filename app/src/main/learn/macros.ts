@@ -12,7 +12,13 @@ export type Macro = { name: string; steps: ExecIntent[]; at: number }
 
 export const MAX_MACROS = 30
 /** Commands that ask first (a card in the middle of a macro would stall it): never in a macro. */
-export const NEEDS_CONFIRM: ReadonlySet<ExecIntent['kind']> = new Set(['killPort', 'addEvent'])
+export function isConfirmStep(i: ExecIntent): boolean {
+  return i.kind === 'killPort' || i.kind === 'addEvent' || (i.kind === 'docker' && i.op === 'stop')
+}
+/** What a confirm step does, for "확인이 필요한 명령(…)은 묶을 수 없어요". */
+export function confirmStepLabel(i: ExecIntent): string {
+  return i.kind === 'killPort' ? '포트 끄기' : i.kind === 'docker' ? '컨테이너 끄기' : '일정 저장'
+}
 /** Words after the name that only say "do it": "집중 모드 켜줘", "집중 모드를 시작해". */
 const DO_IT = /(?:\s+(?:켜|켜기|시작|시작해|실행|실행해|해|돌려|on))+$/i
 
@@ -68,6 +74,8 @@ export function stepLabel(i: ExecIntent): string {
         : { up: '볼륨 올리기', down: '볼륨 내리기', mute: '음소거', unmute: '음소거 풀기' }[i.op]
     case 'openSite':
       return `${i.label} 열기`
+    case 'docker':
+      return i.op === 'list' ? '컨테이너 보기' : `${i.name} 컨테이너 ${i.op === 'start' ? '켜기' : '끄기'}`
     case 'media':
       return { playPause: '재생/일시정지', next: '다음 곡', previous: '이전 곡' }[i.op]
     case 'arrangeWindows':
