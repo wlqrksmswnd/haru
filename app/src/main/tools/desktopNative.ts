@@ -118,6 +118,10 @@ public static class HaruNative {
     SetForegroundWindow(win);
   }
 
+  public static bool Exists(long hwnd) {
+    return IsWindow(new IntPtr(hwnd));
+  }
+
   public static void Close(long hwnd) {
     if (!PostMessage(Win(hwnd), WM_CLOSE, IntPtr.Zero, IntPtr.Zero)) throw new Exception("close failed");
   }
@@ -188,6 +192,7 @@ while ($true) {
       'move' { [HaruNative]::Move([long]$r.hwnd, [int]$r.x, [int]$r.y, [int]$r.w, [int]$r.h) }
       'show' { [HaruNative]::Show([long]$r.hwnd, [string]$r.state) }
       'close' { [HaruNative]::Close([long]$r.hwnd) }
+      'exists' { $out.exists = [HaruNative]::Exists([long]$r.hwnd) }
       'key' { [HaruNative]::Key([int]$r.vk) }
       'volume' { $out.level = [HaruNative]::GetVolume(); $out.muted = [HaruNative]::GetMute() }
       'setVolume' { [HaruNative]::SetVolume([int]$r.level); $out.level = [HaruNative]::GetVolume() }

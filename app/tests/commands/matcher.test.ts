@@ -313,3 +313,15 @@ test('timers and reminders (stage 3.5-4)', () => {
   expect(matchIntent('2번', now)).toEqual({ kind: 'choose', index: 1 })
   expect(matchIntent('리액트 최신 버전 알려줘', now)).toBeNull()
 })
+
+test('watch (stage 3.5-4)', () => {
+  expect(matchIntent('다운로드 끝나면 알려줘')).toEqual({ kind: 'watch', spec: { kind: 'download' } })
+  expect(matchIntent("'배송 완료' 뜨면 알려줘")).toEqual({ kind: 'watch', spec: { kind: 'text', text: '배송 완료' } })
+  expect(matchIntent('지켜보는 거 보여줘')).toEqual({ kind: 'showWatches' })
+  expect(matchIntent('그만 지켜봐')).toEqual({ kind: 'stopWatch', index: null })
+  expect(matchIntent('2번 지켜보기 그만')).toEqual({ kind: 'stopWatch', index: 2 })
+  // unchanged
+  expect(matchIntent('다운로드 폴더 열어줘')).toEqual({ kind: 'openFolder', folder: 'downloads', name: '다운로드' })
+  expect(matchIntent('빌드해줘')).toEqual({ kind: 'runBuild' })
+  expect(matchIntent('그만')).toEqual({ kind: 'confirm', yes: false })
+})

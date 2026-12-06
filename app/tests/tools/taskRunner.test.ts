@@ -410,3 +410,10 @@ test('a pass does not ask for a summary', () => {
   expect(notes).toHaveLength(1)
   expect(summarize).not.toHaveBeenCalled()
 })
+
+test('busy while a build or test runs (stage 3.5-4 "빌드 끝나면 알려줘")', () => {
+  const { runner } = setup([app], ['app> npm run test'])
+  expect(runner.busy()).toBe(false)
+  runner.run(project, 'test')
+  expect(runner.busy()).toBe(true)
+})

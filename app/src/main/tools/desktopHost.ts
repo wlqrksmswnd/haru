@@ -11,6 +11,8 @@ export type HostRequest =
   | { op: 'move'; hwnd: number; x: number; y: number; w: number; h: number }
   | { op: 'show'; hwnd: number; state: 'max' | 'min' | 'restore' | 'front' }
   | { op: 'close'; hwnd: number }
+  /** Whether the window is still there (a disabled or minimized one counts). */
+  | { op: 'exists'; hwnd: number }
   | { op: 'key'; vk: number }
   | { op: 'volume' }
   | { op: 'setVolume'; level: number }
@@ -20,7 +22,7 @@ export type HostRequest =
   | { op: 'search'; sql: string }
 
 export type HostReply =
-  | { ok: true; level?: number; muted?: boolean; target?: string; rows?: HostRows }
+  | { ok: true; level?: number; muted?: boolean; target?: string; rows?: HostRows; exists?: boolean }
   | { ok: false; error: string }
 
 /** A child with stdin: the dev-server Spawner has none (it only reads output). */

@@ -29,6 +29,7 @@ import { siteFor } from './commands/sites'
 import type { TimerBook, TimerEntry } from './routine/timers'
 import type { Routine, RoutineBook } from './routine/routines'
 import { routineLabel } from './routine/routineParse'
+import type { Target, Watchers } from './watch/watchers'
 
 export type HaruState = 'idle' | 'listening' | 'working'
 export type AliasKind = 'app' | 'project'
@@ -113,6 +114,14 @@ export type Deps = {
   timers?: Pick<TimerBook, 'add' | 'list' | 'cancel' | 'due'>
   /** Routines (stage 3.5-4); without it those sentences say they can't. */
   routines?: Pick<RoutineBook, 'add' | 'list' | 'remove' | 'due'>
+  /** Watching a download, a window or a text (stage 3.5-4); without it those sentences say they can't. */
+  watchers?: Pick<Watchers, 'add' | 'list' | 'stop' | 'act'>
+  /** The window last in front (not Haru's own), for "이 창 닫히면 알려줘". */
+  watchTarget?: () => Target | null
+  /** Whether a build or test Haru started is running (its result is shown when it ends). */
+  tasksRunning?: () => boolean
+  /** Whether the Claude Code notices are on. */
+  claudeNotifyOn?: () => boolean
   present: (p: Presentation) => void
   setState: (s: HaruState) => void
   now?: () => number
@@ -256,6 +265,7 @@ const NO_TIMERS = '알림을 맞출 수 없어요'
 const MISSED_MAX_MS = 24 * 3_600_000
 /** Shown this much late (Haru was off or asleep), a reminder is "missed". */
 const LATE_MS = 60_000
+const NO_WATCH = '지켜보기를 쓸 수 없어요'
 const NOT_CONNECTED = "Google에 연결되지 않았어요. 트레이에서 'Google 연결'을 눌러 주세요"
 /** Commands that do not run on a project. */
 const NO_PROJECT = new Set<string>([
@@ -278,7 +288,10 @@ const NO_PROJECT = new Set<string>([
   'setReminder',
   'showTimers',
   'cancelTimer',
-  'laterCommand'
+  'laterCommand',
+  'watch',
+  'showWatches',
+  'stopWatch'
 ])
 /** Google commands carry a title and a date: no one-slot phrase template fits them, and the
  * history keeps no sentence for them. */
@@ -300,7 +313,11 @@ const NOT_LEARNED = new Set<string>([
   'setReminder',
   'showTimers',
   'cancelTimer',
-  'laterCommand'
+  'laterCommand',
+  // a watched text may say what is awaited
+  'watch',
+  'showWatches',
+  'stopWatch'
 ])
 
 /** A miss of these says what was looked for: other commands as candidates would only hide it. */
@@ -608,6 +625,7 @@ export class Orchestrator {
       return this.guarded(async () => this.show(await this.deps.showClaude()))
     if (id.startsWith('open:')) return this.openSource(Number(id.slice(5)))
     if (id.startsWith('google:')) return this.googleAction(Number(id.slice(7)))
+    if (id.startsWith('watch:')) return void this.safely(() => this.deps.watchers?.act(Number(id.slice(6))))
     if (id === 'forget') return this.forgetLast('hotkey')
     if (id.startsWith('reveal:')) return this.revealPick(Number(id.slice(7)))
     if (id.startsWith('pick:')) await this.choose(Number(id.slice(5)))
@@ -1283,6 +1301,45 @@ export class Orchestrator {
     }
   }
 
+  /** Watching (stage 3.5-4): a download, a window, a text; a build or Claude Code is told apart. */
+  private async watch(intent: Extract<ExecIntent, { kind: 'watch' | 'showWatches' | 'stopWatch' }>): Promise<ToolOutcome> {
+    const say = (text: string, ok?: true): ToolOutcome => ({ present: bubble(text), ...(ok ? { ok } : {}) })
+    const w = this.deps.watchers
+    if (intent.kind === 'watch') {
+      const s = intent.spec
+      if (s.kind === 'build') {
+        return this.deps.tasksRunning?.()
+          ? say('끝나면 알려 드릴게요', true)
+          : say("하루가 돌린 빌드·테스트만 알 수 있어요. 터미널에 뜨는 글로 볼까요? 예: '완료 뜨면 알려줘'")
+      }
+      if (s.kind === 'claude') {
+        return this.deps.claudeNotifyOn?.()
+          ? say('끝나면 알려 드릴게요', true)
+          : say("Claude Code 알림이 꺼져 있어요. 트레이에서 'Claude Code 알림'을 켜 주세요")
+      }
+      if (s.kind === 'codex') return say('Codex는 아직 못 봐요')
+      if (!w) return say(NO_WATCH)
+      const target = s.kind === 'download' ? null : (this.safely(() => this.deps.watchTarget?.() ?? null) ?? null)
+      if (s.kind !== 'download' && !target) return say('어느 창인지 모르겠어요. 그 창을 앞에 두고 다시 말해 주세요')
+      return say(await w.add(s, target))
+    }
+    if (!w) return say(NO_WATCH)
+    if (intent.kind === 'showWatches') {
+      const list = w.list()
+      if (list.length === 0) return say('지켜보는 게 없어요')
+      return {
+        present: {
+          kind: 'card',
+          title: `지켜보는 것 ${list.length}개`,
+          rows: list.map((x, i) => ({ label: `${i + 1}번`, value: `${x.label} · ${spanText(this.now() - x.since)}째` }))
+        }
+      }
+    }
+    const n = w.stop(intent.index)
+    if (n === 0) return say(intent.index === null ? '지켜보는 게 없어요' : `${intent.index}번은 지켜보고 있지 않아요`)
+    return say(`${n}개 그만 볼게요`)
+  }
+
   /** "10:10", or "12/8 09:00" when not today. */
   private clock(at: number): string {
     const d = new Date(at)
@@ -1625,6 +1682,10 @@ export class Orchestrator {
       case 'cancelTimer':
       case 'laterCommand':
         return this.timer(intent)
+      case 'watch':
+      case 'showWatches':
+      case 'stopWatch':
+        return this.watch(intent)
       case 'openSite':
         if (!isWebUrl(intent.url)) return { present: bubble('열 수 없는 주소예요') }
         d.openUrl(intent.url)

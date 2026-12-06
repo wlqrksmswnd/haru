@@ -1,3 +1,4 @@
+import type { WatchSpec } from '../watch/watchParse'
 import type { NewEvent } from '../google/calendar'
 import type { FileQuery } from '../tools/fileSearch'
 import type { KnownFolder } from './fileParse'
@@ -86,6 +87,11 @@ export type Intent =
   | { kind: 'cancelTimer'; index: number | null }
   /** "10분 뒤에 서버 켜줘": a command for later, which Haru does not run (now or later). */
   | { kind: 'laterCommand' }
+  /** "다운로드 끝나면 알려줘", "'배송 완료' 뜨면 알려줘" (stage 3.5-4): watched without the AI. */
+  | { kind: 'watch'; spec: WatchSpec }
+  | { kind: 'showWatches' }
+  /** null: all; a number: the Nth. */
+  | { kind: 'stopWatch'; index: number | null }
   /** "평일 8시마다 일정 요약해줘": days 0 (Sunday)…6, time HH:MM, step sentences. */
   | { kind: 'defineRoutine'; days: number[]; time: string; steps: string[] }
   | { kind: 'showRoutines' }
@@ -109,6 +115,8 @@ export type ActionId =
   | `reveal:${number}`
   /** A Google notice or card button: what it does is kept in google/notices.ts under this number. */
   | `google:${number}`
+  /** A watch notice (a finished download): what it reveals is kept in watch/watchers.ts. */
+  | `watch:${number}`
 export const pickId = (i: number): ActionId => `pick:${i}`
 export function isActionId(v: unknown): v is ActionId {
   return (
@@ -117,7 +125,7 @@ export function isActionId(v: unknown): v is ActionId {
     v === 'copy' ||
     v === 'showClaude' ||
     v === 'forget' ||
-    (typeof v === 'string' && (/^pick:\d{1,2}$/.test(v) || /^open:\d$/.test(v) || /^reveal:\d$/.test(v) || /^google:\d{1,6}$/.test(v)))
+    (typeof v === 'string' && (/^pick:\d{1,2}$/.test(v) || /^open:\d$/.test(v) || /^reveal:\d$/.test(v) || /^google:\d{1,6}$/.test(v) || /^watch:\d{1,6}$/.test(v)))
   )
 }
 export type Presentation =

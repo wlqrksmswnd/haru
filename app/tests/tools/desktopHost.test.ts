@@ -117,6 +117,16 @@ describe('DesktopHost', () => {
     await expect(r).resolves.toEqual({ ok: true, rows })
   })
 
+  it('asks whether a window still exists (stage 3.5-4 watching)', async () => {
+    const f = fakeSpawner()
+    const host = new DesktopHost(f.spawn, { scriptPath: 'h.ps1' })
+    const r = host.request({ op: 'exists', hwnd: 7 })
+    expect(f.children[0].written).toEqual(['{"id":1,"op":"exists","hwnd":7}'])
+    f.children[0].emit(JSON.stringify({ id: 1, ok: true, exists: false }))
+    await expect(r).resolves.toEqual({ ok: true, exists: false })
+    expect(HOST_SCRIPT).toContain("'exists' { $out.exists = [HaruNative]::Exists([long]$r.hwnd) }")
+  })
+
   // Hand check: a JS string turned the script's '\' into ', so paths lost every backslash.
   it('the helper script maps search URLs to Windows paths with backslashes, in ASCII only', () => {
     expect(HOST_SCRIPT).toContain("-replace '/', [string][char]92")

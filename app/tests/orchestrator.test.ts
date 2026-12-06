@@ -2773,3 +2773,72 @@ describe('routines (stage 3.5-4)', () => {
     expect(presented.at(-1)).toEqual(bubble('3번 루틴은 없어요'))
   })
 })
+
+describe('watching (stage 3.5-4)', () => {
+  function watchSetup(over: Partial<Deps> = {}) {
+    const add = vi.fn(async () => '다운로드가 끝나면 알려 드릴게요')
+    const watchers = { add, list: vi.fn(() => [] as { label: string; since: number }[]), stop: vi.fn(() => 0), act: vi.fn() }
+    const interpret = vi.fn()
+    const s = setup({
+      match: (t) => matchIntentReal(t),
+      watchers,
+      watchTarget: () => ({ hwnd: 5, title: '쿠팡 - Chrome', pid: 9 }),
+      ai: { interpreter: { interpret }, context: async () => ({ apps: [], projects: [] }) },
+      ...over
+    })
+    return { ...s, watchers, add, interpret }
+  }
+
+  test('a download: the watcher says what it will do; no AI', async () => {
+    const { orch, presented, add, interpret } = watchSetup()
+    await orch.handleTranscript('다운로드 끝나면 알려줘')
+    expect(add).toHaveBeenCalledWith({ kind: 'download' }, null)
+    expect(presented).toEqual([bubble('다운로드가 끝나면 알려 드릴게요')])
+    expect(interpret).not.toHaveBeenCalled()
+  })
+
+  test('a window watch gets the window in front; none known says so', async () => {
+    const { orch, add } = watchSetup()
+    await orch.handleTranscript('이 창 닫히면 알려줘')
+    expect(add).toHaveBeenCalledWith({ kind: 'windowClosed', reason: 'window' }, { hwnd: 5, title: '쿠팡 - Chrome', pid: 9 })
+    const none = watchSetup({ watchTarget: () => null })
+    await none.orch.handleTranscript('이 창 닫히면 알려줘')
+    expect(none.add).not.toHaveBeenCalled()
+    expect(none.presented).toEqual([bubble('어느 창인지 모르겠어요. 그 창을 앞에 두고 다시 말해 주세요')])
+  })
+
+  test('build, Claude Code and Codex', async () => {
+    const running = watchSetup({ tasksRunning: () => true })
+    await running.orch.handleTranscript('빌드 끝나면 알려줘')
+    expect(running.presented).toEqual([bubble('끝나면 알려 드릴게요')])
+    const idle = watchSetup({ tasksRunning: () => false })
+    await idle.orch.handleTranscript('빌드 끝나면 알려줘')
+    expect(idle.presented).toEqual([
+      bubble("하루가 돌린 빌드·테스트만 알 수 있어요. 터미널에 뜨는 글로 볼까요? 예: '완료 뜨면 알려줘'")
+    ])
+    const on = watchSetup({ claudeNotifyOn: () => true })
+    await on.orch.handleTranscript('클로드 끝나면 알려줘')
+    expect(on.presented).toEqual([bubble('끝나면 알려 드릴게요')])
+    const off = watchSetup({ claudeNotifyOn: () => false })
+    await off.orch.handleTranscript('클로드 끝나면 알려줘')
+    expect(off.presented).toEqual([bubble("Claude Code 알림이 꺼져 있어요. 트레이에서 'Claude Code 알림'을 켜 주세요")])
+    const codex = watchSetup()
+    await codex.orch.handleTranscript('코덱스 끝나면 알려줘')
+    expect(codex.presented).toEqual([bubble('Codex는 아직 못 봐요')])
+  })
+
+  test('list and stop; a watch notice click reveals', async () => {
+    const { orch, presented, watchers } = watchSetup({ now: () => 600_000 })
+    await orch.handleTranscript('지켜보는 거 보여줘')
+    expect(presented.at(-1)).toEqual(bubble('지켜보는 게 없어요'))
+    watchers.list.mockReturnValue([{ label: '다운로드', since: 0 }])
+    await orch.handleTranscript('지켜보는 거 보여줘')
+    expect(presented.at(-1)).toMatchObject({ kind: 'card', title: '지켜보는 것 1개', rows: [{ label: '1번', value: '다운로드 · 10분째' }] })
+    watchers.stop.mockReturnValue(1)
+    await orch.handleTranscript('그만 지켜봐')
+    expect(watchers.stop).toHaveBeenCalledWith(null)
+    expect(presented.at(-1)).toEqual(bubble('1개 그만 볼게요'))
+    await orch.handleAction('watch:3')
+    expect(watchers.act).toHaveBeenCalledWith(3)
+  })
+})

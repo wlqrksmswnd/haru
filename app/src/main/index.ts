@@ -55,6 +55,7 @@ import { MacroBook } from './learn/macros'
 import { Orchestrator, type HaruState } from './orchestrator'
 import { TimerBook } from './routine/timers'
 import { Scheduler } from './routine/scheduler'
+import { Watchers, type Target } from './watch/watchers'
 import { RoutineBook } from './routine/routines'
 import type { Look } from './overlay'
 import { createOverlayWindow, initialLayout, OverlayMover } from './overlayWindow'
@@ -161,6 +162,8 @@ const listenLoopback: Listen = (handler) =>
 const SHORTCUT_NAMES_TTL_MS = 60_000
 /** The desktop helper starts this long after the voice is ready (both load at start-up). */
 const HOST_START_DELAY_MS = 5_000
+/** Watched things are checked this often. */
+const WATCH_TICK_MS = 5_000
 /** Open windows, front first, for the window tools (get-windows, no PowerShell). */
 async function listWindows(): Promise<Win[]> {
   const { openWindows } = await import('get-windows')
@@ -519,6 +522,8 @@ function start(): void {
   })
   /** The program in front at the last sample, for "이것도 게임이야". */
   let lastFront: FrontProgram | null = null
+  /** The last window in front that is not Haru's own: what "이 창" means. */
+  let lastTarget: Target | null = null
   const gameSeen = (p: FrontProgram | null): GameSeen | null => {
     if (!p) return null
     // get-windows gives screen pixels; Electron's displays are in DIP (scaled monitors).
@@ -604,6 +609,27 @@ function start(): void {
     },
     Date.now
   )
+  // Watching a download or a window (stage 3.5-4): in memory only, checked without the AI
+  let lastWatchTick = 0
+  const watchers = new Watchers({
+    now: Date.now,
+    listDownloads: async () => {
+      try {
+        return await fs.promises.readdir(app.getPath('downloads'))
+      } catch {
+        return []
+      }
+    },
+    // IsWindow through the helper: get-windows leaves out a window a modal dialog disabled
+    windowExists: async (hwnd) => {
+      const r = await desktopHost?.request({ op: 'exists', hwnd })
+      if (r?.ok && typeof r.exists === 'boolean') return r.exists
+      return (await listWindows()).some((w) => w.hwnd === hwnd)
+    },
+    readText: async () => 'unavailable',
+    notify: (p) => (orchestrator ? orchestrator.notifyWhenFree(p, { priority: true }) : present(p)),
+    reveal: (file) => shell.showItemInFolder(path.join(app.getPath('downloads'), file))
+  })
   const routineBook = new RoutineBook(
     {
       get: () => memory.get().routines ?? [],
@@ -662,6 +688,8 @@ function start(): void {
       .then((fw) => {
         recent.sample(fw.info, Date.now())
         lastFront = fw.program
+        const p = fw.program
+        if (p && p.pid !== process.pid) lastTarget = { hwnd: p.hwnd, title: p.title, pid: p.pid }
         applyGame(gameMode.sample(gameSeen(fw.program), isAlive))
       })
       .catch((e) => console.error('[haru] front window sample failed:', e))
@@ -822,6 +850,10 @@ function start(): void {
     },
     timers: timerBook,
     routines: routineBook,
+    watchers,
+    watchTarget: () => lastTarget,
+    tasksRunning: () => taskRunner.busy(),
+    claudeNotifyOn: () => trayItems.claudeNotifyEnabled(),
     present,
     setState
   })
@@ -832,7 +864,16 @@ function start(): void {
       const h = setInterval(fn, ms)
       return () => clearInterval(h)
     },
-    tasks: [() => orch.checkTimers(), () => void orch.checkRoutines().catch((e) => console.error('[haru] routine', e))]
+    tasks: [
+      () => orch.checkTimers(),
+      () => void orch.checkRoutines().catch((e) => console.error('[haru] routine', e)),
+      () => {
+        // every 5 seconds; with nothing watched tick() does nothing
+        if (Date.now() - lastWatchTick < WATCH_TICK_MS) return
+        lastWatchTick = Date.now()
+        void watchers.tick()
+      }
+    ]
   })
   scheduler.start()
   google.start()

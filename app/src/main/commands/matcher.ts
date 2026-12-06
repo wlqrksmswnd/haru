@@ -10,6 +10,7 @@ import { parseSite } from './sites'
 import { parseCalc } from './calc'
 import { parseLaterCommand, parseReminder } from '../routine/timeParse'
 import { isRecentFiles, parseFind, parseOpenFolder } from './fileParse'
+import { parseWatch } from '../watch/watchParse'
 
 // "음": Whisper often writes a short "응" that way (PC test 2026-12-05)
 const YES = /^(응|음|어|네|예|넵|그래|좋아|맞아|웅)(\s*(그래|좋아|해|해줘))?$/
@@ -17,6 +18,9 @@ const YES = /^(응|음|어|네|예|넵|그래|좋아|맞아|웅)(\s*(그래|좋�
 const SHOW_TIMERS = /^(타이머|알림|알람|리마인더)\s*(목록)?\s*(뭐|있|보여|확인|알려)/
 /** "타이머 취소해줘", "2번 알림 취소해줘". */
 const CANCEL_TIMER = /^(?:(\S+?)\s*번\s*)?(타이머|알림|알람|리마인더)\s*(을|를)?\s*(취소|지워|없애|삭제)/
+/** "지켜보는 거 보여줘", "그만 지켜봐", "2번 지켜보기 그만" (stage 3.5-4). */
+const SHOW_WATCHES = /^(지금\s*)?지켜\s*보는\s*(거|것|게)\s*(뭐|있|보여|확인|알려)/
+const STOP_WATCH = /^(?:(\S+?)\s*번\s*)?(?:(?:그만|이제)\s*지켜\s*봐|지켜\s*보(?:기|는\s*거)?\s*(?:을|를)?\s*(?:그만|멈춰|취소|꺼))/
 /** "루틴 보여줘", "1번 루틴 지워줘" (stage 3.5-4). */
 const SHOW_ROUTINES = /^루틴\s*(목록)?\s*(뭐|있|보여|확인|알려)/
 const FORGET_ROUTINE = /^(\S+?)\s*번\s*루틴\s*(을|를)?\s*(지워|삭제|없애|취소|그만)/
@@ -187,6 +191,13 @@ export function matchIntent(text: string, now: Date = new Date()): Intent | null
     return { kind: 'cancelTimer', index: n !== null && n > 0 ? n : null }
   }
 
+  if (SHOW_WATCHES.test(t)) return { kind: 'showWatches' }
+  const stopWatch = t.match(STOP_WATCH)
+  if (stopWatch) {
+    const n = stopWatch[1] ? parseKoreanNumber(stopWatch[1]) : null
+    return { kind: 'stopWatch', index: n !== null && n > 0 ? n : null }
+  }
+
   const choice = matchChoice(t)
   if (choice) return choice
 
@@ -206,6 +217,8 @@ export function matchIntent(text: string, now: Date = new Date()): Intent | null
       ? { kind: 'setReminder', at: 0, label: '', tooFar: true }
       : { kind: 'setReminder', at: reminder.at, label: reminder.label }
   if (parseLaterCommand(t)) return { kind: 'laterCommand' }
+  const watch = parseWatch(t)
+  if (watch) return { kind: 'watch', spec: watch }
 
   if (t.includes('포트')) {
     const port = matchPort(t)

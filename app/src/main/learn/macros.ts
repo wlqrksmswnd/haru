@@ -88,6 +88,12 @@ export function stepLabel(i: ExecIntent): string {
       return '알림 취소'
     case 'laterCommand':
       return '나중에 할 명령'
+    case 'watch':
+      return '지켜보기'
+    case 'showWatches':
+      return '지켜보는 것 보기'
+    case 'stopWatch':
+      return '지켜보기 그만'
     case 'docker':
       return i.op === 'list' ? '컨테이너 보기' : `${i.name} 컨테이너 ${i.op === 'start' ? '켜기' : '끄기'}`
     case 'media':
