@@ -48,14 +48,17 @@ export function routeTranscript(
   if (!heard) {
     // Without a wake word in the transcript this may be a false wake on video/TV speech, so
     // only a real command goes through: no "모르는 명령" bubble, and never a yes/no or
-    // "2번" answer to a card that happens to be open, nor "잘못 알아들었어" / "얼마나 배웠어".
+    // "2번" answer to a card that happens to be open, nor "잘못 알아들었어" / "얼마나 배웠어",
+    // nor "이거 게임이야" / "게임 모드 켜줘" (a video saying it would mark the browser a game).
     const intent = matchIntent(text)
     const isAnswer =
       !intent ||
       intent.kind === 'confirm' ||
       intent.kind === 'choose' ||
       intent.kind === 'misheard' ||
-      intent.kind === 'learningStats'
+      intent.kind === 'learningStats' ||
+      intent.kind === 'markGame' ||
+      intent.kind === 'gameMode'
     if (isAnswer && !(intent === null && learned(text))) {
       return { kind: 'ignore', reason: 'no wake word, not a command' }
     }

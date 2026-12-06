@@ -139,3 +139,9 @@ test('wake without wake word: a learned phrase gets no AI at all', () => {
     ai: false
   })
 })
+
+test('wake without wake word: game phrases are ignored (a video must not mark the browser a game)', () => {
+  expect(routeTranscript('이거 게임이야', 'wake')).toMatchObject({ kind: 'ignore' })
+  expect(routeTranscript('게임 모드 켜줘', 'wake')).toMatchObject({ kind: 'ignore' })
+  expect(routeTranscript('하루야 이것도 게임이야', 'wake')).toMatchObject({ kind: 'handle', text: '이것도 게임이야' })
+})

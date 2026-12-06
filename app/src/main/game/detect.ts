@@ -51,8 +51,21 @@ export function exeName(p: string): string {
   return base.replace(/\.exe$/i, '').toLowerCase()
 }
 
+/** Pixels a full-screen window may be off from its monitor (rounding of scaled displays). */
+const EDGE_PX = 2
+
+/**
+ * The window sits exactly on its monitor. A maximized window does not: Windows reports its
+ * invisible resize frame (about 8px outside every edge), so overshooting does not count.
+ */
 function coversDisplay(b: Box, d: Box): boolean {
-  return b.x <= d.x && b.y <= d.y && b.x + b.width >= d.x + d.width && b.y + b.height >= d.y + d.height
+  const near = (a: number, c: number): boolean => Math.abs(a - c) <= EDGE_PX
+  return (
+    near(b.x, d.x) &&
+    near(b.y, d.y) &&
+    near(b.x + b.width, d.x + d.width) &&
+    near(b.y + b.height, d.y + d.height)
+  )
 }
 
 export function isGame(w: WindowInfo | null, lists: GameLists): boolean {

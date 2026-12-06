@@ -51,7 +51,8 @@ function reportPanels(): void {
   window.haru.panels(open)
 }
 
-function clear(): void {
+/** `report: false` when a new panel replaces this one at once (a hidden Haru must not hide). */
+function clear(report = true): void {
   window.clearTimeout(hideTimer)
   bubble.hidden = true
   bubble.onclick = null
@@ -63,7 +64,7 @@ function clear(): void {
   logPanel.hidden = true
   logBody.replaceChildren()
   syncInteractive()
-  reportPanels()
+  if (report) reportPanels()
 }
 
 function el<K extends keyof HTMLElementTagNameMap>(
@@ -99,12 +100,12 @@ function showCard(p: Extract<Presentation, { kind: 'card' }>): void {
     })
     card.append(actions)
     // Answer cards: a click outside the buttons closes them (buttons stop propagation).
-    if (p.dismiss) card.onclick = clear
+    if (p.dismiss) card.onclick = () => clear()
     // The main process stops accepting an answer after the same time, so the card goes too.
-    hideTimer = window.setTimeout(clear, CONFIRM_TTL_MS)
+    hideTimer = window.setTimeout(() => clear(), CONFIRM_TTL_MS)
   } else {
-    card.onclick = clear
-    hideTimer = window.setTimeout(clear, p.holdMs ?? CARD_MS)
+    card.onclick = () => clear()
+    hideTimer = window.setTimeout(() => clear(), p.holdMs ?? CARD_MS)
   }
   card.hidden = false
   card.scrollTop = 0
@@ -134,7 +135,7 @@ function showLog(p: Extract<Presentation, { kind: 'log' }>): void {
   logBody.replaceChildren(...p.lines.map(logLineEl))
   logPanel.hidden = false
   logBody.scrollTop = logBody.scrollHeight // newest at the bottom, like a terminal
-  hideTimer = window.setTimeout(clear, LOG_MS)
+  hideTimer = window.setTimeout(() => clear(), LOG_MS)
 }
 
 // Reading a log takes a while: hovering keeps it open, leaving restarts the countdown.
@@ -144,12 +145,12 @@ logPanel.addEventListener('mouseenter', () => {
 logPanel.addEventListener('mouseleave', () => {
   if (logPanel.hidden) return
   window.clearTimeout(hideTimer)
-  hideTimer = window.setTimeout(clear, LOG_MS)
+  hideTimer = window.setTimeout(() => clear(), LOG_MS)
 })
-logClose.addEventListener('click', clear)
+logClose.addEventListener('click', () => clear())
 
 window.haru.onPresent((p) => {
-  clear()
+  clear(false)
   if (p.kind === 'log') {
     showLog(p)
   } else if (p.kind === 'bubble') {
@@ -164,7 +165,7 @@ window.haru.onPresent((p) => {
         clear()
       }
     }
-    hideTimer = window.setTimeout(clear, p.holdMs ?? BUBBLE_MS)
+    hideTimer = window.setTimeout(() => clear(), p.holdMs ?? BUBBLE_MS)
     syncInteractive()
   } else {
     showCard(p)

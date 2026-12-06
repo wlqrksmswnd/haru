@@ -39,7 +39,9 @@ test('Game Bar list (path, any case)', () => {
 test('full screen counts unless it is a work app or Haru', () => {
   const full = { bounds: { ...display } }
   expect(isGame(win(full), lists())).toBe(true)
-  expect(isGame(win({ ...full, bounds: { x: -8, y: -8, width: 1936, height: 1096 } }), lists())).toBe(true)
+  expect(isGame(win({ ...full, bounds: { x: 1, y: 0, width: 1919, height: 1081 } }), lists())).toBe(true)
+  // A maximized window reports its invisible 8px frame: not full screen (Discord, Steam client…)
+  expect(isGame(win({ ...full, bounds: { x: -8, y: -8, width: 1936, height: 1096 } }), lists())).toBe(false)
   expect(isGame(win({ ...full, path: 'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe' }), lists())).toBe(false)
   expect(isGame(win({ ...full, path: 'C:\\Users\\me\\AppData\\Local\\Programs\\Microsoft VS Code\\Code.exe' }), lists())).toBe(false)
   expect(isGame(win({ ...full, path: 'C:\\Program Files\\Haru\\Haru.exe' }), lists())).toBe(false)

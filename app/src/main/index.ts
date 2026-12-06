@@ -662,7 +662,14 @@ function start(): void {
     openUrl: openWebUrl,
     showClaude: () => showClaudeTool(exec),
     google: google.tools,
-    games: { mark: markGame, mode: (on) => menuActions.gameMode(on) },
+    games: {
+      mark: markGame,
+      mode: (on) => {
+        const change = gameMode.manual(on)
+        if (change === null) notify(bubble(on ? '이미 게임 모드예요' : '게임 모드가 아니에요'))
+        else applyGame(change)
+      }
+    },
     present,
     setState
   })
