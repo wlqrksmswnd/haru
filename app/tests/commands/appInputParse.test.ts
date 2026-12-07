@@ -15,7 +15,7 @@ test.each([
   expect(parseTypeText(said)).toBe(text)
 })
 
-test.each(['편지 써줘', '코드 써줘', '일기 써', '크롬 켜줘', '메모 찾아줘', '답장 왔어?', '답장 왔어', '답장', '라고 써줘'])(
+test.each(['편지 써줘', '코드 써줘', '일기 써', '크롬 켜줘', '메모 찾아줘', '답장 왔어?', '답장 왔어', '답장', '답장 보내줘', '답장 써줘', '답장해줘', '답장 해줘', '답장 확인해줘', '답장이 왔어', '답장 왔어?', '답장은 나중에', '답장을 써줘', '답장 좀 써줘', '하루야 답장 보내줘', '라고 써줘'])(
   'parseTypeText %s → null (nothing to type)',
   (said) => {
     expect(parseTypeText(said)).toBeNull()

@@ -3,7 +3,10 @@
  * "좋아라고 써줘", "여기에 고마워 써줘". A sentence with nothing to type ("편지 써줘") says null.
  */
 
-const REPLY = /^답장\s*[:：]?\s*(.+)$/
+/** "답장" must stand alone: "답장해줘", "답장이 왔어", "답장을 써줘" talk about a reply, they hold none. */
+const REPLY = /^답장(?:\s*[:：]\s*|\s+)(.+)$/
+/** "답장 보내줘", "답장 좀 써줘", "답장 확인해줘": a request about the reply, not its text */
+const REQUEST_ONLY = /^(?:좀\s*)?(?:보내|써|해|확인해|적어|입력해|쳐|보내봐|해봐)(?:\s*(?:줘|주세요|줄래|줄래요))?$/
 /** "○○라고 써줘/적어줘/입력해줘", "여기에 ○○ 써줘" */
 const WRITE_VERB = '(?:써|적어|입력해|쳐)(?:\\s*(?:줘|주세요|줄래|줄래요|봐))?'
 const QUOTED_WRITE = new RegExp(`^(?:여기에?\\s*)?(.+?)\\s*라고\\s*${WRITE_VERB}$`)
@@ -27,7 +30,7 @@ export function parseTypeText(t: string): string | null {
   let body: string | undefined
   const reply = s.match(REPLY)
   if (reply) {
-    if (/[?？]$/.test(reply[1]) || REPLY_QUESTION.test(reply[1])) return null
+    if (/[?？]$/.test(reply[1]) || REPLY_QUESTION.test(reply[1]) || REQUEST_ONLY.test(reply[1].trim())) return null
     body = reply[1]
   } else {
     const quoted = s.match(QUOTED_WRITE)
