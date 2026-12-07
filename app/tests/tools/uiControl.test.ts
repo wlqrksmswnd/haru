@@ -207,26 +207,44 @@ describe('pressFor', () => {
     expect(d.bringFront).not.toHaveBeenCalled()
   })
 
-  it('컨트롤이 0개이면 앞으로 가져와 한 번 더 보고 되돌린다', async () => {
-    const lists = [[], [c('Enable shuffle', 'off')]]
+  it('첫 목록에 창 테두리 버튼만 있으면 한 번 더 본다(Chromium은 첫 질문에 페이지를 안 보인다)', async () => {
+    // seen in the dev app: a fresh Edge window answered with 최소화·최대화·닫기, the next list held the page
+    const lists = [[c('최소화'), c('최대화'), c('닫기')], [c('최소화'), c('최대화'), c('닫기'), c('셔플', 'off')]]
+    const d = setup([], { list: vi.fn(async () => lists.shift() ?? []), front: vi.fn(async () => other) })
+    const r = await pressFor(d, { kind: 'pressControl', app: '시험 페이지', control: '셔플', action: 'on' })
+    expect(d.list).toHaveBeenCalledTimes(2)
+    expect(d.pick).not.toHaveBeenCalled() // no AI guess among the frame buttons
+    expect(d.bringFront).not.toHaveBeenCalled() // found without bringing the window forward
+    expect(d.press).toHaveBeenCalledWith(10, '셔플', 'on')
+    expect('present' in r && r.ok).toBe(true)
+  })
+
+  it('두 번 봐도 없으면 앞으로 가져와 한 번 더 보고 되돌린다', async () => {
+    const lists = [[c('닫기')], [c('닫기')], [c('닫기'), c('Enable shuffle', 'off')]]
     const fronts = [other, other, win()]
     const d = setup([], {
       list: vi.fn(async () => lists.shift() ?? []),
       front: vi.fn(async () => fronts.shift() ?? null)
     })
     const r = await pressFor(d, { kind: 'pressControl', app: '스포티파이', control: '셔플', action: 'on' })
-    expect(d.list).toHaveBeenCalledTimes(2)
+    expect(d.list).toHaveBeenCalledTimes(3)
     expect(d.bringFront).toHaveBeenNthCalledWith(1, 10)
-    expect(d.bringFront).toHaveBeenNthCalledWith(2, 77) // right after the second listing
+    expect(d.bringFront).toHaveBeenNthCalledWith(2, 77) // right after the third listing
     expect(d.press).toHaveBeenCalledWith(10, 'Enable shuffle', 'on')
     expect(d.bringFront).toHaveBeenCalledTimes(3) // and once more after the press moved the focus
     expect('present' in r && r.ok).toBe(true)
   })
 
-  it('앱 이름이 없으면 컨트롤 0개여도 창을 앞으로 가져오지 않는다', async () => {
+  it('첫 목록에 있으면 다시 보지 않는다', async () => {
+    const d = setup([c('셔플', 'off')])
+    await pressFor(d, { kind: 'pressControl', app: '스포티파이', control: '셔플', action: 'on' })
+    expect(d.list).toHaveBeenCalledTimes(1)
+  })
+
+  it('앱 이름이 없으면 못 찾아도 창을 앞으로 가져오지 않는다(다시 보기만)', async () => {
     const d = setup([])
     await pressFor(d, { kind: 'pressControl', app: null, control: '셔플', action: 'on' })
-    expect(d.list).toHaveBeenCalledTimes(1)
+    expect(d.list).toHaveBeenCalledTimes(2)
     expect(d.bringFront).not.toHaveBeenCalled()
   })
 })

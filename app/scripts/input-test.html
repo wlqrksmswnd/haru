@@ -2,14 +2,15 @@
 <!--
   Test page for stage 3.5-7 (typing and pressing buttons in apps). Open it only in an Edge with
   its own profile:  msedge --user-data-dir=<new temp dir> --no-first-run --app=file:///.../input-test.html
-  The title mirrors the state so the helper's `front` can read it:
-    HARU-TEST-PAGE|<focused>|<text box value>|shuffle=<on|off>|next=<clicks>|send=<clicks>|enter=<n>
+  The title mirrors the state so the helper's `front` can read it ("시험 페이지" lets
+  "시험 페이지에서 셔플 켜" find this window by its title):
+    HARU-TEST-PAGE 시험 페이지|<focused>|<text box value>|shuffle=<on|off>|next=<clicks>|send=<clicks>|enter=<n>
   Ctrl+F focuses the text box, Ctrl+K the password box, Esc the shuffle button (the chord keys).
 -->
 <html lang="ko">
   <head>
     <meta charset="utf-8" />
-    <title>HARU-TEST-PAGE</title>
+    <title>HARU-TEST-PAGE 시험 페이지</title>
     <style>
       body { font: 16px sans-serif; margin: 16px; }
       input, button { display: block; margin: 8px 0; font: inherit; }
@@ -28,7 +29,7 @@
       const show = () => {
         const focused = document.activeElement && document.activeElement.id ? document.activeElement.id : 'none'
         document.title = [
-          'HARU-TEST-PAGE',
+          'HARU-TEST-PAGE 시험 페이지',
           focused,
           $('message').value,
           'shuffle=' + ($('shuffle').getAttribute('aria-pressed') === 'true' ? 'on' : 'off'),

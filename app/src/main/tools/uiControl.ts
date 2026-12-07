@@ -146,17 +146,24 @@ export async function pressFor(d: PressDeps, i: PressIntent): Promise<ToolOutcom
   if (BLOCK_BUTTON.test(i.control)) return said(BLOCKED)
 
   let controls = await d.list(win.hwnd)
-  if (controls.length === 0 && i.app) {
-    // A Chromium window in the background shows no controls until it has been in front once;
-    // look again, then give the window the user was in back
+  let hits = matchControls(i.control, controls)
+  if (hits.length === 0) {
+    // Chromium (Edge, Spotify, Discord) answers its first UI Automation question with the
+    // frame's buttons only (최소화·최대화·닫기) and builds the page's tree for the next one
+    controls = await d.list(win.hwnd)
+    hits = matchControls(i.control, controls)
+  }
+  if (hits.length === 0 && i.app) {
+    // A Chromium window in the background may show its page only after it has been in front
+    // once: look again there, then give the window the user was in back
     const before = await d.front()
     await d.bringFront(win.hwnd)
     controls = await d.list(win.hwnd)
+    hits = matchControls(i.control, controls)
     if (before && before.hwnd !== win.hwnd) await d.bringFront(before.hwnd)
   }
 
   const missing = (): ToolOutcome => ({ ...said(`'${i.control}' 버튼을 못 찾았어요`), miss: true })
-  const hits = matchControls(i.control, controls)
 
   const press = (ctl: UiControl): Promise<ToolOutcome> => pressOne(d, win, i.action, ctl)
 
