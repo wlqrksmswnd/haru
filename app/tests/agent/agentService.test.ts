@@ -18,8 +18,8 @@ const result = (over: Partial<AgentResult> = {}): AgentResult => ({
 function setup() {
   let session: string | undefined = 's1'
   const runner = {
-    start: vi.fn((): 'started' | { busy: string } | 'noClaude' => 'started'),
-    resume: vi.fn((): 'started' | 'busy' | 'tooMany' | 'none' => 'started'),
+    start: vi.fn((): 'started' | { busy: string } | 'noClaude' | 'noHook' => 'started'),
+    resume: vi.fn((): 'started' | 'busy' | 'tooMany' | 'none' | 'noHook' => 'started'),
     status: vi.fn((): { task: string; startedAt: Date; doing: string } | null => null),
     cancel: vi.fn(() => true),
     sessionId: () => session
@@ -59,6 +59,8 @@ describe('AgentService', () => {
     expect(text(await t.svc.delegate('또', []))).toBe("지금 '파일 정돈'을 하고 있어요. 끝나면 맡겨 주세요")
     t.runner.start.mockReturnValueOnce('noClaude')
     expect(text(await t.svc.delegate('또', []))).toBe('맡기는 일은 Claude Code가 있어야 해요')
+    t.runner.start.mockReturnValueOnce('noHook')
+    expect(text(await t.svc.delegate('또', []))).toBe('판정 창구가 안 열려서 지금은 맡길 수 없어요. 하루를 다시 켜 주세요')
   })
 
   test('status and cancel', () => {
@@ -109,6 +111,8 @@ describe('AgentService', () => {
     expect(await o.confirm.run()).toEqual({ kind: 'bubble', text: '해줘는 한 일에 3번까지예요' })
     t.runner.resume.mockReturnValueOnce('busy')
     expect(await o.confirm.run()).toEqual({ kind: 'bubble', text: '지금 다른 일을 하고 있어요. 끝나면 다시 눌러 주세요' })
+    t.runner.resume.mockReturnValueOnce('noHook')
+    expect(await o.confirm.run()).toEqual({ kind: 'bubble', text: '판정 창구가 안 열려서 지금은 맡길 수 없어요. 하루를 다시 켜 주세요' })
   })
 
   test('"모두 해줘" on an old card (another job since) does not resume', async () => {

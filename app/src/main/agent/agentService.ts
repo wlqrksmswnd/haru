@@ -23,6 +23,7 @@ type Stored =
 const MAX_ACTIONS = 50
 const bubble = (text: string): Presentation => ({ kind: 'bubble', text })
 const said = (text: string): ToolOutcome => ({ present: bubble(text) })
+const NO_HOOK = '판정 창구가 안 열려서 지금은 맡길 수 없어요. 하루를 다시 켜 주세요'
 
 /** 을/를 after the last syllable. */
 function eul(word: string): string {
@@ -52,6 +53,7 @@ export class AgentService implements AgentTools {
     const dirs = folders.length > 0 ? await this.d.resolveFolders(folders) : []
     const r = this.d.runner.start(task, dirs)
     if (r === 'noClaude') return said('맡기는 일은 Claude Code가 있어야 해요')
+    if (r === 'noHook') return said(NO_HOOK)
     if (r !== 'started') return said(`지금 '${short(r.busy)}'${eul(short(r.busy))} 하고 있어요. 끝나면 맡겨 주세요`)
     return { present: bubble(`맡았어요: ${short(task)}. 끝나면 알려 드릴게요`), ok: true }
   }
@@ -103,6 +105,8 @@ export class AgentService implements AgentTools {
           return bubble('해줘는 한 일에 3번까지예요')
         case 'none':
           return bubble('이어서 할 일이 없어요')
+        case 'noHook':
+          return bubble(NO_HOOK)
       }
     }
     return { confirm: { prompt: approveCard(a.skipped), run } }

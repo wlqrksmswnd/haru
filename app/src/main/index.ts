@@ -639,7 +639,8 @@ function start(): void {
     clearTimer: (t) => clearTimeout(t as NodeJS.Timeout),
     home: app.getPath('home'),
     agentRoot,
-    hookPort: () => notifyServer?.port ?? memory.get().claudeNotify?.port ?? NOTIFY_PORT,
+    // null until the notify server listens: the agent never runs without its judge
+    hookPort: () => notifyServer?.port ?? null,
     env: process.env,
     mkdir: (d) => fs.mkdirSync(d, { recursive: true }),
     listFiles: listWorkFiles,

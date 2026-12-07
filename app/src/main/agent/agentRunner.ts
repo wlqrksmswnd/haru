@@ -102,8 +102,8 @@ export type AgentRunnerOptions = {
   home: string
   /** %APPDATA%\Haru\agent */
   agentRoot: string
-  /** the notify server's port, for the hook URL */
-  hookPort: () => number
+  /** the notify server's port, for the hook URL; null while it is not listening (no judge, no agent) */
+  hookPort: () => number | null
   env: NodeJS.ProcessEnv
   mkdir: (dir: string) => void
   /** files in the work folder, newest first */
@@ -236,20 +236,23 @@ export class AgentRunner {
 
   constructor(private readonly opts: AgentRunnerOptions) {}
 
-  start(task: string, folders: string[]): 'started' | { busy: string } | 'noClaude' {
+  start(task: string, folders: string[]): 'started' | { busy: string } | 'noClaude' | 'noHook' {
     if (this.run && this.job) return { busy: this.job.task }
     const claude = this.opts.claudePath()
     if (!claude) return 'noClaude'
+    // without the judge, dontAsk lets read tools through on its own: never run unjudged
+    const port = this.opts.hookPort()
+    if (port === null) return 'noHook'
     const startedAt = this.opts.now()
     const workDir = `${this.opts.agentRoot}\\${stamp(startedAt)}`
     this.opts.mkdir(workDir)
     this.job = { task, startedAt, workDir, extraDirs: folders, resumes: 0, lastSkipped: [] }
-    this.launch(claude, task, [])
+    this.launch(claude, port, task, [])
     return 'started'
   }
 
   /** "해줘": the same session again, with exactly these calls allowed. */
-  resume(approvedKeys: string[]): 'started' | 'busy' | 'tooMany' | 'none' {
+  resume(approvedKeys: string[]): 'started' | 'busy' | 'tooMany' | 'none' | 'noHook' {
     if (this.run) return 'busy'
     const job = this.job
     if (!job?.sessionId) return 'none'
@@ -259,6 +262,8 @@ export class AgentRunner {
     if (allowed.length === 0) return 'none'
     const claude = this.opts.claudePath()
     if (!claude) return 'none'
+    const port = this.opts.hookPort()
+    if (port === null) return 'noHook'
     job.resumes += 1
     job.startedAt = this.opts.now()
     const prompt = [
@@ -266,7 +271,7 @@ export class AgentRunner {
       ...allowed.map((s) => `- ${s.detail}`),
       '그 일만 정확히 같은 명령으로 마저 하고, 끝나면 3줄 이내 한국어로 요약하세요.'
     ].join('\n')
-    this.launch(claude, prompt, allowed.map((s) => s.key))
+    this.launch(claude, port, prompt, allowed.map((s) => s.key))
     return 'started'
   }
 
@@ -337,12 +342,12 @@ export class AgentRunner {
     }
   }
 
-  private launch(claude: string, prompt: string, approved: string[]): void {
+  private launch(claude: string, port: number, prompt: string, approved: string[]): void {
     const job = this.job!
     const token = crypto.randomBytes(24).toString('hex')
     const args = buildArgs({
       addDirs: job.extraDirs,
-      settings: agentSettings(this.opts.hookPort(), token),
+      settings: agentSettings(port, token),
       systemPrompt: systemPrompt(job.workDir),
       resumeId: job.resumes > 0 ? job.sessionId : undefined
     })

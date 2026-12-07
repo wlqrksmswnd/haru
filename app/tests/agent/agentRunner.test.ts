@@ -46,7 +46,7 @@ const tool = (name: string) =>
 const result = (text: string, ok = true, id = 'sess-1') =>
   JSON.stringify({ type: 'result', subtype: 'success', is_error: !ok, result: text, session_id: id, total_cost_usd: 0.12 })
 
-function setup(opts: { claude?: string | null; files?: string[] } = {}) {
+function setup(opts: { claude?: string | null; files?: string[]; port?: () => number | null } = {}) {
   const spawned: { file: string; args: string[]; cwd: string; env: NodeJS.ProcessEnv; child: FakeChild }[] = []
   const execs: string[][] = []
   const timers: { fn: () => void; ms: number; id: number; cleared: boolean }[] = []
@@ -77,7 +77,7 @@ function setup(opts: { claude?: string | null; files?: string[] } = {}) {
     },
     home: HOME,
     agentRoot: ROOT,
-    hookPort: () => 47615,
+    hookPort: opts.port ?? (() => 47615),
     env: { PATH: 'C:\\bin', USERPROFILE: HOME, ANTHROPIC_API_KEY: 'sk-x' },
     mkdir: (d) => void made.push(d),
     listFiles: async () => opts.files ?? [`${WORK}\\표.md`],
@@ -360,6 +360,32 @@ describe('AgentRunner', () => {
       await t.flush()
     }
     expect(t.runner.resume(t.done.at(-1)!.r.skipped.map((x) => x.key))).toBe('tooMany')
+  })
+
+  test('start refuses without a hook port (judge server not up)', () => {
+    let port: number | null = null
+    const t = setup({ port: () => port })
+    expect(t.runner.start('x', [])).toBe('noHook')
+    expect(t.spawned).toHaveLength(0)
+    expect(t.made).toHaveLength(0)
+    expect(t.runner.status()).toBeNull()
+    port = 47616
+    expect(t.runner.start('x', [])).toBe('started')
+    const settings = JSON.parse(t.spawned[0].args[t.spawned[0].args.indexOf('--settings') + 1])
+    expect(settings.hooks.PreToolUse[0].hooks[0].url).toBe('http://127.0.0.1:47616/agent/pretool')
+  })
+
+  test('resume refuses without a hook port', async () => {
+    let port: number | null = 47615
+    const t = setup({ port: () => port })
+    t.runner.start('정리', [])
+    t.spawned[0].child.out(init())
+    t.hook('PowerShell', { command: 'Move-Item a.jpg b\\' })
+    t.spawned[0].child.exit(0)
+    await t.flush()
+    port = null
+    expect(t.runner.resume(t.done[0].r.skipped.map((s) => s.key))).toBe('noHook')
+    expect(t.spawned).toHaveLength(1)
   })
 
   test('resume with nothing to resume', () => {
