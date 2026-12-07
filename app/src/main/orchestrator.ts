@@ -3,6 +3,7 @@ import {
   HOLD_MS,
   type ActionId,
   type CardRow,
+  type ChatIntent,
   type Intent,
   type PendingAction,
   type Presentation,
@@ -118,6 +119,8 @@ export type Deps = {
   typeText?: (text: string) => Promise<TypeResult>
   /** Presses a named button or toggle with UI Automation (stage 3.5-7). */
   pressControl?: (i: PressIntent) => Promise<ToolOutcome>
+  /** Opens a KakaoTalk or Discord room and types the message, never sending (stage 3.5-7). */
+  chatMessage?: (i: ChatIntent) => Promise<Presentation>
   /** Starts the long dictation listen (VoiceClient.dictate); false when voice is busy or not ready. */
   dictate?: () => boolean
   /** Whether the last AI call found no key (to say so instead of "AI가 답하지 못했어요"). */
@@ -282,6 +285,7 @@ const said = (text: string): string =>
 const NO_DESKTOP = '창을 다룰 수 없어요'
 const NO_TYPING = '글을 넣을 수 없어요'
 const NO_PRESSING = '버튼을 누를 수 없어요'
+const NO_CHAT = '대화방에 글을 넣을 수 없어요'
 const NO_DICTATION = '받아쓰기를 할 수 없어요'
 const DICTATING = '받아쓰는 중이에요. 말을 멈추면 넣어요'
 const NO_FILES = '파일을 다룰 수 없어요'
@@ -372,7 +376,9 @@ const NOT_LEARNED = new Set<string>([
   'typeText',
   'dictate',
   // the names are of a screen: only the kind is kept
-  'pressControl'
+  'pressControl',
+  // the person and the message are the user's own: only the kind is kept
+  'chatMessage'
 ])
 
 /** A miss of these says what was looked for: other commands as candidates would only hide it. */
@@ -1921,6 +1927,15 @@ export class Orchestrator {
         const present = typeResultPresentation(r)
         // the card's copy button copies the text that was not typed
         if (!r.ok && r.typed !== undefined) this.lastAnswer = { copyText: r.typed, urls: [], shown: present }
+        return { present }
+      }
+      case 'chatMessage': {
+        if (!d.chatMessage) return { present: bubble(NO_CHAT) }
+        const present = await d.chatMessage(intent)
+        // the card's copy button copies the message that was not typed
+        if (present.kind === 'card' && present.actions?.some((a) => a.id === 'copy')) {
+          this.lastAnswer = { copyText: present.rows[0]?.value ?? '', urls: [], shown: present }
+        }
         return { present }
       }
       case 'pressControl':

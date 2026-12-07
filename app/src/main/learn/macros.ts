@@ -28,7 +28,9 @@ export function isConfirmStep(i: ExecIntent): boolean {
     i.kind === 'typeText' ||
     i.kind === 'dictate' ||
     // a routine at 8 a.m. must not press a button in whatever window is in front
-    i.kind === 'pressControl'
+    i.kind === 'pressControl' ||
+    // a routine at 8 a.m. must not open a chat room and type
+    i.kind === 'chatMessage'
   )
 }
 /** What a confirm step does, for "확인이 필요한 명령(…)은 묶을 수 없어요". */
@@ -42,6 +44,7 @@ export function confirmStepLabel(i: ExecIntent): string {
   if (i.kind === 'askScreen') return '화면 보기'
   if (i.kind === 'typeText') return '입력하기'
   if (i.kind === 'pressControl') return '버튼 누르기'
+  if (i.kind === 'chatMessage') return '메시지 입력'
   if (i.kind === 'dictate') return '받아쓰기'
   return '일정 저장'
 }
@@ -140,6 +143,8 @@ export function stepLabel(i: ExecIntent): string {
       return '입력하기'
     case 'dictate':
       return '받아쓰기'
+    case 'chatMessage':
+      return '메시지 입력'
     case 'pressControl':
       return `${i.control} ${i.action === 'on' ? '켜기' : i.action === 'off' ? '끄기' : '누르기'}`
     case 'docker':

@@ -61,7 +61,9 @@ import { Scheduler } from './routine/scheduler'
 import { Watchers, type Target } from './watch/watchers'
 import { typeInto, type TypingDeps } from './tools/typing'
 import { pressFor, type PressDeps } from './tools/uiControl'
-import { pickControl } from './ai/polish'
+import { directSpeech, pickControl } from './ai/polish'
+import { openChatAndType, type ChatDeps } from './tools/chat'
+import type { ChatProfile } from './tools/appProfiles'
 import type { ListenTarget } from './tools/uiTypes'
 import { RoutineBook } from './routine/routines'
 import type { Look } from './overlay'
@@ -898,6 +900,32 @@ function start(): void {
     front: typing.front,
     bringFront: typing.bringFront
   }
+  // KakaoTalk / Discord rooms: the name is typed and the message put in, never sent (stage 3.5-7)
+  const sameProfileExe = (w: Win, p: ChatProfile): boolean => w.exe.replace(/\.exe$/i, '').toLowerCase() === p.exe.toLowerCase()
+  const chatting: ChatDeps = {
+    findMain: async (p) => {
+      const w = (await listWindows()).find(
+        (x) => sameProfileExe(x, p) && x.title.trim() !== '' && p.mainWindow({ title: x.title, className: '' })
+      )
+      return w ? { hwnd: w.hwnd, pid: w.pid, exe: w.exe, title: w.title, className: '', elevated: false } : null
+    },
+    running: async (p) => (await listWindows()).some((x) => sameProfileExe(x, p)),
+    bringFront: typing.bringFront,
+    front: typing.front,
+    focus: typing.focus,
+    chord: async (hwnd, keys) => (await host.request({ op: 'chord', hwnd, keys })).ok,
+    type: typing.type,
+    wait: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
+    rewrite: (msg) => directSpeech(askText, msg),
+    // kind, program and length only: no name, no message
+    log: (e) => {
+      try {
+        actionLog.record({ by: 'haru', command: `${e.op} ${e.exe}`, class: 'ask', result: 'ok', ...e })
+      } catch (err) {
+        console.warn('[haru] action log', err)
+      }
+    }
+  }
   const orch = new Orchestrator({
     match: matchIntent,
     launchApp: (name) =>
@@ -1008,6 +1036,7 @@ function start(): void {
     askScreen: createScreenAsk(() => new Anthropic()),
     typeText: (text) => typeInto(typing, text),
     pressControl: (i) => pressFor(pressing, i),
+    chatMessage: (i) => openChatAndType(chatting, i),
     dictate: () => voice?.dictate() ?? false,
     games: {
       mark: markGame,

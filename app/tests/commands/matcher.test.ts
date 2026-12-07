@@ -446,3 +446,15 @@ test('pressing a named control reads as pressControl, before the app rules', () 
   expect(matchIntent('반복 꺼줘')).not.toMatchObject({ kind: 'pressControl' })
   expect(matchIntent('크롬 켜줘')).toEqual({ kind: 'launchApp', app: '크롬' })
 })
+
+test('a chat message reads as chatMessage, before typing and the app rules', () => {
+  expect(matchIntent('디스코드로 민수한테 10분 늦는다고 보내줘')).toEqual({
+    kind: 'chatMessage', app: 'discord', to: '민수', message: '10분 늦는다', indirect: true
+  })
+  // "…라고 써줘" is also a typeText sentence: the chat reading must win
+  expect(matchIntent("카톡으로 엄마한테 '지금 가'라고 써줘")).toEqual({
+    kind: 'chatMessage', app: 'kakao', to: '엄마', message: '지금 가', indirect: false
+  })
+  expect(matchIntent('디스코드 켜줘')).not.toMatchObject({ kind: 'chatMessage' })
+  expect(matchIntent('메시지 보내는 법')).not.toMatchObject({ kind: 'chatMessage' })
+})

@@ -102,3 +102,9 @@ test('typing a reply cannot be a macro or routine step (stage 3.5-7)', () => {
   expect(isConfirmStep(t)).toBe(true)
   expect(confirmStepLabel(t)).toBe('입력하기')
 })
+
+test('isConfirmStep: a chat message cannot be a macro step', () => {
+  const i = { kind: 'chatMessage', app: 'discord', to: '민수', message: '안녕', indirect: false } as const
+  expect(isConfirmStep(i)).toBe(true)
+  expect(confirmStepLabel(i)).toBe('메시지 입력')
+})

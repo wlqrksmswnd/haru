@@ -14,7 +14,7 @@ import { parseWatch } from '../watch/watchParse'
 import { parseDeleteEvent, parseMoveEvent } from '../google/eventEdit'
 import { isTaskQuery, parseAddTask } from '../google/tasks'
 import { parseScreenQuestion } from './screenParse'
-import { parseDictate, parsePress, parseTypeText } from './appInputParse'
+import { parseChat, parseDictate, parsePress, parseTypeText } from './appInputParse'
 
 // "음": Whisper often writes a short "응" that way (PC test 2026-12-05)
 const YES = /^(응|음|어|네|예|넵|그래|좋아|맞아|웅)(\s*(그래|좋아|해|해줘))?$/
@@ -315,6 +315,9 @@ export function matchIntent(text: string, now: Date = new Date()): Intent | null
   if (folder) return { kind: 'openFolder', ...folder }
 
   // Typing a reply, after the file rules and before the app rules (stage 3.5-7)
+  // "디스코드로 민수한테 …라고 써줘" before typeText, whose "…라고 써줘" would read the whole sentence as text
+  const chat = parseChat(t)
+  if (chat) return { kind: 'chatMessage', ...chat }
   if (parseDictate(t)) return { kind: 'dictate' }
   const typed = parseTypeText(t)
   if (typed) return { kind: 'typeText', text: typed }

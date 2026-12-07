@@ -3357,3 +3357,42 @@ describe('pressControl', () => {
     expect(presented).toEqual([bubble('버튼을 누를 수 없어요')])
   })
 })
+
+describe('chatMessage', () => {
+  test('calls the chat tool and keeps only the kind in the history', async () => {
+    const record = vi.fn()
+    const chatMessage = vi.fn(async () => bubble('민수 방에 넣었어요. 보내기는 Enter를 직접 눌러 주세요'))
+    const learning = {
+      match: () => [],
+      learn: () => null,
+      used: vi.fn(),
+      forget: vi.fn(),
+      candidates: async () => [],
+      record,
+      stats: () => ({ phrases: 0, noAiRate: null })
+    }
+    const { presented, orch } = setup({ match: matchIntentReal, chatMessage, learning })
+    await orch.handleTranscript('디스코드로 민수한테 10분 늦는다고 보내줘')
+    expect(chatMessage).toHaveBeenCalledWith({ kind: 'chatMessage', app: 'discord', to: '민수', message: '10분 늦는다', indirect: true })
+    expect(presented).toEqual([bubble('민수 방에 넣었어요. 보내기는 Enter를 직접 눌러 주세요')])
+    expect(record).toHaveBeenCalledWith(expect.objectContaining({ text: null, kind: 'chatMessage' }))
+  })
+
+  test('a not-sure-room card copies the message', async () => {
+    const card = {
+      kind: 'card' as const,
+      title: "'민수' 방이 맞는지 몰라서 넣지 않았어요",
+      rows: [{ label: '글', value: '10분 늦는다' }],
+      actions: [{ id: 'copy' as const, label: '복사' }]
+    }
+    const { presented, orch } = setup({ match: matchIntentReal, chatMessage: async () => card })
+    await orch.handleTranscript('디스코드로 민수한테 10분 늦는다고 보내줘')
+    expect(presented).toEqual([card])
+  })
+
+  test('without the tool it says it cannot', async () => {
+    const { presented, orch } = setup({ match: matchIntentReal })
+    await orch.handleTranscript('디스코드로 민수한테 10분 늦는다고 보내줘')
+    expect(presented).toEqual([bubble('대화방에 글을 넣을 수 없어요')])
+  })
+})

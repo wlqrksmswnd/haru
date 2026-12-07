@@ -77,3 +77,38 @@ export function parsePress(t: string): PressParse | null {
   if (!control || control.length > 40) return null
   return { app, control, action }
 }
+
+export type ChatParse = { app: 'kakao' | 'discord'; to: string; message: string; indirect: boolean }
+
+const CHAT_APPS: Record<string, ChatParse['app']> = { 카카오톡: 'kakao', 카톡: 'kakao', 디스코드: 'discord', 디코: 'discord' }
+const CHAT_VERB = String.raw`(?:보내|써|남겨|전해)\s*(?:줘|주세요|줄래|줄래요|봐)`
+/** "디스코드로 민수한테 …다고 보내줘", "카톡 엄마에게 '…'라고 써줘": app, who, what, and one of the four verbs. */
+const CHAT = new RegExp(
+  String.raw`^(카카오톡|카톡|디스코드|디코)(?:으로|로|에서|에다|에)?\s+(\S{1,20}?)\s*(?:한테|에게|께)\s+(.+?)\s*${CHAT_VERB}$`
+)
+const QUOTED_MESSAGE = /^['"‘“「『](.+?)['"’”」』]\s*(?:이?라고|고)?$/
+
+/**
+ * "디스코드로 민수한테 10분 늦는다고 보내줘" → the message. A quoted or "라고" message is the user's own
+ * words (`indirect` false); "…다고/냐고/자고" is reported speech that the AI turns into direct speech
+ * (without the AI the words before "고" are used). Nothing without app, person and a send verb.
+ */
+export function parseChat(t: string): ChatParse | null {
+  const m = t.trim().replace(/[.!?~]+$/, '').trim().match(CHAT)
+  if (!m) return null
+  const rest = m[3].trim()
+  let message: string
+  let indirect = false
+  const quoted = rest.match(QUOTED_MESSAGE)
+  const said = rest.match(/^(.+?)\s*라고$/)
+  const reported = rest.match(/^(.*[다냐자])고$/)
+  if (quoted) message = quoted[1]
+  else if (said) message = dropCopula(said[1].trim())
+  else if (reported) {
+    message = reported[1]
+    indirect = true
+  } else message = rest
+  message = message.replace(QUOTES, '').trim()
+  if (!message) return null
+  return { app: CHAT_APPS[m[1]], to: m[2], message, indirect }
+}

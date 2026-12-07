@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'vitest'
-import { parsePress, parseDictate, parseTypeText } from '../../src/main/commands/appInputParse'
+import { parseChat, parsePress, parseDictate, parseTypeText } from '../../src/main/commands/appInputParse'
 
 test.each([
   ['답장 좋아 7시에 봐', '좋아 7시에 봐'],
@@ -53,4 +53,30 @@ describe('parsePress', () => {
       expect(parsePress(said)).toBeNull()
     }
   )
+})
+
+describe('parseChat', () => {
+  test.each([
+    ['디스코드로 민수한테 10분 늦는다고 보내줘', { app: 'discord', to: '민수', message: '10분 늦는다', indirect: true }],
+    ["카톡으로 엄마한테 '지금 가'라고 보내줘", { app: 'kakao', to: '엄마', message: '지금 가', indirect: false }],
+    ["카카오톡 민수한테 '좋아'라고 써줘", { app: 'kakao', to: '민수', message: '좋아', indirect: false }],
+    ['디코로 철수에게 지금 갈게라고 남겨줘', { app: 'discord', to: '철수', message: '지금 갈게', indirect: false }],
+    ['카톡 엄마께 곧 도착한다고 전해줘', { app: 'kakao', to: '엄마', message: '곧 도착한다', indirect: true }],
+    ['디스코드로 민수한테 안녕 보내줘', { app: 'discord', to: '민수', message: '안녕', indirect: false }],
+    ['디스코드로 민수한테 같이 가자고 써주세요', { app: 'discord', to: '민수', message: '같이 가자', indirect: true }]
+  ])('%s', (said, want) => {
+    expect(parseChat(said)).toEqual(want)
+  })
+
+  test.each([
+    '메시지 보내는 법',
+    '디스코드 메시지 보내는 법 알려줘',
+    '민수한테 10분 늦는다고 보내줘',
+    '디스코드로 민수한테 보내줘',
+    '디스코드 켜줘',
+    '카톡으로 보내줘',
+    '디스코드로 민수한테 뭐라고 보내야 해?'
+  ])('%s → null', (said) => {
+    expect(parseChat(said)).toBeNull()
+  })
 })
