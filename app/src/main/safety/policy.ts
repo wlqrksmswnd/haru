@@ -225,6 +225,11 @@ function pieces(script: string, shell: 'ps' | 'cmd'): string[][] {
   return out
 }
 
+/** The words of each command in a PowerShell (or bash-like) script, outside quotes (stage 3.5-5). */
+export function scriptPieces(script: string): string[][] {
+  return pieces(script, 'ps')
+}
+
 function judgeScript(script: string, shell: 'ps' | 'cmd'): Verdict {
   return strongest(pieces(script, shell).map((words) => judgeWords(words, shell)))
 }
