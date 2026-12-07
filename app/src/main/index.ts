@@ -891,10 +891,10 @@ function start(): void {
     },
     pick: (spoken, names) => pickControl(askText, spoken, names),
     safeMode: () => config.get().safeMode,
-    // kind, program and button name only
+    // kind, program, button name and the real result (ok/fail) only
     log: (e) => {
       try {
-        actionLog.record({ by: 'haru', command: `${e.op} ${e.exe}`, class: 'ask', result: 'ok', ...e })
+        actionLog.record({ by: 'haru', command: `${e.op} ${e.exe}`, class: 'ask', ...e })
       } catch (err) {
         console.warn('[haru] action log', err)
       }
