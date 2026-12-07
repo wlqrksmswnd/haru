@@ -215,3 +215,4 @@
 - 작은 것: 허락할 것이 없는 "모두 해줘"는 실행을 쓰지 않음. `FileInfo.Replace`가 파일을 바꿔서 `Replace`를 읽기 메서드에서 뺌.
 - 강해진 판정으로 실제 에이전트를 다시 돌리지는 않았다(실행 10번을 다 씀). PC 확인에서 실제로 쓰인 읽기 명령(①·③의 `Get-ChildItem … | Select-Object … | ConvertTo-Json`/`Format-Table`, 날짜 `ToString`)은 통과 테스트로 남겼다.
 - 남은 위험(받아들임): 사용자가 만든 심볼릭 링크·연결점, 읽을 수 있는 폴더 안의 `*`가 비밀 이름 파일까지 읽는 것(Grep과 같음), 사용자 문서 내용을 웹 주소에 실어 보내는 것, WebFetch가 DNS를 풀지 않음(`127.0.0.1.nip.io`, 하루 창구는 POST만 받음).
+- 이어서 고친 것(커밋 `accc48e`, `npm test` 1660개): `cd` 뒤의 상대 경로는 그 폴더 기준으로 보고 `cd`는 읽을 수 있는 폴더(사용자 폴더 자체는 아님)로만, `Pop-Location` 묻기. 사용자 폴더 바로 아래(또는 위)의 와일드카드(`~\?ssh`, `~\App*`)와 와일드카드로 시작하는 폴더 패턴은 묻기. 모든 낱말에 비밀 이름 검사(`Get-Content id_rsa`). 사용자 폴더를 파이프로 넘기거나 `-Force`로 보면 묻기(`Get-ChildItem ~ -Force | Where-Object Name -like '?ssh' | …`). 결과 카드의 "N번 열기"는 이제 **허용 목록**(md·txt·csv·tsv·pdf·json·사진·docx·xlsx·pptx)만: 웹을 읽은 에이전트가 만든 `.hta`·`.website`·`.theme`·매크로 문서·html은 "폴더"만.
