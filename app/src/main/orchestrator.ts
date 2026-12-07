@@ -126,7 +126,7 @@ export type Deps = {
   claudeNotifyOn?: () => boolean
   /** The background agent (stage 3.5-5); without it those sentences say they can't. */
   agent?: AgentTools
-  present:(p: Presentation) => void
+  present: (p: Presentation) => void
   setState: (s: HaruState) => void
   now?: () => number
   /** Timer for deferred notices; setTimeout by default. */

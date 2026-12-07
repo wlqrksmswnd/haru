@@ -254,12 +254,13 @@ export class AgentRunner {
     const job = this.job
     if (!job?.sessionId) return 'none'
     if (job.resumes >= MAX_RESUMES) return 'tooMany'
+    // only calls the last run was refused: a key from anywhere else allows nothing
+    const allowed = job.lastSkipped.filter((s) => approvedKeys.includes(s.key))
+    if (allowed.length === 0) return 'none'
     const claude = this.opts.claudePath()
     if (!claude) return 'none'
     job.resumes += 1
     job.startedAt = this.opts.now()
-    // only calls the last run was refused: a key from anywhere else allows nothing
-    const allowed = job.lastSkipped.filter((s) => approvedKeys.includes(s.key))
     const prompt = [
       '사용자가 하루의 결과 카드에서 다음 일을 허락했어요:',
       ...allowed.map((s) => `- ${s.detail}`),

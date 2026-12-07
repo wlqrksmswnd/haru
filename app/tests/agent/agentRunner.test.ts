@@ -346,12 +346,20 @@ describe('AgentRunner', () => {
     expect(t.done[1].r.skipped.map((x) => x.detail)).toEqual(['Move-Item a.jpg c\\'])
     expect(t.logged.at(-2)).toMatchObject({ command: 'PowerShell: Move-Item a.jpg b\\', class: 'ask', result: 'ok' })
 
+    // a key the last run was not refused allows nothing: no run is spent on it (final review)
+    const n = t.spawned.length
+    expect(t.runner.resume(keys)).toBe('none')
+    expect(t.spawned.length).toBe(n)
+
     for (let i = 0; i < 2; i++) {
-      expect(t.runner.resume([])).toBe('started')
-      t.spawned.at(-1)!.child.exit(0)
+      expect(t.runner.resume(t.done.at(-1)!.r.skipped.map((x) => x.key))).toBe('started')
+      const c = t.spawned.at(-1)!.child
+      c.out(init())
+      t.hook('PowerShell', { command: `Move-Item a.jpg d${i}\\` })
+      c.exit(0)
       await t.flush()
     }
-    expect(t.runner.resume([])).toBe('tooMany')
+    expect(t.runner.resume(t.done.at(-1)!.r.skipped.map((x) => x.key))).toBe('tooMany')
   })
 
   test('resume with nothing to resume', () => {

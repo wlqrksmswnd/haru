@@ -4,7 +4,9 @@ import { classifyCommand, scriptPieces } from '../safety/policy'
 /**
  * Stage 3.5-5: Haru judges every tool call of the background agent (claude -p) through a
  * PreToolUse hook. Anything not listed here is refused. The agent never asks the user: an `ask`
- * call is refused and shown on the result card, where "해줘" lets that exact call through once.
+ * call is refused and shown on the result card, where "해줘" lets that exact call through for the
+ * resumed run. Shell commands pass only when every part is provably a read in scope; when in doubt
+ * they ask, since the card shows the exact command.
  */
 export type AgentScope = {
   home: string
@@ -35,7 +37,8 @@ const PROGRAM = '프로그램 실행'
 const READ_METHODS = new Set(
   [
     'ToString', 'ToLower', 'ToUpper', 'ToLowerInvariant', 'ToUpperInvariant', 'Trim', 'TrimStart', 'TrimEnd',
-    'Substring', 'Split', 'Replace', 'Contains', 'StartsWith', 'EndsWith', 'IndexOf', 'LastIndexOf',
+    // (not Replace: FileInfo.Replace swaps files)
+    'Substring', 'Split', 'Contains', 'StartsWith', 'EndsWith', 'IndexOf', 'LastIndexOf',
     'PadLeft', 'PadRight', 'Equals', 'CompareTo', 'GetType', 'ToShortDateString', 'ToLongDateString'
   ].map((m) => m.toLowerCase())
 )
@@ -63,21 +66,41 @@ function dirsOf(s: AgentScope): Dirs {
   return { home: n(s.home), work: n(s.workDir), extra: s.extraDirs.map(n) }
 }
 
-/** May the agent read this (normalized) path? */
-function readable(abs: string | null, d: Dirs): boolean {
-  if (abs === null || /~\d/.test(abs)) return false
-  if (under(abs, d.work)) return true
-  if (SECRET_NAME.test(W.basename(abs))) return false
-  if (d.extra.some((x) => under(abs, x))) return true
-  if (!under(abs, d.home) || abs === d.home) return abs === d.home
-  const rel = abs.slice(d.home.length + 1).split('\\')
-  return !rel.some((seg) => seg === 'appdata' || seg.startsWith('.'))
+/** The old profile names Windows keeps as junctions into AppData and the user folders. */
+const JUNCTIONS = new Set([
+  'application data', 'local settings', 'my documents', 'start menu', 'nethood', 'printhood', 'sendto',
+  'templates', 'cookies', 'recent', 'my music', 'my pictures', 'my videos'
+])
+const secretSeg = (seg: string): boolean => seg === 'appdata' || seg.startsWith('.') || JUNCTIONS.has(seg)
+
+/**
+ * May the agent read this (normalized) path? `secret` places (AppData, dot folders, secret-looking
+ * names, other users, short names, network paths) are never read, not even with "해줘"; `out` is
+ * merely outside what the user named and can be allowed on the card.
+ */
+type Reach = 'ok' | 'out' | 'secret'
+function reach(abs: string | null, d: Dirs): Reach {
+  if (abs === null || /~\d/.test(abs)) return 'secret'
+  if (under(abs, d.work)) return 'ok'
+  if (SECRET_NAME.test(W.basename(abs))) return 'secret'
+  // the user folder keeps its rules even when a drive or the folder itself was named aloud
+  if (under(abs, d.home)) {
+    if (abs === d.home) return 'ok'
+    return abs.slice(d.home.length + 1).split('\\').some(secretSeg) ? 'secret' : 'ok'
+  }
+  if (under(abs, W.dirname(d.home))) return 'secret'
+  return d.extra.some((x) => under(abs, x)) ? 'ok' : 'out'
+}
+const readable = (abs: string | null, d: Dirs): boolean => reach(abs, d) === 'ok'
+const readDeny = (abs: string | null, d: Dirs): Deny | null => {
+  const r = reach(abs, d)
+  return r === 'ok' ? null : r === 'secret' ? block(OUT_OF_SCOPE) : ask(OUT_OF_SCOPE)
 }
 
 /** A glob pattern must not climb out or walk into AppData or dot folders. */
 function patternOk(pattern: string): boolean {
-  const segs = pattern.split(/[\\/]+/)
-  return !segs.some((seg) => seg === '..' || (seg.startsWith('.') && seg !== '.') || /appdata/i.test(seg))
+  const segs = pattern.toLowerCase().split(/[\\/]+/)
+  return !segs.some((seg) => seg === '..' || (seg !== '.' && secretSeg(seg)) || /appdata/.test(seg))
 }
 
 /** A recursive search from here would walk into AppData (home or above it). */
@@ -87,20 +110,22 @@ const str = (v: unknown): string | undefined => (typeof v === 'string' ? v : und
 
 function judgeSearch(call: ToolCall, d: Dirs, s: AgentScope): Deny | null {
   const dir = norm(str(call.input.path) ?? s.workDir, s.workDir, s.home)
-  if (!readable(dir, d)) return ask(OUT_OF_SCOPE)
+  const denied = readDeny(dir, d)
+  if (denied) return denied
   if (call.tool === 'LS') return null
   if (call.tool === 'Grep') {
     const glob = str(call.input.glob)
-    if (glob !== undefined && !patternOk(glob)) return ask(OUT_OF_SCOPE)
+    if (glob !== undefined && !patternOk(glob)) return block(OUT_OF_SCOPE)
     // ripgrep walks the whole tree: from the user folder that includes AppData
     return coversAppData(dir!, d) ? ask(OUT_OF_SCOPE) : null
   }
   const pattern = str(call.input.pattern) ?? ''
   if (/^([a-z]:|[\\/~])/i.test(pattern)) {
     const fixed = pattern.split(/[*?[{]/)[0]
-    if (!readable(norm(fixed, s.workDir, s.home), d)) return ask(OUT_OF_SCOPE)
+    const bad = readDeny(norm(fixed, s.workDir, s.home), d)
+    if (bad) return bad
   }
-  if (!patternOk(pattern)) return ask(OUT_OF_SCOPE)
+  if (!patternOk(pattern)) return block(OUT_OF_SCOPE)
   if (coversAppData(dir!, d) && /\*\*|[\\/]/.test(pattern)) return ask(OUT_OF_SCOPE)
   return null
 }
@@ -114,7 +139,7 @@ const READ_OK = new Set(
     'format-wide fw out-string out-host select-string sls findstr tree get-filehash get-date ' +
     'get-location gl pwd echo write-output write write-host split-path join-path convertto-json ' +
     'convertfrom-json convertto-csv convertfrom-csv get-unique compare-object head tail wc grep ' +
-    'stat file du basename dirname realpath uniq cut cd sl set-location push-location pop-location ' +
+    'stat file du basename dirname realpath cut cd sl set-location push-location pop-location ' +
     'nl printf get-psdrive if else elseif for while switch try catch finally in true false done fi esac'
   ).split(' ')
 )
@@ -152,7 +177,7 @@ function hasRedirect(cmd: string): boolean {
       continue
     }
     const rest = cmd.slice(j).trimStart()
-    if (/^(\$null|\/dev\/null|nul)(\W|$)/i.test(rest)) {
+    if (/^(\$null|\/dev\/null|nul)(?=$|[\s;|&)])/i.test(rest)) {
       i = j
       continue
     }
@@ -164,30 +189,85 @@ function hasRedirect(cmd: string): boolean {
 const DOT_SEGMENT = /(^|[\s\\/'"=:])\.[A-Za-z0-9_-]/
 const ABS_PATH = /[A-Za-z]:[\\/][^\s'"`;|&<>(){}]*/g
 
-function judgeShell(cmd: string, d: Dirs, s: AgentScope): Deny | null {
+const CD = new Set(['cd', 'sl', 'set-location', 'push-location', 'pushd', 'chdir'])
+const FOREACH = new Set(['%', 'foreach', 'foreach-object'])
+const RECURSIVE_FLAG = /^(-recurse|-r|-depth|--recursive|\/s)(:.*)?$/i
+const unquote = (w: string): string => w.replace(/^['"]|['"]$/g, '')
+
+/**
+ * A word that names a file or folder (has a slash or starts with ~): it must stay in scope, with
+ * no `..`, no wildcard in a folder part, and not be built from variables or expressions.
+ */
+function judgePathWord(raw: string, d: Dirs, s: AgentScope): Deny | null {
+  let w = unquote(raw).replace(/^-\w+:/, '')
+  w = w.replace(/^\d?>>?/, '')
+  if (/^(\/dev\/null|nul|\$null)$/i.test(w)) return null
+  if (!(w.startsWith('~') || w.startsWith('..') || /[\\/]/.test(w))) return null
+  if (/^[\\/]{2}/.test(w)) return ask(OUT_OF_SCOPE)
+  if (/[$({+@`]/.test(w)) return ask(OUT_OF_SCOPE)
+  const segs = w.split(/[\\/]+/)
+  if (segs.some((seg) => seg === '..' || seg.endsWith(':..'))) return ask(OUT_OF_SCOPE)
+  const wild = segs.findIndex((seg) => /[*?[]/.test(seg))
+  if (wild !== -1 && wild < segs.length - 1) return ask(OUT_OF_SCOPE)
+  const fixed = wild === -1 ? w : segs.slice(0, -1).join('\\') || '.'
+  return readable(norm(fixed, s.workDir, s.home), d) ? null : ask(OUT_OF_SCOPE)
+}
+
+function judgeShell(cmd: string, d: Dirs, s: AgentScope, bashTool: boolean): Deny | null {
   const base = classifyCommand('powershell', ['-Command', cmd])
   if (base.class === 'block') return block(base.reason ?? '막힌 명령')
   if (base.class === 'ask') return ask(base.reason ?? '시스템 명령')
+  // commands hidden inside strings ("$(…)", here-strings) are never judged word by word
+  if (/\$[({]|@["']/.test(cmd) || cmd.includes('`')) return ask(PROGRAM)
+  // the call operator and dot-sourcing run whatever follows, even a quoted name or a variable
+  const ops = cmd.replace(/&&/g, '').replace(/\d?>&\d/g, '')
+  if (ops.includes('&') || /(^|[;|{(\n])\s*\.\s+[^\s.]/.test(cmd)) return ask(PROGRAM)
   if (/\$env:|\$\{env:|%[A-Za-z_][\w()]*%/i.test(cmd)) return ask(OUT_OF_SCOPE)
+  // environment, registry and other non-file drives
+  if (/(^|[\s'"(,=])(env|hk[a-z]{1,3}|cert|variable|function|wsman|registry)::?/i.test(cmd)) return ask(OUT_OF_SCOPE)
+  if (bashTool && /\$\{?[A-Z_][A-Z0-9_]*/.test(cmd)) return ask(OUT_OF_SCOPE)
   if (hasRedirect(cmd)) return ask(FILE_CHANGE)
   if (/appdata/i.test(cmd) || DOT_SEGMENT.test(cmd)) return ask(OUT_OF_SCOPE)
+  if (/(^|[\s\\/'"])(application data|local settings|my documents|start menu|nethood|printhood|sendto)([\s\\/'"]|$)/i.test(cmd)) {
+    return ask(OUT_OF_SCOPE)
+  }
   for (const m of cmd.matchAll(ABS_PATH)) {
+    if (/[{$]/.test(cmd[m.index! + m[0].length] ?? '')) return ask(OUT_OF_SCOPE)
     if (!readable(norm(m[0], s.workDir, s.home), d)) return ask(OUT_OF_SCOPE)
   }
-  if (/(^|[\s'"])\\\\[^\s\\]/.test(cmd)) return ask(OUT_OF_SCOPE)
-  // .NET method calls ($f.MoveTo(…), $x.Delete()) and property writes change things
+  if (/(^|[\s'"(,=])(\\\\|\/\/)[^\s\\/]/.test(cmd)) return ask(OUT_OF_SCOPE)
+  // .NET method calls ($f.MoveTo(…), $x.Delete(), $t::Delete(…), $_.'Delete'()) and property writes change things
   // (string and formatting methods that only read are fine: $_.LastWriteTime.ToString('yyyy-MM-dd'))
   const methods = [...cmd.matchAll(/\.\s*([A-Za-z_]\w*)\s*\(/g)].map((m) => m[1].toLowerCase())
-  if (cmd.includes('`') || methods.some((m) => !READ_METHODS.has(m)) || /\$[\w:]+(\.\w+)+\s*[-+*/]?=(?!=)/.test(cmd)) {
+  if (
+    methods.some((m) => !READ_METHODS.has(m)) ||
+    cmd.includes('::') ||
+    /[\w)\]]\s*\.\s*['"$(]/.test(cmd) ||
+    /-membername/i.test(cmd) ||
+    /\$[\w:]+(\.\w+)+\s*[-+*/]?=(?!=)/.test(cmd)
+  ) {
     return ask(PROGRAM)
   }
-  for (const piece of scriptPieces(cmd)) {
+  const pieces = scriptPieces(cmd)
+  const all = pieces.flat()
+  let cd = false
+  let recursive = false
+  for (const raw of all) {
+    const bad = judgePathWord(raw, d, s)
+    if (bad) return bad
+    // a secret-looking file named in the command (the Read tool refuses the same file)
+    const last = unquote(raw).split(/[\\/]/).pop() ?? ''
+    if (/[\\/~.]/.test(raw) && SECRET_NAME.test(last)) return ask(OUT_OF_SCOPE)
+    if (RECURSIVE_FLAG.test(raw)) recursive = true
+  }
+  for (const piece of pieces) {
     const words = [...piece]
     while (words.length > 0 && KEYWORDS.has(words[0].toLowerCase())) words.shift()
     if (words.length === 0) continue
-    // a quoted word in command position can be a program run with `& "…"`
-    const w = words[0].replace(/^['"]|['"]$/g, '')
+    const w = unquote(words[0])
     if (/[\\/]/.test(w) || /\.(ps1|psm1|bat|cmd|exe|com|py|pyw|js|mjs|cjs|vbs|sh)$/i.test(w)) return ask(SCRIPT)
+    // bash runs a quoted word or a variable in command position
+    if (bashTool && /^['"$]/.test(words[0])) return ask(PROGRAM)
     // variables, strings, numbers, operators, and properties of what came before: "(…).Count"
     if (w === '' || /^[$'"\d-]/.test(words[0]) || /^\.[A-Za-z_]/.test(w)) continue
     if (w.startsWith('[')) return ask(PROGRAM)
@@ -195,6 +275,21 @@ function judgeShell(cmd: string, d: Dirs, s: AgentScope): Deny | null {
     if (RUNNERS.has(name)) return ask(SCRIPT)
     if (DOWNLOAD.has(name)) return ask('내려받기')
     if (!READ_OK.has(name)) return ask(PROGRAM)
+    // "% Delete": ForEach-Object calls a member by name
+    if (FOREACH.has(name) && words.length > 1 && !/^-(process|begin|end)$/i.test(words[1])) return ask(PROGRAM)
+    if (name === 'sort' && words.some((x) => /^(-o|--output)/.test(x))) return ask(FILE_CHANGE)
+    if (name === 'tree' || name === 'du') recursive = true
+    if (CD.has(name)) cd = true
+  }
+  if (recursive) {
+    // a walk from the user folder or above goes through AppData; after cd, "." is somewhere else
+    if (cd) return ask(OUT_OF_SCOPE)
+    for (const raw of all) {
+      const w = unquote(raw)
+      if (!(w.startsWith('~') || /^[a-z]:/i.test(w))) continue
+      const abs = norm(w, s.workDir, s.home)
+      if (abs === null || coversAppData(abs, d)) return ask(OUT_OF_SCOPE)
+    }
   }
   return null
 }
@@ -236,7 +331,7 @@ function judge(call: ToolCall, s: AgentScope): Deny | null {
   const { tool, input } = call
   switch (tool) {
     case 'Read':
-      return readable(norm(str(input.file_path) ?? '', s.workDir, s.home), d) ? null : ask(OUT_OF_SCOPE)
+      return readDeny(norm(str(input.file_path) ?? '', s.workDir, s.home), d)
     case 'Glob':
     case 'Grep':
     case 'LS':
@@ -250,7 +345,7 @@ function judge(call: ToolCall, s: AgentScope): Deny | null {
     }
     case 'Bash':
     case 'PowerShell':
-      return judgeShell(str(input.command) ?? '', d, s)
+      return judgeShell(str(input.command) ?? '', d, s, tool === 'Bash')
     case 'WebSearch':
     case 'TodoWrite':
       return null
