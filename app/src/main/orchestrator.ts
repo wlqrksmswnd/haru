@@ -272,6 +272,7 @@ const MISSED_MAX_MS = 24 * 3_600_000
 const LATE_MS = 60_000
 const NO_WATCH = '지켜보기를 쓸 수 없어요'
 const NO_AGENT = '맡기는 일을 쓸 수 없어요'
+const SCREEN_SHOT_FAILED = '화면을 못 찍었어요'
 const NOT_CONNECTED = "Google에 연결되지 않았어요. 트레이에서 'Google 연결'을 눌러 주세요"
 /** Commands that do not run on a project. */
 const NO_PROJECT = new Set<string>([
@@ -338,7 +339,9 @@ const NOT_LEARNED = new Set<string>([
   // the task may name files, people or what is bought: kept out like a question
   'delegate',
   'agentStatus',
-  'agentCancel'
+  'agentCancel',
+  // the question may say what is on the screen; the screenshot itself is never kept
+  'askScreen'
 ])
 
 /** A miss of these says what was looked for: other commands as candidates would only hide it. */
@@ -1751,6 +1754,9 @@ export class Orchestrator {
         return d.agent ? d.agent.status() : { present: bubble(NO_AGENT) }
       case 'agentCancel':
         return d.agent ? d.agent.cancel() : { present: bubble(NO_AGENT) }
+      case 'askScreen':
+        // asked by voice it goes to screen() before run(); nothing else runs it (no macro, no routine)
+        return { present: bubble(SCREEN_SHOT_FAILED) }
       case 'openSite':
         if (!isWebUrl(intent.url)) return { present: bubble('열 수 없는 주소예요') }
         d.openUrl(intent.url)

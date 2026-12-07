@@ -13,6 +13,7 @@ import { isRecentFiles, parseFind, parseOpenFolder } from './fileParse'
 import { parseWatch } from '../watch/watchParse'
 import { parseDeleteEvent, parseMoveEvent } from '../google/eventEdit'
 import { isTaskQuery, parseAddTask } from '../google/tasks'
+import { parseScreenQuestion } from './screenParse'
 
 // "음": Whisper often writes a short "응" that way (PC test 2026-12-05)
 const YES = /^(응|음|어|네|예|넵|그래|좋아|맞아|웅)(\s*(그래|좋아|해|해줘))?$/
@@ -321,6 +322,11 @@ export function matchIntent(text: string, now: Date = new Date()): Intent | null
   // Windows: "크롬 왼쪽, VS Code 오른쪽", "크롬 최대화해줘" (stage 3.5-2)
   const placements = parseArrange(t)
   if (placements) return { kind: 'arrangeWindows', placements }
+
+  // Screen questions, after windows and files and before the app rules: "나이트 라이트 어디서 켜"
+  // is no app called "나이트 라이트 어디서" (stage 3.5-6)
+  const screen = parseScreenQuestion(t)
+  if (screen) return { kind: 'askScreen', question: t, where: screen.where }
 
   // "VS 코드로 (하루) 열어줘": open a project in VS Code; "VS 코드를 열어줘" is the app
   const inCode = t.match(VS_CODE_OPEN)
