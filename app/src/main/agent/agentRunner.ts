@@ -27,7 +27,23 @@ export const AGENT_DENY = [
   'Read(~/AppData/Roaming/Haru/*.json)',
   'Read(~/AppData/Roaming/Haru/*.jsonl)',
   'Read(~/AppData/Roaming/Haru/*.bin)',
-  'Read(~/AppData/Roaming/Haru/*.ps1)'
+  'Read(~/AppData/Roaming/Haru/*.ps1)',
+  // anywhere, also in folders the user named: these rules filter Grep results too (checked live),
+  // so a .env inside a readable folder never reaches the agent even if the hook is down
+  'Read(**/.*)',
+  'Read(**/.*/**)',
+  'Read(**/*secret*)',
+  'Read(**/*token*)',
+  'Read(**/*passw*)',
+  'Read(**/*credential*)',
+  'Read(**/*api_key*)',
+  'Read(**/*api-key*)',
+  'Read(**/*apikey*)',
+  'Read(**/*.pem)',
+  'Read(**/*.key)',
+  'Read(**/*.pfx)',
+  'Read(**/id_rsa*)',
+  'Read(**/id_ed25519*)'
 ]
 
 export type AgentChild = {

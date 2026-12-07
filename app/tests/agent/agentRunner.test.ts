@@ -153,6 +153,14 @@ describe('AgentRunner', () => {
     expect(settings.hooks.PreToolUse[0].hooks[0].url).toBe('http://127.0.0.1:47615/agent/pretool')
     expect(settings.permissions.allow).toBeUndefined()
     expect(settings.permissions.deny).toContain('Read(~/.*/**)')
+    // hidden and secret-named files anywhere: Grep results are filtered by these too (live check B)
+    for (const rule of [
+      'Read(**/.*)', 'Read(**/.*/**)', 'Read(**/*secret*)', 'Read(**/*token*)', 'Read(**/*passw*)',
+      'Read(**/*credential*)', 'Read(**/*api_key*)', 'Read(**/*api-key*)', 'Read(**/*apikey*)',
+      'Read(**/*.pem)', 'Read(**/*.key)', 'Read(**/*.pfx)', 'Read(**/id_rsa*)', 'Read(**/id_ed25519*)'
+    ]) {
+      expect(settings.permissions.deny).toContain(rule)
+    }
     expect(s.child.written.join('')).toContain('표 만들기')
     expect(s.child.ended).toBe(true)
 
