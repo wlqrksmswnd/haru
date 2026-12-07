@@ -21,6 +21,17 @@ export type ChatProfile = {
   notRunning: string
   /** The window the room search lives in (KakaoTalk: the friend list, never a chat window) */
   mainWindow(w: { title: string; className: string }): boolean
+  /**
+   * Only one window may pass `mainWindow`: with two (a chat room whose name is the main window's
+   * title) nothing is done. KakaoTalk, whose main window is known by title only (final review).
+   */
+  oneMainWindow: boolean
+  /**
+   * The focus before the search key says this may not be the main window (KakaoTalk: a text box in
+   * it, as a chat room's message box would be): nothing is pressed. Fails safe when the main
+   * window's own search box still has the focus from before.
+   */
+  notMainFocus?(f: FocusInfo, mainHwnd: number): boolean
   openSearch: 'ctrl+f' | 'ctrl+k'
   /** The focus is the search box of the main window: only then is the name typed */
   isSearchBox(f: FocusInfo, mainHwnd: number): boolean
@@ -43,7 +54,11 @@ export const CHAT_PROFILES: Record<ChatApp, ChatProfile> = {
   kakao: {
     exe: 'KakaoTalk',
     notRunning: '카카오톡이 안 켜져 있어요',
+    // Title only: the main window's class was not measured (user check). A chat room and the main
+    // window may share one class, so none is required here.
     mainWindow: (w) => KAKAO_MAIN.has(norm(w.title)),
+    oneMainWindow: true,
+    notMainFocus: (f, mainHwnd) => f.kind === 'edit' && f.topHwnd === mainHwnd,
     openSearch: 'ctrl+f',
     isSearchBox: (f, mainHwnd) => f.kind === 'edit' && mainHwnd !== 0 && f.topHwnd === mainHwnd,
     isMessageBox: (f) => f.kind === 'edit',
@@ -54,6 +69,8 @@ export const CHAT_PROFILES: Record<ChatApp, ChatProfile> = {
     exe: 'Discord',
     notRunning: '디스코드가 안 켜져 있어요',
     mainWindow: (w) => w.title.trim() !== '',
+    // a Discord room is the main window: the room checks happen in the search box instead
+    oneMainWindow: false,
     openSearch: 'ctrl+k',
     isSearchBox: (f) => f.kind === 'edit' && /빠른 전환|Quick switcher|어디로/i.test(f.name),
     isMessageBox: (f) => f.kind === 'edit' && /^(메시지|Message) /.test(f.name),

@@ -903,13 +903,12 @@ function start(): void {
   // KakaoTalk / Discord rooms: the name is typed and the message put in, never sent (stage 3.5-7)
   const sameProfileExe = (w: Win, p: ChatProfile): boolean => w.exe.replace(/\.exe$/i, '').toLowerCase() === p.exe.toLowerCase()
   const chatting: ChatDeps = {
-    findMain: async (p) => {
-      const w = (await listWindows()).find(
-        (x) => sameProfileExe(x, p) && x.title.trim() !== '' && p.mainWindow({ title: x.title, className: '' })
-      )
-      return w ? { hwnd: w.hwnd, pid: w.pid, exe: w.exe, title: w.title, className: '', elevated: false } : null
-    },
-    running: async (p) => (await listWindows()).some((x) => sameProfileExe(x, p)),
+    // The window list has no class: chat.ts picks the main window by title (unique for KakaoTalk)
+    // and checks it again with the helper's front, which has the real class
+    windows: async (p) =>
+      (await listWindows())
+        .filter((x) => sameProfileExe(x, p))
+        .map((w) => ({ hwnd: w.hwnd, pid: w.pid, exe: w.exe, title: w.title, className: '', elevated: false })),
     bringFront: typing.bringFront,
     front: typing.front,
     focus: typing.focus,

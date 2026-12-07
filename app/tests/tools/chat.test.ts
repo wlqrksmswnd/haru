@@ -16,6 +16,8 @@ const win = (over: Partial<ListenTarget> = {}): ListenTarget => ({
 const focus = (kind: FocusInfo['kind'], name: string, topHwnd = 10): FocusInfo => ({ kind, name, className: '', topHwnd })
 const SEARCH = focus('edit', '어디로 가고 싶으세요? 빠른 전환')
 const MESSAGE = focus('edit', '메시지 @민수')
+/** KakaoTalk's main window before Ctrl+F: the friend list has the focus, no text box */
+const FRIENDS = focus('other', '친구')
 const discord: ChatIntent = { kind: 'chatMessage', app: 'discord', to: '민수', message: '10분 늦을 것 같아', indirect: false }
 const kakao: ChatIntent = { ...discord, app: 'kakao' }
 const text = (p: Presentation): string => (p.kind === 'bubble' ? p.text : p.title)
@@ -29,8 +31,7 @@ function setup(over: Partial<ChatDeps> & { fronts?: ListenTarget[]; focuses?: Fo
   let o = 0
   const log = vi.fn()
   const d: ChatDeps = {
-    findMain: async () => win(),
-    running: async () => true,
+    windows: async () => [win()],
     bringFront: async () => {
       calls.push('bring')
     },
@@ -117,7 +118,7 @@ describe('openChatAndType', () => {
   it('카카오톡: Enter 직전 앞 창이 채팅 창이면 멈춘다', async () => {
     const main = win({ exe: 'KakaoTalk.exe', title: '카카오톡' })
     const chat = win({ hwnd: 99, exe: 'KakaoTalk.exe', title: '엄마' })
-    const { d, calls } = setup({ findMain: async () => main, fronts: [main, chat], focuses: [focus('edit', '검색')] })
+    const { d, calls } = setup({ windows: async () => [main], fronts: [main, chat], focuses: [FRIENDS, focus('edit', '검색')] })
     const p = await openChatAndType(d, kakao)
     expect(calls).not.toContain('enter')
     expect(calls.filter((c) => c.startsWith('type:'))).toEqual(['type:민수'])
@@ -128,18 +129,18 @@ describe('openChatAndType', () => {
     const main = win({ exe: 'KakaoTalk.exe', title: '카카오톡' })
     const room = win({ hwnd: 99, exe: 'KakaoTalk.exe', title: '민수' })
     const { d, calls } = setup({
-      findMain: async () => main,
+      windows: async () => [main],
       fronts: [main, main, room],
-      focuses: [focus('edit', '검색'), focus('edit', '', 99)]
+      focuses: [FRIENDS, focus('edit', '검색'), focus('edit', '', 99)]
     })
     const p = await openChatAndType(d, kakao)
-    expect(calls).toEqual(['bring', 'front', 'ctrl+f', 'focus', 'type:민수', 'front', 'enter', 'front', 'focus', 'type:10분 늦을 것 같아'])
+    expect(calls).toEqual(['bring', 'front', 'focus', 'ctrl+f', 'focus', 'type:민수', 'front', 'enter', 'front', 'focus', 'type:10분 늦을 것 같아'])
     expect(text(p)).toContain('민수 방에 넣었어요')
   })
 
   it('카카오톡: 찾기 칸이 다른 창의 칸이면(topHwnd가 다름) 치지 않는다', async () => {
     const main = win({ exe: 'KakaoTalk.exe', title: '카카오톡' })
-    const { d, calls } = setup({ findMain: async () => main, fronts: [main], focuses: [focus('edit', '검색', 55)] })
+    const { d, calls } = setup({ windows: async () => [main], fronts: [main], focuses: [FRIENDS, focus('edit', '검색', 55)] })
     await openChatAndType(d, kakao)
     expect(calls.filter((c) => c.startsWith('type:') || c === 'enter')).toEqual([])
   })
@@ -192,14 +193,14 @@ describe('openChatAndType', () => {
   })
 
   it('앱이 안 켜져 있으면 안내', async () => {
-    const { d, calls } = setup({ findMain: async () => null, running: async () => false })
+    const { d, calls } = setup({ windows: async () => [] })
     expect(text(await openChatAndType(d, discord))).toBe('디스코드가 안 켜져 있어요')
     expect(text(await openChatAndType(d, kakao))).toBe('카카오톡이 안 켜져 있어요')
     expect(calls).toEqual([])
   })
 
   it('카카오톡 창은 있는데 메인 창이 없으면 못 열었다고', async () => {
-    const { d, calls } = setup({ findMain: async () => null, running: async () => true })
+    const { d, calls } = setup({ windows: async () => [win({ hwnd: 99, exe: 'KakaoTalk.exe', title: '엄마' })] })
     expect(text(await openChatAndType(d, kakao))).toBe("'민수' 방을 못 열었어요")
     expect(calls).toEqual([])
   })
@@ -306,12 +307,56 @@ describe('fix round 1', () => {
     const main = win({ exe: 'KakaoTalk.exe', title: '카카오톡' })
     const room = win({ hwnd: 99, exe: 'KakaoTalk.exe', title: '민수' })
     const { d, calls } = setup({
-      findMain: async () => main,
+      windows: async () => [main],
       fronts: [main, main, room],
-      focuses: [focus('edit', '검색'), focus('edit', '', 10)]
+      focuses: [FRIENDS, focus('edit', '검색'), focus('edit', '', 10)]
     })
     const p = await openChatAndType(d, kakao)
     expect(p.kind).toBe('card')
     expect(typed(calls)).toEqual(['type:민수'])
+  })
+})
+
+describe('final review', () => {
+  const main = win({ exe: 'KakaoTalk.exe', title: '카카오톡' })
+  const room = win({ hwnd: 99, exe: 'KakaoTalk.exe', title: '민수' })
+  const keys = (calls: string[]): string[] => calls.filter((c) => c.startsWith('type:') || ['enter', 'ctrl+f', 'ctrl+k'].includes(c))
+
+  it('카카오톡: 제목이 카카오톡인 창이 둘이면(이름이 카카오톡인 대화방) 아무 키도 누르지 않는다', async () => {
+    const named = win({ hwnd: 77, exe: 'KakaoTalk.exe', title: '카카오톡' })
+    const { d, calls } = setup({ windows: async () => [main, named, room], fronts: [main, main, room], focuses: [FRIENDS, focus('edit', '검색'), focus('edit', '', 99)] })
+    const p = await openChatAndType(d, kakao)
+    expect(calls).toEqual([])
+    expect(text(p)).toBe("'민수' 방을 못 열었어요")
+  })
+
+  it('카카오톡: 메인 창 하나와 채팅 창들이면 메인 창으로 간다', async () => {
+    const { d, calls } = setup({ windows: async () => [room, main], fronts: [main, main, room], focuses: [FRIENDS, focus('edit', '검색'), focus('edit', '', 99)] })
+    const p = await openChatAndType(d, kakao)
+    expect(keys(calls)).toEqual(['ctrl+f', 'type:민수', 'enter', 'type:10분 늦을 것 같아'])
+    expect(text(p)).toContain('민수 방에 넣었어요')
+  })
+
+  it('카카오톡: Ctrl+F 전에 그 창의 입력칸에 포커스가 있으면(대화방일 수 있음) 아무것도 치지 않는다', async () => {
+    const { d, calls } = setup({ windows: async () => [main], fronts: [main], focuses: [focus('edit', '', 10)] })
+    const p = await openChatAndType(d, kakao)
+    expect(keys(calls)).toEqual([])
+    expect(text(p)).toBe("'민수' 방을 못 열었어요")
+  })
+
+  it('앞으로 온 창의 실제 제목·클래스가 메인 창이 아니면 멈춘다', async () => {
+    const { d, calls } = setup({ windows: async () => [main], fronts: [win({ exe: 'KakaoTalk.exe', title: '민수', className: 'EVA_Window_Dblclk' })] })
+    const p = await openChatAndType(d, kakao)
+    expect(keys(calls)).toEqual([])
+    expect(text(p)).toBe("'민수' 방을 못 열었어요")
+  })
+
+  it('Discord: 첫 확인에서도 메시지 칸이면 이름을 치지 않는다(빠른 전환처럼 보여도)', async () => {
+    const both = focus('edit', '메시지 빠른 전환') // a message box whose name also says 빠른 전환
+    const { d, calls } = setup({ focuses: [both] })
+    const p = await openChatAndType(d, discord)
+    expect(calls.filter((c) => c.startsWith('type:') || c === 'enter')).toEqual([])
+    expect(calls).toContain('escape')
+    expect(text(p)).toBe("'민수' 방을 못 열었어요")
   })
 })

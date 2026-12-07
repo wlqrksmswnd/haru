@@ -12,10 +12,11 @@ import type { FocusInfo, ListenTarget } from './uiTypes'
  */
 
 export type ChatDeps = {
-  /** The main window of the app (KakaoTalk: the friend list, not a chat window); null when there is none. */
-  findMain(p: ChatProfile): Promise<ListenTarget | null>
-  /** Whether the app has any window at all (to tell "not running" from "could not open"). */
-  running(p: ChatProfile): Promise<boolean>
+  /**
+   * Every top-level window of the app (none: not running). The main window is picked here with
+   * the profile (KakaoTalk: the friend list, not a chat window).
+   */
+  windows(p: ChatProfile): Promise<ListenTarget[]>
   bringFront(hwnd: number): Promise<void>
   front(): Promise<ListenTarget | null>
   focus(hwnd: number): Promise<FocusInfo>
@@ -57,13 +58,20 @@ export async function openChatAndType(d: ChatDeps, i: ChatIntent): Promise<Prese
   if (message === '') return bubble('넣을 글이 없어요')
   if ([...message].length > MAX_TYPE_CHARS) return bubble('글이 너무 길어요(2,000자까지)')
 
-  const main = await d.findMain(p)
-  if (!main) return (await d.running(p)) ? notOpened(to) : bubble(p.notRunning)
+  const wins = await d.windows(p)
+  if (wins.length === 0) return bubble(p.notRunning)
+  const main = pickMain(p, wins)
+  if (!main) return notOpened(to)
 
   await d.bringFront(main.hwnd)
   await d.wait(BRING_FRONT_MS)
+  // The helper's front gives the window's real class: the profile sees it once more
   const first = await d.front()
-  if (!first || first.hwnd !== main.hwnd) return notOpened(to)
+  if (!first || first.hwnd !== main.hwnd || !p.mainWindow({ title: first.title, className: first.className })) {
+    return notOpened(to)
+  }
+  // A text box with the focus before the search key: maybe a chat room, not the main window
+  if (p.notMainFocus && p.notMainFocus(await d.focus(main.hwnd), main.hwnd)) return notOpened(to)
 
   // Any throw from here to Enter: Esc closes the search, nothing more is done. Enter is only reached
   // through the checks below, so no path of this block presses it by accident.
@@ -71,7 +79,7 @@ export async function openChatAndType(d: ChatDeps, i: ChatIntent): Promise<Prese
     if (!(await d.chord(main.hwnd, p.openSearch))) return notOpened(to)
     await d.wait(SEARCH_OPEN_MS)
     // Not the search box: nothing is typed (the name + Enter would go out as a message). Esc closes what opened.
-    if (!p.isSearchBox(await d.focus(main.hwnd), main.hwnd)) {
+    if (!searching(i.app, p, await d.focus(main.hwnd), main.hwnd)) {
       await d.chord(main.hwnd, 'escape')
       return notOpened(to)
     }
@@ -89,8 +97,7 @@ export async function openChatAndType(d: ChatDeps, i: ChatIntent): Promise<Prese
       const now = await d.front()
       stillSearching = now !== null && now.hwnd === main.hwnd
     } else {
-      const f = await d.focus(main.hwnd)
-      stillSearching = p.isSearchBox(f, main.hwnd) && !p.isMessageBox(f)
+      stillSearching = searching(i.app, p, await d.focus(main.hwnd), main.hwnd)
     }
     if (!stillSearching) {
       await d.chord(main.hwnd, 'escape')
@@ -149,6 +156,25 @@ export async function openChatAndType(d: ChatDeps, i: ChatIntent): Promise<Prese
   } catch {
     return copyCard(`'${to}' 방에 넣지 못했어요`)
   }
+}
+
+/**
+ * The main window among the app's windows, or null. With `oneMainWindow` (KakaoTalk) a second
+ * window that passes `mainWindow` (a chat room named "카카오톡") means none: no key is pressed.
+ */
+export function pickMain(p: ChatProfile, wins: ListenTarget[]): ListenTarget | null {
+  const mains = wins.filter((w) => w.title.trim() !== '' && p.mainWindow({ title: w.title, className: w.className }))
+  if (p.oneMainWindow && mains.length !== 1) return null
+  return mains[0] ?? null
+}
+
+/**
+ * The focus is the search box. Discord also: no message box (its quick switcher and a room are
+ * one window), the same test before the name and before Enter. KakaoTalk's isMessageBox is any
+ * text box, its search box included, so the window check (topHwnd) does that work there.
+ */
+function searching(app: ChatIntent['app'], p: ChatProfile, f: FocusInfo, mainHwnd: number): boolean {
+  return p.isSearchBox(f, mainHwnd) && (app === 'kakao' || !p.isMessageBox(f))
 }
 
 /** KakaoTalk: a text box. Discord: the box named "메시지 …". */
