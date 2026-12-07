@@ -192,6 +192,24 @@ describe('DesktopHost', () => {
     expect(f.spawned).toHaveLength(0)
   })
 
+  // Review fix 1: an IME that cannot be put back must not be typed over silently.
+  it('passes the helper\'s ime error through and the helper refuses on a failed IME commit', async () => {
+    const f = fakeSpawner()
+    const host = new DesktopHost(f.spawn, { scriptPath: 'h.ps1' })
+    const r = host.request({ op: 'typeText', hwnd: 9, text: '좋아' })
+    f.children[0].emit(JSON.stringify({ id: 1, ok: false, error: 'ime' }))
+    await expect(r).resolves.toEqual({ ok: false, error: 'ime' })
+    expect(HOST_SCRIPT).toContain('static bool CommitComposition(IntPtr h)')
+    expect(HOST_SCRIPT).toContain('if (!CommitComposition(h)) throw new Exception("ime");')
+  })
+
+  // Review fix 2: "on"/"off" on a control without a toggle must not press it.
+  it('the helper does not press a control without a toggle for on/off', () => {
+    expect(HOST_SCRIPT).toContain(
+      'if (action == "on" || action == "off") {\n      if (!e.TryGetCurrentPattern(TogglePattern.Pattern, out p)) throw new Exception("no pattern");'
+    )
+  })
+
   it('the helper has the new ops and its own newline and front checks', () => {
     for (const op of ['front', 'focusInfo', 'typeText', 'chord', 'uiaList', 'uiaPress', 'uiaDump'])
       expect(HOST_SCRIPT).toContain(`'${op}' {`)

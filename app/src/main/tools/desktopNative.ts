@@ -270,10 +270,12 @@ public static class HaruNative {
     if (SendInput((uint)a.Length, a, Marshal.SizeOf(typeof(INPUT))) != a.Length) throw new Exception("input blocked");
   }
 
-  static IntPtr ImeControl(IntPtr ime, int cmd, long value) {
+  // False when the message did not get through (hung window, timeout): not the same as a 0 answer.
+  static bool ImeControl(IntPtr ime, int cmd, long value, out long result) {
     IntPtr r;
-    SendMessageTimeout(ime, WM_IME_CONTROL, new IntPtr(cmd), new IntPtr(value), SMTO_ABORTIFHUNG, 200, out r);
-    return r;
+    bool sent = SendMessageTimeout(ime, WM_IME_CONTROL, new IntPtr(cmd), new IntPtr(value), SMTO_ABORTIFHUNG, 200, out r) != IntPtr.Zero;
+    result = r.ToInt64();
+    return sent;
   }
 
   // A Hangul syllable still being composed would land after the typed text (seen in the
@@ -282,18 +284,25 @@ public static class HaruNative {
   // and leaves the mode as it was. (Switching the conversion mode instead also commits, but
   // then the IME reports its state wrongly.) English mode has nothing to commit. The IME takes
   // the close a moment later: opened at once, it stayed closed (English) in the test.
-  static void CommitComposition(IntPtr h) {
+  // False when the IME could not be asked, or stays closed: then nothing may be typed (it would
+  // mix, and the user's Hangul mode would be lost without a word). No IME window: nothing to do.
+  static bool CommitComposition(IntPtr h) {
     IntPtr ime = ImmGetDefaultIMEWnd(h);
-    if (ime == IntPtr.Zero) return;
-    if (ImeControl(ime, IMC_GETOPENSTATUS, 0) == IntPtr.Zero) return;
-    if ((ImeControl(ime, IMC_GETCONVERSIONMODE, 0).ToInt64() & IME_CMODE_NATIVE) == 0) return;
-    ImeControl(ime, IMC_SETOPENSTATUS, 0);
+    if (ime == IntPtr.Zero) return true;
+    long open, conv, ignored;
+    if (!ImeControl(ime, IMC_GETOPENSTATUS, 0, out open)) return false;
+    if (open == 0) return true;
+    if (!ImeControl(ime, IMC_GETCONVERSIONMODE, 0, out conv)) return false;
+    if ((conv & IME_CMODE_NATIVE) == 0) return true;
+    if (!ImeControl(ime, IMC_SETOPENSTATUS, 0, out ignored)) return false;
     for (int i = 0; i < 5; i++) {
       Thread.Sleep(30);
-      ImeControl(ime, IMC_SETOPENSTATUS, 1);
+      ImeControl(ime, IMC_SETOPENSTATUS, 1, out ignored);
       Thread.Sleep(30);
-      if (ImeControl(ime, IMC_GETOPENSTATUS, 0) != IntPtr.Zero) return;
+      if (ImeControl(ime, IMC_GETOPENSTATUS, 0, out open) && open != 0) return true;
     }
+    ImeControl(ime, IMC_SETOPENSTATUS, 1, out ignored); // one last try to leave it as it was
+    return false;
   }
 
   // Unicode key input (VK_PACKET), 50 UTF-16 units at a time with 10 ms between. Never a line
@@ -302,7 +311,7 @@ public static class HaruNative {
   public static void TypeText(long hwnd, string text) {
     if (text.IndexOf((char)13) >= 0 || text.IndexOf((char)10) >= 0) throw new Exception("newline");
     IntPtr h = Typable(hwnd);
-    CommitComposition(h);
+    if (!CommitComposition(h)) throw new Exception("ime");
     int i = 0;
     while (i < text.Length) {
       int end = Math.Min(text.Length, i + 50);
@@ -543,12 +552,14 @@ public static class HaruUi {
     throw new Exception(done ? "gone" : "timeout");
   }
 
-  // on/off: a toggle already in that state is left alone. press: Invoke, Toggle, SelectionItem,
+  // on/off: a toggle already in that state is left alone, and a control without a toggle is not
+  // pressed at all (no pattern). press: Invoke, Toggle, SelectionItem,
   // ExpandCollapse, then the MSAA default action. Returns the toggle state, if it has one.
   public static string Press(long hwnd, string id, string action) {
     AutomationElement e = Find(Root(hwnd), id);
     object p;
-    if ((action == "on" || action == "off") && e.TryGetCurrentPattern(TogglePattern.Pattern, out p)) {
+    if (action == "on" || action == "off") {
+      if (!e.TryGetCurrentPattern(TogglePattern.Pattern, out p)) throw new Exception("no pattern");
       TogglePattern tp = (TogglePattern)p;
       for (int i = 0; i < 2 && Toggle(e, false) != action; i++) {
         tp.Toggle();

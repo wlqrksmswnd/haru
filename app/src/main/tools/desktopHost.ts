@@ -29,14 +29,19 @@ export type HostRequest =
   | { op: 'focusInfo'; hwnd: number }
   /**
    * Types the text as Unicode key input, never Enter. Errors: newline (checked here too),
-   * not front (another window is in front, also checked between chunks), elevated, gone.
+   * not front (another window is in front, also checked between chunks), elevated, gone,
+   * ime (a Hangul syllable being composed could not be committed, or the IME could not be
+   * opened again after: nothing was typed).
    */
   | { op: 'typeText'; hwnd: number; text: string }
   /** One of four fixed keys, only into the front window (errors: not front, elevated, gone). */
   | { op: 'chord'; hwnd: number; keys: 'ctrl+f' | 'ctrl+k' | 'escape' | 'enter' }
   /** Buttons, menu items, checks, toggles, tabs, list items and links by name (reply `controls`). */
   | { op: 'uiaList'; hwnd: number }
-  /** Presses a control from uiaList without the mouse (reply `toggle`; errors: gone, no pattern). */
+  /**
+   * Presses a control from uiaList without the mouse (reply `toggle`; errors: gone, timeout,
+   * no pattern). on/off only for a control with a toggle: any other gets no pattern, unpressed.
+   */
   | { op: 'uiaPress'; hwnd: number; id: string; action: 'press' | 'on' | 'off' }
   /**
    * ControlType, Name and ClassName as an indented tree, for app profiles (reply `dump`). Can take
