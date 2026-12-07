@@ -447,6 +447,29 @@ test('pressing a named control reads as pressControl, before the app rules', () 
   expect(matchIntent('크롬 켜줘')).toEqual({ kind: 'launchApp', app: '크롬' })
 })
 
+// final review: "where" questions stay screen questions (stage 3.5-6), questions press nothing
+test.each(['설정 어디서 눌러?', '저장 버튼 어디서 눌러'])('%s → askScreen (where)', (said) => {
+  expect(matchIntent(said)).toMatchObject({ kind: 'askScreen', where: true })
+})
+test.each(['어디 눌러?', '뭐 눌러', '이거 눌러?', '저장 버튼 눌러?', '저장 버튼 눌러줘？', '뭘 눌러야 돼', '왜 안 눌러'])(
+  '%s → no pressControl',
+  (said) => {
+    expect(matchIntent(said)).not.toMatchObject({ kind: 'pressControl' })
+  }
+)
+
+// final review d: volume words are no control; the AI reads these as before stage 3.5-7
+test.each(['크롬에서 소리 꺼줘', '유튜브에서 소리 꺼줘', '크롬에서 볼륨 꺼줘', '크롬에서 음소거 켜줘', '유튜브에서 음량 꺼줘'])(
+  '%s → no pressControl',
+  (said) => {
+    expect(matchIntent(said)).not.toMatchObject({ kind: 'pressControl' })
+  }
+)
+test('media-like control names still press in an app', () => {
+  expect(matchIntent('스포티파이에서 다음 눌러')).toEqual({ kind: 'pressControl', app: '스포티파이', control: '다음', action: 'press' })
+  expect(matchIntent('스포티파이에서 재생 버튼 눌러')).toEqual({ kind: 'pressControl', app: '스포티파이', control: '재생', action: 'press' })
+})
+
 test('a chat message reads as chatMessage, before typing and the app rules', () => {
   expect(matchIntent('디스코드로 민수한테 10분 늦는다고 보내줘')).toEqual({
     kind: 'chatMessage', app: 'discord', to: '민수', message: '10분 늦는다', indirect: true

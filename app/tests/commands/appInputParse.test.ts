@@ -47,7 +47,13 @@ describe('parsePress', () => {
   ])('%s', (said, want) => {
     expect(parsePress(said)).toEqual(want)
   })
-  test.each(['셔플 켜줘', '크롬 켜줘', '소리 꺼줘', '버튼 눌러줘', '크롬에서 켜줘', '스포티파이에서 셔플 찾아줘'])(
+  test.each([
+    '셔플 켜줘', '크롬 켜줘', '소리 꺼줘', '버튼 눌러줘', '크롬에서 켜줘', '스포티파이에서 셔플 찾아줘',
+    // questions (final review)
+    '저장 버튼 눌러?', '이거 눌러？', '어디 눌러', '뭐 눌러', '뭘 눌러', '설정 어디서 눌러', '어떻게 눌러', '왜 안 눌러',
+    // volume words are no control (final review d)
+    '크롬에서 소리 꺼줘', '크롬에서 볼륨 꺼줘', '크롬에서 음소거 켜줘', '크롬에서 음량 꺼줘'
+  ])(
     '%s → null',
     (said) => {
       expect(parsePress(said)).toBeNull()

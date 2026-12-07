@@ -53,15 +53,24 @@ export type PressParse = { app: string | null; control: string; action: 'press' 
 /** The verb that ends the sentence: 켜 → on, 꺼 → off, 눌러·클릭 → press. */
 const PRESS_VERB = /^(.+?)\s*(켜|꺼|눌러|누르|클릭해?)(?:\s*(?:줘|주세요|줄래|줄래요|봐|봐줘))?$/
 const CONTROL_KIND = /\s*(?:버튼|토글|스위치|체크\s*박스)$/
+/** "어디 눌러", "뭐 눌러", "설정 어디서 눌러": a question about the screen (stage 3.5-6), not a press */
+const QUESTION_WORD = /(?:^|\s)(?:어디|뭐|뭘|어떻게|왜)(?:서|를|에|가)?(?=\s|$)/
+/** "크롬에서 소리 꺼줘": the volume, not a control called 소리 (the volume rule or the AI reads it) */
+const VOLUME_WORD = /^(?:소리|볼륨|음량|음소거)(?:을|를)?$/
+
+/** The sentence ends as a question ("저장 버튼 눌러?"): no press. */
+export const endsAsQuestion = (t: string): boolean => /[?？]\s*$/.test(t)
 
 /**
  * "스포티파이에서 셔플 켜줘", "저장 버튼 눌러줘", "반복 꺼줘": a control named in an app. It needs
- * "○○에서" or the word 버튼/눌러/클릭, or "크롬 켜줘" would be a control called 크롬.
+ * "○○에서" or the word 버튼/눌러/클릭, or "크롬 켜줘" would be a control called 크롬. A question
+ * ("저장 버튼 눌러?", "어디 눌러") presses nothing.
  */
 export function parsePress(t: string): PressParse | null {
-  const s = t.trim().replace(/[.!?~]+$/, '').trim()
+  if (endsAsQuestion(t)) return null
+  const s = t.trim().replace(/[.!~]+$/, '').trim()
   const m = s.match(PRESS_VERB)
-  if (!m) return null
+  if (!m || QUESTION_WORD.test(m[1])) return null
   const action = m[2] === '켜' ? 'on' : m[2] === '꺼' ? 'off' : 'press'
   let rest = m[1].trim()
   let app: string | null = null
@@ -74,7 +83,7 @@ export function parsePress(t: string): PressParse | null {
   if (!app && !kind && action !== 'press') return null
   let control = rest.replace(CONTROL_KIND, '').trim()
   if (control.length > 2) control = control.replace(/[을를]$/, '').trim()
-  if (!control || control.length > 40) return null
+  if (!control || control.length > 40 || VOLUME_WORD.test(control)) return null
   return { app, control, action }
 }
 
