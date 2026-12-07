@@ -28,7 +28,7 @@
   - 그 밖의 도구 이름(`Task`·`Agent`·`TodoWrite` 같은 내부 도구): `TodoWrite`는 허락, 나머지는 `block`(에이전트가 다시 에이전트를 띄우지 않게). MCP 도구(`mcp__*`)는 `block`.
   - 지우기는 `classifyCommand`대로 막힌다(휴지통을 거치지 않으므로). 에이전트에게는 "지우기는 할 수 없어요"를 시스템 프롬프트로 알린다.
 - **스크립트 실행은 묻는 일**: 그래서 "사진들 PDF로 묶어줘"는 에이전트가 시작 폴더에 스크립트를 쓰고, 실행은 결과 카드의 "해줘"를 거친다(한 번 누름). 에이전트가 쓴 스크립트는 무엇이든 할 수 있으므로 자동으로 돌리지 않는다.
-- **권한 겹 둘**: 훅이 1차, `--permission-mode dontAsk`와 `--settings`의 `permissions.deny`(`Read(~/AppData/**)`, `Read(~/.*/**)` 등)가 2차다. 훅이 응답하지 못하면(하루 수신 창구 오류) 쓰기·명령은 `dontAsk`가 거절한다. 읽기 허락 규칙(`permissions.allow`)은 `Read`·`Glob`·`Grep`·`WebSearch`만 둔다. 정확한 동작은 Task 1 실험으로 확인하고 다르면 그 결과로 정한다.
+- **권한 겹 둘**: 훅이 1차, `--permission-mode dontAsk`와 `--settings`의 `permissions.deny`(`Read(~/AppData/**)`, `Read(~/.*/**)` 등)가 2차다. 훅이 응답하지 못하면(하루 수신 창구 오류) 쓰기·명령은 `dontAsk`가 거절한다. ~~읽기 허락 규칙(`permissions.allow`)은 `Read`·`Glob`·`Grep`·`WebSearch`만 둔다.~~ Task 1 실험 뒤: `permissions.allow`는 두지 않는다(훅이 죽으면 읽기까지 거절), deny 목록은 "기록"의 것, 도구는 `--tools`로 아홉 개만.
 - **해줘**: 결과 카드에 하지 않은 일을 5줄까지(`ask`만. `block`은 "막혀서 하지 않은 일"로 따로, 버튼 없음) 보이고 버튼 "모두 해줘". 누르면 확인 카드에 **정확한 명령·경로 전부**를 보이고, "응"이면 같은 세션을 `--resume <session_id>`로 이어 "사용자가 허락했어요: … 그 일만 마저 하세요"를 보낸다. 그 실행에서는 허락한 호출(도구 이름 + 입력을 정규화한 JSON이 같은 것)만 추가로 허락한다. 다르게 다시 시도하면 또 거절되어 다음 결과 카드에 나온다. 해줘로 이어가는 것은 한 작업에 3번까지.
 - **동시에 하나**: 맡긴 일이 도는 중에 또 맡기면 "지금 '○○'를 하고 있어요. 끝나면 맡겨 주세요". 대기열은 두지 않는다.
 - **시간 한도 15분**: 넘으면 프로세스 트리를 끄고 "15분이 넘어서 멈췄어요" + 그때까지 만든 파일. 하루가 꺼지면 같이 끈다.
@@ -178,3 +178,15 @@
 ## 기록
 
 (실행하며 채운다: Task 1 실험 결과, 평가 점수, PC 확인 결과, 판정 규칙을 바꾼 것.)
+
+### Task 1 실험 결과 (2026-12-07, Claude Code 2.1.336, 실제 실행 4번)
+
+- **띄우는 법**: `claude.cmd`는 `node_modules\@anthropic-ai\claude-code\bin\claude.exe`를 부르는 껍데기라서 **`claude.exe`를 직접 띄운다**(cmd.exe 따옴표 문제 없음). 찾는 순서: `%USERPROFILE%\.local\bin\claude.exe`(네이티브 설치) → `%APPDATA%\npm\node_modules\@anthropic-ai\claude-code\bin\claude.exe`(npm) → `where.exe claude.exe`. 할 일은 stdin으로 넘기면 `-p`가 받는다.
+- **인자 조합**: `-p --output-format stream-json --verbose --model sonnet --setting-sources "" --strict-mcp-config --no-chrome --permission-mode dontAsk --settings <json>` 모두 받아들여짐. 모델은 `claude-sonnet-5-5`.
+- **도구 줄이기**: 기본 도구 목록에 `Task`·`CronCreate`·`Skill`·`Monitor`·`ScheduleWakeup`·`RemoteTrigger`·`PushNotification`·`SendMessage` 등이 있다. `--tools "Read,Glob,Grep,Write,Edit,WebSearch,WebFetch,Bash,PowerShell"`로 이 아홉 개만 남긴다(판정은 그 밖을 그대로 막음). `TodoWrite`는 이 버전에 없다. `WebFetch`는 `--tools`로 이름을 대야 바로 보인다.
+- **stream-json 줄**: 첫 줄 `{"type":"system","subtype":"init","session_id","cwd","tools":[…],"model","permissionMode","apiKeySource":"none",…}`. 도구 호출은 `{"type":"assistant","message":{"content":[{"type":"tool_use","name":"Write","input":{…}}]}}`, 그 결과는 `{"type":"user",…,"tool_result_meta":[{"permission_decision":{"decision":"accept"|"reject","source":"hook"|"config"}}]}`. 중간에 `{"type":"rate_limit_event",…}`. 마지막 줄 `{"type":"result","subtype":"success","is_error":false,"result":"…","session_id","total_cost_usd":0.036,"permission_denials":[{tool_name,tool_input}],"api_error_status":null,…}`.
+- **요금제**: `ANTHROPIC_API_KEY`·`ANTHROPIC_AUTH_TOKEN`·`CLAUDECODE`·`CLAUDE_CODE_ENTRYPOINT`를 지운 환경에서 init의 `apiKeySource`가 `"none"`(요금제 OAuth)이고 결과에 5시간·7일 사용량이 `rate_limit_event`로 온다. 로그인 없음·한도 초과는 이 PC에서 재현하지 않았다: 결과의 `is_error`/`api_error_status`와 글(`login`·`/login`·`authenticat`·`api key` → 로그인, `limit`·`429`·`usage` → 한도)로 가른다.
+- **훅**: `type: "http"` 훅이 Windows에서 된다(`{"type":"http","url":"http://127.0.0.1:<port>/agent/pretool","headers":{"x-haru-agent-token":"…"},"timeout":10}`, curl 불필요). 본문은 `{session_id, transcript_path, cwd, permission_mode, hook_event_name:"PreToolUse", tool_name, tool_input, tool_use_id}`(JSON POST, `Origin` 없음). 응답 `{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":"…"}}`는 거절로 먹고(에이전트에 "hook error: <이유>"로 보임, 결과 `permission_denials`에 남음), `allow`는 `dontAsk`의 쓰기 거절을 넘는다.
+- **수신 창구가 죽었을 때**: 훅 오류는 막지 않고 넘어가서, `permissions.allow`에 있는 `Read`는 통과하고 `Write`는 `dontAsk`가 거절했다. → **`permissions.allow`를 두지 않는다**(정한 것 수정): 훅이 응답하지 못하면 읽기까지 모두 거절된다.
+- **deny 규칙이 훅보다 먼저**: `permissions.deny`의 `Read(...)`에 걸리면 훅이 불리지도 않고 거절(`--add-dir`에 넣은 폴더여도). `Read(~/.*/**)`가 Windows에서 `C:\Users\u\.haruexp\a.txt`를 막고 `Glob`(path가 그 폴더)도 막는다. `Read(~/AppData/Roaming/X/*.json)`은 그 폴더 바로 아래 json만 막고 `X\agent\t\b.txt`는 막지 않는다. → 2차 겹 deny는 `Read(~/.*/**)`, `Read(~/AppData/Local/**)`, `Read(~/AppData/LocalLow/**)`, `Read(~/AppData/Roaming/Haru/*.json)`·`*.jsonl`·`*.bin`·`*.ps1`, `Read(~/AppData/Roaming/Microsoft/**)`로 둔다(`~/AppData/**` 전체를 막으면 시작 폴더 `%APPDATA%\Haru\agent`도 막힘). 말로 짚은 폴더가 점 폴더면 읽지 못한다(받아들임).
+- **`--resume <session_id>`**: `--setting-sources ""`에서도 되고 init의 `session_id`가 같다.
