@@ -70,7 +70,7 @@ describe('pressFor', () => {
     const r = await pressFor(d, { kind: 'pressControl', app: '스포티파이', control: '셔플', action: 'on' })
     expect(d.windowFor).toHaveBeenCalledWith('스포티파이')
     expect(d.press).toHaveBeenCalledWith(10, 'Enable shuffle', 'on')
-    expect(d.log).toHaveBeenCalledWith({ op: 'press', exe: 'Spotify.exe', control: 'Enable shuffle' })
+    expect(d.log).toHaveBeenCalledWith({ op: 'press', exe: 'Spotify.exe', control: 'Enable shuffle', result: 'ok' })
     expect('present' in r && r.ok).toBe(true)
   })
 
@@ -183,6 +183,62 @@ describe('pressFor', () => {
     expect(d.pick).toHaveBeenCalledWith('셔플', ['Play', 'Pause'])
     expect(say(r)).toBe("'셔플' 버튼을 못 찾았어요")
     expect('present' in r && r.miss).toBe(true)
+  })
+
+  // final review f (deferred ⑮): a pick the rules did not match at all is asked first
+  it('규칙이 하나도 못 맞춘 버튼을 AI가 고르면 바로 누르지 않고 그 이름으로 묻는다', async () => {
+    const d = setup([c('Play'), c('Mix it up')], { pick: vi.fn(async () => 1) })
+    const r = await pressFor(d, { kind: 'pressControl', app: '스포티파이', control: '셔플', action: 'press' })
+    expect(d.press).not.toHaveBeenCalled()
+    if (!('confirm' in r)) throw new Error('confirm expected')
+    expect(r.confirm.prompt).toMatchObject({ kind: 'card', title: "'Mix it up' 버튼을 누를까요?" })
+    const done = await r.confirm.run()
+    expect(d.press).toHaveBeenCalledWith(10, 'Mix it up', 'press')
+    expect('present' in done && done.ok).toBe(true)
+  })
+
+  it('AI가 고른 버튼이 이미 그 상태면 묻지 않고 알려 준다', async () => {
+    const d = setup([c('Play'), c('Mix it up', 'on')], { pick: vi.fn(async () => 1) })
+    const r = await pressFor(d, { kind: 'pressControl', app: null, control: '셔플', action: 'on' })
+    expect(say(r)).toBe('이미 켜져 있어요')
+    expect(d.press).not.toHaveBeenCalled()
+  })
+
+  // final review a: the toggle the helper reports after the press
+  it('켜기를 눌렀는데 토글이 아직 꺼져 있으면 그렇게 말한다', async () => {
+    const d = setup([c('Enable shuffle', 'off')], { press: vi.fn(async () => ({ ok: true as const, toggle: 'off' as const })) })
+    const r = await pressFor(d, { kind: 'pressControl', app: null, control: '셔플', action: 'on' })
+    expect(say(r)).toBe("'Enable shuffle'을(를) 눌렀는데 아직 꺼져 있어요")
+    expect('present' in r && r.ok).toBeFalsy()
+  })
+
+  it('끄기를 눌렀는데 아직 켜져 있으면 그렇게 말한다(한글 이름은 조사를 맞춘다)', async () => {
+    const d = setup([c('셔플', 'on')], { press: vi.fn(async () => ({ ok: true as const, toggle: 'on' as const })) })
+    const r = await pressFor(d, { kind: 'pressControl', app: null, control: '셔플', action: 'off' })
+    expect(say(r)).toBe("'셔플'을 눌렀는데 아직 켜져 있어요")
+  })
+
+  it('토글이 바라던 상태가 되면 켰어요', async () => {
+    const d = setup([c('반복', 'off')], { press: vi.fn(async () => ({ ok: true as const, toggle: 'on' as const })) })
+    const r = await pressFor(d, { kind: 'pressControl', app: null, control: '반복', action: 'on' })
+    expect(say(r)).toBe("'반복' 켰어요")
+  })
+
+  // final review g (deferred ⑭): the log says what really happened
+  it('누르기가 실패하면 실행 기록에 fail', async () => {
+    const d = setup([c('Enable shuffle', 'off')], { press: vi.fn(async () => ({ ok: false as const, error: 'gone' })) })
+    await pressFor(d, { kind: 'pressControl', app: null, control: '셔플', action: 'on' })
+    expect(d.log).toHaveBeenCalledWith({ op: 'press', exe: 'Spotify.exe', control: 'Enable shuffle', result: 'fail' })
+  })
+
+  // final review e
+  it('Discord PTB·Canary 창에서도 버튼을 누르지 않는다', async () => {
+    for (const exe of ['DiscordPTB.exe', 'DiscordCanary.exe']) {
+      const d = setup([c('셔플')], { windowFor: vi.fn(async () => win({ exe })) })
+      const r = await pressFor(d, { kind: 'pressControl', app: null, control: '셔플', action: 'press' })
+      expect(say(r)).toBe('카톡·디스코드 버튼은 직접 눌러 주세요')
+      expect(d.list).not.toHaveBeenCalled()
+    }
   })
 
   it('AI 키가 없어 보낼 곳이 없으면(0개 창)도 못 찾았다고', async () => {

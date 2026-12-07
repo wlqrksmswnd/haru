@@ -885,7 +885,9 @@ function start(): void {
     },
     press: async (hwnd, id, action) => {
       const r = await host.request({ op: 'uiaPress', hwnd, id, action })
-      return r.ok ? { ok: true } : { ok: false, error: r.error }
+      // the toggle after the press: pressFor says so when it is not what was asked
+      if (!r.ok) return { ok: false, error: r.error }
+      return r.toggle ? { ok: true, toggle: r.toggle } : { ok: true }
     },
     pick: (spoken, names) => pickControl(askText, spoken, names),
     safeMode: () => config.get().safeMode,

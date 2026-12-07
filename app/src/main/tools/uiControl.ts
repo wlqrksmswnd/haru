@@ -10,7 +10,8 @@ import type { ListenTarget, UiControl } from './uiTypes'
  */
 export type PressIntent = Extract<Intent, { kind: 'pressControl' }>
 export type PressAction = PressIntent['action']
-export type PressResult = { ok: true } | { ok: false; error: string }
+/** `toggle`: the control's toggle state after the press, when it has one (the helper says). */
+export type PressResult = { ok: true; toggle?: 'on' | 'off' } | { ok: false; error: string }
 
 export type PressDeps = {
   /** The app's window (minimized is fine) or, with no app, the one listening started in. */
@@ -20,8 +21,8 @@ export type PressDeps = {
   /** The AI picks one of several names (0-based) or says null. */
   pick(spoken: string, names: string[]): Promise<number | null>
   safeMode(): boolean
-  /** The kind, the program and the button name: never anything typed. */
-  log(e: { op: 'press'; exe: string; control: string }): void
+  /** The kind, the program, the button name and whether the press went: never anything typed. */
+  log(e: { op: 'press'; exe: string; control: string; result: 'ok' | 'fail' }): void
   /** The window in front now; null when the helper could not say. */
   front(): Promise<ListenTarget | null>
   bringFront(hwnd: number): Promise<void>
@@ -38,8 +39,8 @@ const BLOCK_BUTTON =
 /** Names that remove something: asked first. */
 const DELETE_BUTTON = /삭제|지우기|지워|제거|휴지통|(?<![a-z])(?:delete|remove|trash|erase)(?![a-z])/i
 const SUBMIT_BUTTON = /제출|(?<![a-z])submit(?![a-z])/i
-/** Chat apps: a press there can send, so none is made. */
-const CHAT_EXES = new Set(['kakaotalk', 'discord'])
+/** Chat apps: a press there can send, so none is made (Discord's test builds too). */
+const CHAT_EXES = new Set(['kakaotalk', 'discord', 'discordptb', 'discordcanary'])
 
 const exeName = (exe: string): string => path.win32.parse(exe).name.toLowerCase()
 export const isChatApp = (exe: string): boolean => CHAT_EXES.has(exeName(exe))
@@ -138,6 +139,18 @@ const failText = (error: string): string => {
 const doneText = (name: string, action: PressAction): string =>
   `'${name}' ${action === 'on' ? '켰어요' : action === 'off' ? '껐어요' : '눌렀어요'}`
 
+/** 을/를 after the name; a name not ending in Hangul gets "을(를)". */
+function eul(name: string): string {
+  const ch = name.trim().slice(-1)
+  const code = ch ? ch.charCodeAt(0) : 0
+  if (code < 0xac00 || code > 0xd7a3) return '을(를)'
+  return (code - 0xac00) % 28 !== 0 ? '을' : '를'
+}
+
+/** Pressed, but the toggle the helper reports is not what was asked (final review). */
+const stillText = (name: string, state: 'on' | 'off'): string =>
+  `'${name}'${eul(name)} 눌렀는데 아직 ${state === 'on' ? '켜져' : '꺼져'} 있어요`
+
 export async function pressFor(d: PressDeps, i: PressIntent): Promise<ToolOutcome> {
   const win = await d.windowFor(i.app)
   if (!win) return said(i.app ? `'${i.app}' 창을 못 찾았어요` : '버튼을 누를 창이 없어요')
@@ -172,7 +185,10 @@ export async function pressFor(d: PressDeps, i: PressIntent): Promise<ToolOutcom
   // Several, or none: the AI may choose among the names (only names leave this PC)
   const pool = (hits.length > 1 ? hits : controls).slice(0, MAX_PICK_NAMES)
   const picked = await d.pick(i.control, pool.map((c) => c.name))
-  if (picked !== null && pool[picked]) return press(pool[picked])
+  if (picked !== null && pool[picked]) {
+    // The rules matched no name at all: the AI's pick is asked first, by its own name (deferred ⑮)
+    return hits.length === 0 ? askPicked(d, win, i.action, pool[picked]) : press(pool[picked])
+  }
   if (hits.length === 0) return missing()
   const shown = hits.slice(0, MAX_CANDIDATES)
   const rows: CardRow[] = shown.map((c, n) => ({ label: String(n + 1), value: c.name }))
@@ -187,31 +203,52 @@ export async function pressFor(d: PressDeps, i: PressIntent): Promise<ToolOutcom
   }
 }
 
+const pressCard = (win: ListenTarget, ctl: UiControl): Presentation => ({
+  kind: 'card',
+  title: `'${ctl.name}' 버튼을 누를까요?`,
+  rows: [{ label: '앱', value: path.win32.parse(win.exe).name || win.exe }],
+  actions: [
+    { id: 'yes', label: '누르기' },
+    { id: 'no', label: '취소' }
+  ]
+})
+
+/** Before any press: a blocked name, or a toggle already in the asked state. Null: go on. */
+function beforePress(win: ListenTarget, action: PressAction, ctl: UiControl): ToolOutcome | null {
+  if (buttonSafety(ctl.name, win.exe) === 'block') return said(BLOCKED)
+  if ((action === 'on' || action === 'off') && ctl.toggle === action) return said(ALREADY[action], true)
+  return null
+}
+
+/** The press itself, its log line with the real result, and the user's window given back. */
+async function doPress(d: PressDeps, win: ListenTarget, action: PressAction, ctl: UiControl): Promise<ToolOutcome> {
+  const before = await d.front()
+  const r = await d.press(win.hwnd, ctl.id, action)
+  d.log({ op: 'press', exe: win.exe, control: ctl.name, result: r.ok ? 'ok' : 'fail' })
+  // Invoke and Toggle may bring the window forward and focus the button: give the user's window back
+  const now = await d.front()
+  if (before && now && now.hwnd !== before.hwnd) await d.bringFront(before.hwnd)
+  if (!r.ok) return said(failText(r.error))
+  // on/off: the toggle after the press must be the one asked for
+  if ((action === 'on' || action === 'off') && r.toggle !== undefined && r.toggle !== action) {
+    return said(stillText(ctl.name, r.toggle))
+  }
+  return said(doneText(ctl.name, action), true)
+}
+
 /** One resolved control: the safety check, the toggle check, then the press. */
 async function pressOne(d: PressDeps, win: ListenTarget, action: PressAction, ctl: UiControl): Promise<ToolOutcome> {
+  const stop = beforePress(win, action, ctl)
+  if (stop) return stop
   const safety = buttonSafety(ctl.name, win.exe)
-  if (safety === 'block') return said(BLOCKED)
-  if ((action === 'on' || action === 'off') && ctl.toggle === action) return said(ALREADY[action], true)
-
-  const run = async (): Promise<ToolOutcome> => {
-    const before = await d.front()
-    const r = await d.press(win.hwnd, ctl.id, action)
-    d.log({ op: 'press', exe: win.exe, control: ctl.name })
-    // Invoke and Toggle may bring the window forward and focus the button: give the user's window back
-    const now = await d.front()
-    if (before && now && now.hwnd !== before.hwnd) await d.bringFront(before.hwnd)
-    return r.ok ? said(doneText(ctl.name, action), true) : said(failText(r.error))
-  }
-
+  const run = (): Promise<ToolOutcome> => doPress(d, win, action, ctl)
   if (safety === 'ok') return run()
-  const prompt: Presentation = {
-    kind: 'card',
-    title: `'${ctl.name}' 버튼을 누를까요?`,
-    rows: [{ label: '앱', value: path.win32.parse(win.exe).name || win.exe }],
-    actions: [
-      { id: 'yes', label: '누르기' },
-      { id: 'no', label: '취소' }
-    ]
-  }
-  return askOrRun(safety === 'delete' ? 'delete' : 'pressButton', d.safeMode(), prompt, run)
+  return askOrRun(safety === 'delete' ? 'delete' : 'pressButton', d.safeMode(), pressCard(win, ctl), run)
+}
+
+/** The AI picked a name the rules did not match: always asked first, whatever the safe mode. */
+function askPicked(d: PressDeps, win: ListenTarget, action: PressAction, ctl: UiControl): ToolOutcome {
+  const stop = beforePress(win, action, ctl)
+  if (stop) return stop
+  return { confirm: { prompt: pressCard(win, ctl), run: () => doPress(d, win, action, ctl) } }
 }
