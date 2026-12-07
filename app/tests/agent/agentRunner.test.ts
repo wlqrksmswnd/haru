@@ -401,6 +401,8 @@ describe('AgentRunner', () => {
     const p = systemPrompt(WORK)
     expect(p).toContain('Windows PowerShell 5.1')
     expect(p).toContain('파일을 바꾸는 명령은 한 번에 하나씩')
+    // the Read deny rules also refuse writing such a name (live: 'PASSWORD_검색_보고서.md' was refused)
+    expect(p).toContain('새 파일 이름에는 password·token·secret·key 같은 말을 넣지 않는다')
   })
 
   test('resume prompt lets the agent check and fix once', async () => {
