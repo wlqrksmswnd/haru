@@ -23,7 +23,14 @@ export function isConfirmStep(i: ExecIntent): boolean {
     // stage 3.5-5: a background agent run is not started unattended by a macro or routine
     i.kind === 'delegate' ||
     // stage 3.5-6: a screenshot goes to the AI only when the user asks then
-    i.kind === 'askScreen'
+    i.kind === 'askScreen' ||
+    // stage 3.5-7: a routine at 8 a.m. must not type into whatever window is in front
+    i.kind === 'typeText' ||
+    i.kind === 'dictate' ||
+    // a routine at 8 a.m. must not press a button in whatever window is in front
+    i.kind === 'pressControl' ||
+    // a routine at 8 a.m. must not open a chat room and type
+    i.kind === 'chatMessage'
   )
 }
 /** What a confirm step does, for "확인이 필요한 명령(…)은 묶을 수 없어요". */
@@ -35,6 +42,10 @@ export function confirmStepLabel(i: ExecIntent): string {
   if (i.kind === 'addTask') return '할 일 넣기'
   if (i.kind === 'delegate') return '맡기는 일'
   if (i.kind === 'askScreen') return '화면 보기'
+  if (i.kind === 'typeText') return '입력하기'
+  if (i.kind === 'pressControl') return '버튼 누르기'
+  if (i.kind === 'chatMessage') return '메시지 입력'
+  if (i.kind === 'dictate') return '받아쓰기'
   return '일정 저장'
 }
 /** Words after the name that only say "do it": "집중 모드 켜줘", "집중 모드를 시작해". */
@@ -128,6 +139,14 @@ export function stepLabel(i: ExecIntent): string {
       return '맡긴 일 그만'
     case 'askScreen':
       return '화면 보기'
+    case 'typeText':
+      return '입력하기'
+    case 'dictate':
+      return '받아쓰기'
+    case 'chatMessage':
+      return '메시지 입력'
+    case 'pressControl':
+      return `${i.control} ${i.action === 'on' ? '켜기' : i.action === 'off' ? '끄기' : '누르기'}`
     case 'docker':
       return i.op === 'list' ? '컨테이너 보기' : `${i.name} 컨테이너 ${i.op === 'start' ? '켜기' : '끄기'}`
     case 'media':

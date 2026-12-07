@@ -12,7 +12,7 @@ import type { Bundle } from '../../src/main/ai/toolBundles'
 const MAX_PROMPT_CHARS = 29_000
 /** Every tool bundle on at once (stage 3.5-2): window, media, web and docker tools added. */
 const MAX_PROMPT_CHARS_ALL = 33_000
-const ALL: Bundle[] = ['window', 'media', 'web', 'docker', 'file', 'watch', 'gcal', 'screen']
+const ALL: Bundle[] = ['window', 'media', 'web', 'docker', 'file', 'watch', 'gcal', 'screen', 'ui']
 
 function bigContext(): AiContext {
   const projects = Array.from({ length: 30 }, (_, i) => `project-${i + 1}`)

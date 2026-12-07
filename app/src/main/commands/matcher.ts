@@ -14,6 +14,7 @@ import { parseWatch } from '../watch/watchParse'
 import { parseDeleteEvent, parseMoveEvent } from '../google/eventEdit'
 import { isTaskQuery, parseAddTask } from '../google/tasks'
 import { parseScreenQuestion } from './screenParse'
+import { endsAsQuestion, parseChat, parseDictate, parsePress, parseTypeText } from './appInputParse'
 
 // "음": Whisper often writes a short "응" that way (PC test 2026-12-05)
 const YES = /^(응|음|어|네|예|넵|그래|좋아|맞아|웅)(\s*(그래|좋아|해|해줘))?$/
@@ -313,6 +314,14 @@ export function matchIntent(text: string, now: Date = new Date()): Intent | null
   const folder = parseOpenFolder(t)
   if (folder) return { kind: 'openFolder', ...folder }
 
+  // Typing a reply, after the file rules and before the app rules (stage 3.5-7)
+  // "디스코드로 민수한테 …라고 써줘" before typeText, whose "…라고 써줘" would read the whole sentence as text
+  const chat = parseChat(t)
+  if (chat) return { kind: 'chatMessage', ...chat }
+  if (parseDictate(t)) return { kind: 'dictate' }
+  const typed = parseTypeText(t)
+  if (typed) return { kind: 'typeText', text: typed }
+
   // Volume and media keys, before windows: "소리 꺼줘" is no app (stage 3.5-2)
   const volume = parseVolume(t)
   if (volume) return { kind: 'volume', ...volume }
@@ -327,6 +336,12 @@ export function matchIntent(text: string, now: Date = new Date()): Intent | null
   // is no app called "나이트 라이트 어디서" (stage 3.5-6)
   const screen = parseScreenQuestion(t)
   if (screen) return { kind: 'askScreen', question: t, where: screen.where }
+
+  // "스포티파이에서 셔플 켜", "저장 버튼 눌러줘": after the screen questions ("설정 어디서 눌러?" asks,
+  // it presses nothing) and before the app rules, which read "켜" as a launch (stage 3.5-7). The
+  // question mark is looked for in the text as said: normalize() drops it.
+  const press = endsAsQuestion(text) ? null : parsePress(t)
+  if (press) return { kind: 'pressControl', ...press }
 
   // "VS 코드로 (하루) 열어줘": open a project in VS Code; "VS 코드를 열어줘" is the app
   const inCode = t.match(VS_CODE_OPEN)

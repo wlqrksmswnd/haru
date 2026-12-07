@@ -35,6 +35,7 @@ class Recorder(Protocol):
         wake: bool = False,
         followup: bool = False,
         on_frame: Optional[Callable[[np.ndarray], None]] = None,
+        dictation: bool = False,
     ) -> np.ndarray: ...
 
 
@@ -271,7 +272,8 @@ def _read_stdin(stdin: TextIO, jobs: "queue.Queue[tuple]", out: _Output) -> None
             if cmd == "listen":
                 # 녹음 중(단축키·호출어 무관)이면 버린다. 읽는 순간에 판단한다.
                 if out.try_begin_recording():
-                    jobs.put(("listen", msg.get("followup") is True))
+                    mode = "dictation" if msg.get("dictation") is True else "followup" if msg.get("followup") is True else None
+                    jobs.put(("listen", mode))
             elif cmd == "wake":
                 jobs.put(("wake_cmd", msg))
             elif cmd == "hints":
@@ -326,7 +328,10 @@ def run_server(
                 else None
             )
             try:
-                kw = {"on_frame": pump.push} if pump is not None else {}
+                kw: dict = {"on_frame": pump.push} if pump is not None else {}
+                dictation = source == "dictation"
+                if dictation:
+                    kw["dictation"] = True
                 try:
                     audio = recorder.record(
                         preroll_frames=preroll_frames, wake=source == "wake", followup=source == "followup", **kw
@@ -334,7 +339,7 @@ def run_server(
                 finally:
                     if pump is not None:
                         pump.stop()
-                text = transcriber.transcribe(audio)
+                text = transcriber.transcribe(audio, use_hints=False) if dictation else transcriber.transcribe(audio)
             except Exception as e:  # 서버는 계속 살아 있어야 한다
                 out.emit({"type": "error", "message": str(e)}, end_recording=True)
                 return
@@ -367,7 +372,8 @@ def run_server(
                 return
             if kind == "listen":
                 # followup: Electron이 확인 카드를 띄운 뒤 호출어 없이 잠깐 듣는 녹음
-                record("followup" if arg else "hotkey", HOTKEY_PREROLL_FRAMES)
+                # dictation: "받아써줘" 뒤 길게 듣는 녹음(받아쓰기는 힌트 없이)
+                record(arg or "hotkey", HOTKEY_PREROLL_FRAMES)
             elif kind == "wake":
                 out.emit({"type": "wake", "score": float(arg)})
                 record("wake", WAKE_PREROLL_FRAMES)

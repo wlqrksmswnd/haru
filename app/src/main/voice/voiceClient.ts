@@ -3,7 +3,7 @@ import { createInterface } from 'node:readline'
 import { join } from 'node:path'
 
 /** followup: the short listen after a card that waits for an answer (no wake word needed). */
-export type TranscriptSource = 'hotkey' | 'wake' | 'followup'
+export type TranscriptSource = 'hotkey' | 'wake' | 'followup' | 'dictation'
 export type WakeState = 'on' | 'off' | 'unavailable'
 export type WakeSettings = { enabled: boolean; threshold: number }
 
@@ -47,7 +47,7 @@ function parseEvent(line: string): VoiceEvent | null {
       return typeof o.text === 'string' ? { type: 'partial', text: o.text } : null
     case 'transcript':
       return typeof o.text === 'string'
-        ? { type: 'transcript', text: o.text, source: o.source === 'wake' || o.source === 'followup' ? o.source : 'hotkey' }
+        ? { type: 'transcript', text: o.text, source: o.source === 'wake' || o.source === 'followup' || o.source === 'dictation' ? o.source : 'hotkey' }
         : null
     case 'wake':
       return typeof o.score === 'number' && Number.isFinite(o.score)
@@ -140,6 +140,14 @@ export class VoiceClient {
     this.busy = true
     this.following = 'yes'
     this.proc.write('{"cmd":"listen","followup":true}\n')
+    return true
+  }
+
+  /** Starts one long recording for dictation ("받아써줘"). Refused like listen(). */
+  dictate(): boolean {
+    if (!this.ready || !this.proc || this.busy) return false
+    this.busy = true
+    this.proc.write('{"cmd":"listen","dictation":true}\n')
     return true
   }
 

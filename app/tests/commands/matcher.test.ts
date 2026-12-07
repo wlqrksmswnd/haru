@@ -425,3 +425,59 @@ test('window, file, watch and game sentences do not leak into screen questions',
   expect(matchIntent('이 창 닫히면 알려줘')?.kind).toBe('watch')
   expect(matchIntent('이거 게임이야')?.kind).toBe('markGame')
 })
+
+// stage 3.5-7: typing a reply into the window listening started in
+test('typing sentences read as typeText', () => {
+  expect(matchIntent('답장 좋아 7시에 봐')).toEqual({ kind: 'typeText', text: '좋아 7시에 봐' })
+  expect(matchIntent('안녕하세요라고 입력해줘.')).toEqual({ kind: 'typeText', text: '안녕하세요' })
+  // an app or a search is no typing
+  expect(matchIntent('크롬 켜줘')?.kind).toBe('launchApp')
+  expect(matchIntent('편지 써줘')).toBeNull()
+  expect(matchIntent('메모 찾아줘')?.kind).toBe('findFiles')
+})
+
+test('"받아써줘" reads as dictate', () => {
+  expect(matchIntent('받아써줘')).toEqual({ kind: 'dictate' })
+})
+
+test('pressing a named control reads as pressControl, before the app rules', () => {
+  expect(matchIntent('스포티파이에서 셔플 켜')).toEqual({ kind: 'pressControl', app: '스포티파이', control: '셔플', action: 'on' })
+  expect(matchIntent('저장 버튼 눌러줘')).toEqual({ kind: 'pressControl', app: null, control: '저장', action: 'press' })
+  expect(matchIntent('반복 꺼줘')).not.toMatchObject({ kind: 'pressControl' })
+  expect(matchIntent('크롬 켜줘')).toEqual({ kind: 'launchApp', app: '크롬' })
+})
+
+// final review: "where" questions stay screen questions (stage 3.5-6), questions press nothing
+test.each(['설정 어디서 눌러?', '저장 버튼 어디서 눌러'])('%s → askScreen (where)', (said) => {
+  expect(matchIntent(said)).toMatchObject({ kind: 'askScreen', where: true })
+})
+test.each(['어디 눌러?', '뭐 눌러', '이거 눌러?', '저장 버튼 눌러?', '저장 버튼 눌러줘？', '뭘 눌러야 돼', '왜 안 눌러'])(
+  '%s → no pressControl',
+  (said) => {
+    expect(matchIntent(said)).not.toMatchObject({ kind: 'pressControl' })
+  }
+)
+
+// final review d: volume words are no control; the AI reads these as before stage 3.5-7
+test.each(['크롬에서 소리 꺼줘', '유튜브에서 소리 꺼줘', '크롬에서 볼륨 꺼줘', '크롬에서 음소거 켜줘', '유튜브에서 음량 꺼줘'])(
+  '%s → no pressControl',
+  (said) => {
+    expect(matchIntent(said)).not.toMatchObject({ kind: 'pressControl' })
+  }
+)
+test('media-like control names still press in an app', () => {
+  expect(matchIntent('스포티파이에서 다음 눌러')).toEqual({ kind: 'pressControl', app: '스포티파이', control: '다음', action: 'press' })
+  expect(matchIntent('스포티파이에서 재생 버튼 눌러')).toEqual({ kind: 'pressControl', app: '스포티파이', control: '재생', action: 'press' })
+})
+
+test('a chat message reads as chatMessage, before typing and the app rules', () => {
+  expect(matchIntent('디스코드로 민수한테 10분 늦는다고 보내줘')).toEqual({
+    kind: 'chatMessage', app: 'discord', to: '민수', message: '10분 늦는다', indirect: true
+  })
+  // "…라고 써줘" is also a typeText sentence: the chat reading must win
+  expect(matchIntent("카톡으로 엄마한테 '지금 가'라고 써줘")).toEqual({
+    kind: 'chatMessage', app: 'kakao', to: '엄마', message: '지금 가', indirect: false
+  })
+  expect(matchIntent('디스코드 켜줘')).not.toMatchObject({ kind: 'chatMessage' })
+  expect(matchIntent('메시지 보내는 법')).not.toMatchObject({ kind: 'chatMessage' })
+})

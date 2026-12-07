@@ -29,6 +29,8 @@ SILENCE_FRAMES = 25  # 약 0.75초
 MAX_SECONDS = 10
 START_TIMEOUT_SECONDS = 3
 FOLLOWUP_START_SECONDS = 6  # 후속 듣기: 카드를 읽고 답할 시간
+DICTATION_MAX_SECONDS = 60  # 받아쓰기: 길게 말해도 되는 한계
+DICTATION_SILENCE_FRAMES = 67  # 받아쓰기: 약 2초 쉬어야 끝(생각하며 쉬는 1.5초는 계속 듣는다)
 PREROLL_SECONDS = 0.5
 PREROLL_FRAMES = int(PREROLL_SECONDS * 1000) // FRAME_MS
 HOTKEY_PREROLL_FRAMES = PREROLL_FRAMES  # 0.5초: 단축키 직후 말이 잘리지 않게
@@ -144,6 +146,8 @@ def collect(
     keep_on_timeout: bool = False,
     start_timeout: int = START_TIMEOUT_SECONDS,
     on_frame: Optional[Callable[[np.ndarray], None]] = None,
+    silence_frames: int = SILENCE_FRAMES,
+    max_seconds: int = MAX_SECONDS,
 ) -> np.ndarray:
     """pre(직전 소리) + 이후 프레임을 말이 끝날 때까지 모은다.
 
@@ -169,7 +173,7 @@ def collect(
         tap(f)
     live: list[np.ndarray] = []
     rms_history: list[float] = []
-    max_frames = MAX_SECONDS * 1000 // FRAME_MS
+    max_frames = max_seconds * 1000 // FRAME_MS
     start_timeout_frames = start_timeout * 1000 // FRAME_MS
     started = False
     run = 0
@@ -184,7 +188,7 @@ def collect(
         run = run + 1 if r >= THRESHOLD else 0
         if run >= min_voiced_frames:
             started = True
-        if started and is_speech_finished(rms_history, THRESHOLD, SILENCE_FRAMES):
+        if started and is_speech_finished(rms_history, THRESHOLD, silence_frames):
             break
         if len(live) >= start_timeout_frames and not started:
             # 진단: 마이크 소리가 기준보다 작았는지(입력 레벨 문제) 로그로 남긴다
@@ -249,8 +253,12 @@ class Recorder:
         wake: bool = False,
         followup: bool = False,
         on_frame: Optional[Callable[[np.ndarray], None]] = None,
+        dictation: bool = False,
     ) -> np.ndarray:
-        """wake=True(호출어 녹음)면 직전 소리를 다듬고, 짧은 소리 하나로는 말이 시작되지 않게 한다.
+        """dictation=True(받아쓰기)면 followup처럼 시작을 기다리고 짧은 소리로 시작하지 않으며,
+        2초 쉬어야 끝나고 최대 60초까지 듣는다.
+
+        wake=True(호출어 녹음)면 직전 소리를 다듬고, 짧은 소리 하나로는 말이 시작되지 않게 한다.
 
         followup=True(카드 뒤 후속 듣기)면 짧은 소리로는 시작하지 않고, 말 시작을 더 오래
         기다리며, 끝내 말이 없으면 빈 배열이다.
@@ -260,8 +268,14 @@ class Recorder:
         pre = self._buffer.begin(preroll_frames)
         if wake:
             pre = trim_wake_preroll(pre)
-        min_voiced = WAKE_MIN_VOICED_FRAMES if wake or followup else 1
-        timeout = FOLLOWUP_START_SECONDS if followup else START_TIMEOUT_SECONDS
+        min_voiced = WAKE_MIN_VOICED_FRAMES if wake or followup or dictation else 1
+        timeout = FOLLOWUP_START_SECONDS if followup or dictation else START_TIMEOUT_SECONDS
+        extra: dict = {}
+        if on_frame is not None:
+            extra["on_frame"] = on_frame
+        if dictation:
+            extra["silence_frames"] = DICTATION_SILENCE_FRAMES
+            extra["max_seconds"] = DICTATION_MAX_SECONDS
         try:
             return collect(
                 pre,
@@ -269,7 +283,7 @@ class Recorder:
                 min_voiced,
                 keep_on_timeout=wake,
                 start_timeout=timeout,
-                **({"on_frame": on_frame} if on_frame is not None else {}),
+                **extra,
             )
         except RuntimeError:
             self._close()  # 멈춘 스트림은 버리고 다음에 새로 연다

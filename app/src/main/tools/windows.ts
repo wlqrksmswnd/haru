@@ -22,6 +22,8 @@ export type Display = { id: number; workArea: Rect; internal: boolean; primary: 
 export type DesktopTools = {
   arrange(p: Placement[]): Promise<ToolOutcome>
   closeApp(app: string): Promise<ToolOutcome>
+  /** The front window of a spoken app name, minimized or not (stage 3.5-7: "스포티파이에서 셔플 켜"); null when none. */
+  windowFor(app: string): Promise<Win | null>
   volume(op: VolumeOp, level?: number): Promise<ToolOutcome>
   media(op: MediaOp): Promise<ToolOutcome>
 }
@@ -314,6 +316,9 @@ export function createWindowTools(deps: {
     return { present: bubble(`${app}${eul(app)} 껐어요`), ok: true }
   }
 
+  const windowFor = async (app: string): Promise<Win | null> =>
+    (await windowsFor(app, await userWindows()))[0] ?? null
+
   const volume = async (op: VolumeOp, level?: number): Promise<ToolOutcome> => {
     const said = (text: string): ToolOutcome => ({ present: bubble(text), ok: true })
     if (op === 'mute' || op === 'unmute') {
@@ -342,5 +347,5 @@ export function createWindowTools(deps: {
     return { present: bubble(MEDIA_TEXT[op]), ok: true }
   }
 
-  return { arrange, closeApp, volume, media }
+  return { arrange, closeApp, windowFor, volume, media }
 }

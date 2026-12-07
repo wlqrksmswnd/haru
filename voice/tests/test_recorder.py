@@ -284,3 +284,46 @@ def test_collect_keeps_recording_when_on_frame_fails():
     live = [frame(0.3)] * 5 + [frame(0.0)] * 25
     audio = collect([], feeder(live), on_frame=boom)
     assert audio.size == 30 * FRAME_SAMPLES
+
+
+def test_dictation_collect_keeps_listening_through_a_long_pause_and_ends_after_two_seconds():
+    from haru_voice.recorder import DICTATION_SILENCE_FRAMES
+
+    pause = 1500 // FRAME_MS  # 1.5초 쉼은 끝이 아니다
+    live = [frame(0.3)] * 5 + [frame(0.0)] * pause + [frame(0.3)] * 5 + [frame(0.0)] * (DICTATION_SILENCE_FRAMES + 10)
+    audio = collect([], feeder(live), WAKE_MIN_VOICED_FRAMES, silence_frames=DICTATION_SILENCE_FRAMES, max_seconds=60)
+    assert audio.size == (5 + pause + 5 + DICTATION_SILENCE_FRAMES) * FRAME_SAMPLES
+    assert DICTATION_SILENCE_FRAMES * FRAME_MS >= 2000 - FRAME_MS
+
+
+def test_dictation_collect_stops_at_sixty_seconds():
+    from haru_voice.recorder import DICTATION_MAX_SECONDS
+
+    live = [frame(0.3)] * (65 * 1000 // FRAME_MS)
+    audio = collect([], feeder(live), WAKE_MIN_VOICED_FRAMES, silence_frames=67, max_seconds=DICTATION_MAX_SECONDS)
+    assert audio.size == DICTATION_MAX_SECONDS * 1000 // FRAME_MS * FRAME_SAMPLES
+
+
+def test_recorder_dictation_record_uses_long_settings(monkeypatch):
+    from haru_voice import recorder as R
+
+    rec = R.Recorder()
+
+    class Active:
+        active = True
+
+    rec._stream = Active()
+    for f in [frame(0.2)] * 20:
+        rec._buffer.push(f)
+    monkeypatch.setattr(rec._buffer, "next", lambda timeout: None)
+    calls = []
+
+    def spy(pre, nxt, min_voiced_frames=1, keep_on_timeout=False, start_timeout=0, **kw):
+        calls.append((min_voiced_frames, keep_on_timeout, start_timeout, kw))
+        return np.zeros(0, dtype="float32")
+
+    monkeypatch.setattr(R, "collect", spy)
+    rec.record(dictation=True)
+    assert calls == [
+        (3, False, R.FOLLOWUP_START_SECONDS, {"silence_frames": R.DICTATION_SILENCE_FRAMES, "max_seconds": R.DICTATION_MAX_SECONDS})
+    ]

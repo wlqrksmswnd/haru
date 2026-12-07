@@ -1615,6 +1615,58 @@ test('aiOnNameMiss: no AI when the rules did not read a command', async () => {
   expect(interpret).not.toHaveBeenCalled()
 })
 
+// final review (ruling 14): without the wake word the AI may only fix the name of the command the rules read
+test('aiOnNameMiss: an AI intent of another kind does not run', async () => {
+  const typeText = vi.fn(async () => ({ ok: true as const, exe: 'notepad.exe' }))
+  const { orch, presented, interpret, deps } = aiSetup(
+    [{ kind: 'intent', intent: { kind: 'typeText', text: '좋아' } }],
+    { launchApp: launcher(), typeText, match: vi.fn(() => ({ kind: 'launchApp' as const, app: '디스코' })) }
+  )
+  await orch.handleTranscript('디스코 켜줘', { ai: false, aiOnNameMiss: true, source: 'wake' })
+  expect(interpret).toHaveBeenCalledTimes(1)
+  expect(typeText).not.toHaveBeenCalled()
+  expect(vi.mocked(deps.launchApp).mock.calls.map((c) => c[0])).toEqual(['디스코'])
+  expect(presented.at(-1)).toEqual(bubble("'디스코' 바로가기를 못 찾았어요"))
+})
+
+test('aiOnNameMiss: an AI screen question, answer or routine is not taken either', async () => {
+  const askScreen = vi.fn()
+  for (const r of [
+    { kind: 'intent', intent: { kind: 'askScreen', question: '이거 뭐야', where: false } },
+    { kind: 'answer', text: '답이에요' },
+    { kind: 'routine', days: [1], time: '08:00', steps: ['크롬 켜줘'] }
+  ] as AiResult[]) {
+    const { orch, presented } = aiSetup([r], {
+      launchApp: launcher(),
+      askScreen: askScreen as unknown as Deps['askScreen'],
+      match: vi.fn(() => ({ kind: 'launchApp' as const, app: '디스코' }))
+    })
+    await orch.handleTranscript('디스코 켜줘', { ai: false, aiOnNameMiss: true, source: 'wake' })
+    expect(presented).toEqual([bubble("'디스코' 바로가기를 못 찾았어요")])
+  }
+  expect(askScreen).not.toHaveBeenCalled()
+})
+
+test('aiOnNameMiss: runAi refuses the kinds no-wake speech never runs, even of the same kind', async () => {
+  const pressControl = vi.fn(async (): Promise<ToolOutcome> => ({ present: bubble("'셔플' 버튼을 못 찾았어요"), miss: true }))
+  const { orch, interpret } = aiSetup(
+    [{ kind: 'intent', intent: { kind: 'pressControl', app: 'Spotify', control: 'Shuffle', action: 'on' } }],
+    { pressControl, match: vi.fn(() => ({ kind: 'pressControl' as const, app: '스포티파이', control: '셔플', action: 'on' as const })) }
+  )
+  await orch.handleTranscript('스포티파이에서 셔플 켜', { ai: false, aiOnNameMiss: true, source: 'wake' })
+  expect(interpret).toHaveBeenCalledTimes(1)
+  // the rule's own press only: never the AI's
+  expect(pressControl).toHaveBeenCalledTimes(1)
+  expect(pressControl).toHaveBeenCalledWith({ kind: 'pressControl', app: '스포티파이', control: '셔플', action: 'on' })
+})
+
+test('with the wake word the AI may still read a typing sentence', async () => {
+  const typeText = vi.fn(async () => ({ ok: true as const, exe: 'notepad.exe' }))
+  const { orch } = aiSetup([{ kind: 'intent', intent: { kind: 'typeText', text: '좋아' } }], { typeText })
+  await orch.handleTranscript('좋다고 넣어줘', { ai: true, source: 'wake' })
+  expect(typeText).toHaveBeenCalledWith('좋아')
+})
+
 test('ai: false alone still never asks the AI on a name miss', async () => {
   const { orch, interpret } = aiSetup([aiLaunch('Discord')], {
     launchApp: launcher(),
@@ -3215,5 +3267,252 @@ describe('screen questions (stage 3.5-6)', () => {
     await orch.handleTranscript("'집중 모드'라고 하면 크롬 켜고 이거 뭐야")
     expect(tools.capture).not.toHaveBeenCalled()
     expect(JSON.stringify(presented)).toContain('화면 보기')
+  })
+})
+
+// stage 3.5-7: "답장 …" types into the window listening started in
+describe('typeText', () => {
+  const learning = () => {
+    const record = vi.fn()
+    return {
+      record,
+      learning: {
+        match: () => [],
+        learn: () => null,
+        used: vi.fn(),
+        forget: vi.fn(),
+        candidates: async () => [],
+        record,
+        stats: () => ({ phrases: 0, noAiRate: null })
+      }
+    }
+  }
+
+  test('types the text and says it was not sent; the history keeps no text', async () => {
+    const typeText = vi.fn(async () => ({ ok: true as const, exe: 'notepad' }))
+    const l = learning()
+    const { presented, orch } = setup({ match: matchIntentReal, typeText, learning: l.learning })
+    await orch.handleTranscript('답장 좋아 7시에 봐')
+    expect(typeText).toHaveBeenCalledWith('좋아 7시에 봐')
+    expect(presented).toEqual([bubble('입력했어요. 보내기는 직접 해 주세요')])
+    expect(JSON.stringify(l.record.mock.calls)).not.toContain('좋아')
+    expect(l.record).toHaveBeenCalledWith(expect.objectContaining({ text: null, kind: 'typeText' }))
+  })
+
+  test('a moved window shows the text on a card whose copy button copies it', async () => {
+    const typeText = vi.fn(async () => ({
+      ok: false as const,
+      reason: 'moved' as const,
+      text: '창이 바뀌어서 넣지 않았어요',
+      typed: '좋아 7시에 봐'
+    }))
+    const { presented, deps, orch } = setup({ match: matchIntentReal, typeText })
+    await orch.handleTranscript('답장 좋아 7시에 봐')
+    expect(presented[0]).toMatchObject({ kind: 'card', rows: [{ label: '글', value: '좋아 7시에 봐' }] })
+    await orch.handleAction('copy')
+    expect(deps.copy).toHaveBeenCalledWith('좋아 7시에 봐')
+  })
+
+  test('without the tool it says it cannot', async () => {
+    const { presented, orch } = setup({ match: matchIntentReal })
+    await orch.handleTranscript('답장 좋아')
+    expect(presented).toEqual([bubble('글을 넣을 수 없어요')])
+  })
+})
+
+// stage 3.5-7: "받아써줘" starts one long listen; its words are polished and typed
+describe('dictation', () => {
+  test('"받아써줘" shows the hint and starts one dictation listen', async () => {
+    const dictate = vi.fn(() => true)
+    const typeText = vi.fn(async () => ({ ok: true as const, exe: 'notepad' }))
+    const { presented, orch } = setup({ match: matchIntentReal, dictate, typeText })
+    await orch.handleTranscript('받아써줘')
+    expect(dictate).toHaveBeenCalledTimes(1)
+    expect(presented).toEqual([bubble('받아쓰는 중이에요. 말을 멈추면 넣어요')])
+    expect(typeText).not.toHaveBeenCalled()
+  })
+
+  test('busy voice says so; without the tools it says it cannot', async () => {
+    const typeText = vi.fn(async () => ({ ok: true as const, exe: 'notepad' }))
+    const a = setup({ match: matchIntentReal, dictate: () => false, typeText })
+    await a.orch.handleTranscript('받아써줘')
+    expect(a.presented).toEqual([bubble('듣고 있어요')])
+    const b = setup({ match: matchIntentReal })
+    await b.orch.handleTranscript('받아써줘')
+    expect(b.presented).toEqual([bubble('받아쓰기를 할 수 없어요')])
+  })
+
+  test('dictated() types the polished words; the history keeps only the kind', async () => {
+    const typeText = vi.fn(async () => ({ ok: true as const, exe: 'notepad' }))
+    const askText = vi.fn(async () => '내일 봐요.')
+    const record = vi.fn()
+    const learning = {
+      match: () => [],
+      learn: () => null,
+      used: vi.fn(),
+      forget: vi.fn(),
+      candidates: async () => [],
+      record,
+      stats: () => ({ phrases: 0, noAiRate: null })
+    }
+    const { presented, orch } = setup({ match: matchIntentReal, typeText, askText, learning, dictate: () => true })
+    await orch.handleTranscript('받아써줘')
+    expect(record).toHaveBeenCalledWith(expect.objectContaining({ text: null, kind: 'dictate' }))
+    presented.length = 0
+    await orch.dictated('음 그러니까 내일 봐요')
+    expect(JSON.stringify(record.mock.calls)).not.toContain('내일')
+    expect(askText).toHaveBeenCalledTimes(1)
+    expect(typeText).toHaveBeenCalledWith('내일 봐요.')
+    expect(presented).toEqual([bubble('입력했어요. 보내기는 직접 해 주세요')])
+  })
+
+  test('dictated() without an AI types the words as heard', async () => {
+    const typeText = vi.fn(async () => ({ ok: true as const, exe: 'notepad' }))
+    const { orch } = setup({ match: matchIntentReal, typeText })
+    await orch.dictated('내일 봐요')
+    expect(typeText).toHaveBeenCalledWith('내일 봐요')
+  })
+
+  test('empty words say nothing was heard; a failed typing shows the refusal', async () => {
+    const typeText = vi.fn(async () => ({ ok: false as const, reason: 'noWindow' as const, text: '입력할 창이 없어요' }))
+    const { presented, orch } = setup({ match: matchIntentReal, typeText })
+    await orch.dictated('  ')
+    expect(presented).toEqual([bubble('받아쓴 말이 없어요')])
+    await orch.dictated('안녕')
+    expect(presented.at(-1)).toEqual(bubble('입력할 창이 없어요'))
+  })
+})
+
+describe('pressControl', () => {
+  test('calls the press tool; the history keeps the kind only', async () => {
+    const record = vi.fn()
+    const pressControl = vi.fn(async () => ({ present: bubble("'Enable shuffle' 켰어요"), ok: true as const }))
+    const learning = {
+      match: () => [],
+      learn: () => null,
+      used: vi.fn(),
+      forget: vi.fn(),
+      candidates: async () => [],
+      record,
+      stats: () => ({ phrases: 0, noAiRate: null })
+    }
+    const { presented, orch } = setup({ match: matchIntentReal, pressControl, learning })
+    await orch.handleTranscript('스포티파이에서 셔플 켜')
+    expect(pressControl).toHaveBeenCalledWith({ kind: 'pressControl', app: '스포티파이', control: '셔플', action: 'on' })
+    expect(presented).toEqual([bubble("'Enable shuffle' 켰어요")])
+    expect(record).toHaveBeenCalledWith(expect.objectContaining({ text: null, kind: 'pressControl' }))
+  })
+
+  test('without the tool it says it cannot', async () => {
+    const { presented, orch } = setup({ match: matchIntentReal })
+    await orch.handleTranscript('저장 버튼 눌러줘')
+    expect(presented).toEqual([bubble('버튼을 누를 수 없어요')])
+  })
+})
+
+describe('chatMessage', () => {
+  test('calls the chat tool and keeps only the kind in the history', async () => {
+    const record = vi.fn()
+    const chatMessage = vi.fn(async () => bubble('민수 방에 넣었어요. 보내기는 Enter를 직접 눌러 주세요'))
+    const learning = {
+      match: () => [],
+      learn: () => null,
+      used: vi.fn(),
+      forget: vi.fn(),
+      candidates: async () => [],
+      record,
+      stats: () => ({ phrases: 0, noAiRate: null })
+    }
+    const { presented, orch } = setup({ match: matchIntentReal, chatMessage, learning })
+    await orch.handleTranscript('디스코드로 민수한테 10분 늦는다고 보내줘')
+    expect(chatMessage).toHaveBeenCalledWith({ kind: 'chatMessage', app: 'discord', to: '민수', message: '10분 늦는다', indirect: true })
+    expect(presented).toEqual([bubble('민수 방에 넣었어요. 보내기는 Enter를 직접 눌러 주세요')])
+    expect(record).toHaveBeenCalledWith(expect.objectContaining({ text: null, kind: 'chatMessage' }))
+  })
+
+  test('a not-sure-room card copies the message', async () => {
+    const card = {
+      kind: 'card' as const,
+      title: "'민수' 방이 맞는지 몰라서 넣지 않았어요",
+      rows: [{ label: '글', value: '10분 늦는다' }],
+      actions: [{ id: 'copy' as const, label: '복사' }]
+    }
+    const { presented, orch } = setup({ match: matchIntentReal, chatMessage: async () => card })
+    await orch.handleTranscript('디스코드로 민수한테 10분 늦는다고 보내줘')
+    expect(presented).toEqual([card])
+  })
+
+  test('without the tool it says it cannot', async () => {
+    const { presented, orch } = setup({ match: matchIntentReal })
+    await orch.handleTranscript('디스코드로 민수한테 10분 늦는다고 보내줘')
+    expect(presented).toEqual([bubble('대화방에 글을 넣을 수 없어요')])
+  })
+})
+
+// final review (ruling 13): one app-control flow at a time; a second is answered, not queued
+describe('one app-control flow at a time', () => {
+  function held<T>(value: T) {
+    let open = (): void => {}
+    const wait = new Promise<void>((r) => (open = r))
+    const fn = vi.fn(async () => {
+      await wait
+      return value
+    })
+    return { fn, open }
+  }
+  const BUSY = '하던 일을 끝내는 중이에요'
+
+  test('typing while a chat flow runs is answered busy and types nothing; after it, typing runs', async () => {
+    const chat = held(bubble('민수 방에 넣었어요. 보내기는 Enter를 직접 눌러 주세요'))
+    const typeText = vi.fn(async () => ({ ok: true as const, exe: 'notepad.exe' }))
+    const pressControl = vi.fn(async (): Promise<ToolOutcome> => ({ present: bubble('눌렀어요') }))
+    const { presented, orch } = setup({ match: matchIntentReal, chatMessage: chat.fn, typeText, pressControl })
+    const first = orch.handleTranscript('디스코드로 민수한테 10분 늦는다고 보내줘')
+    await vi.waitFor(() => expect(chat.fn).toHaveBeenCalled())
+    await orch.handleTranscript('답장 좋아')
+    await orch.handleTranscript('저장 버튼 눌러줘')
+    await orch.handleTranscript('디스코드로 영희한테 간다고 보내줘')
+    expect(typeText).not.toHaveBeenCalled()
+    expect(pressControl).not.toHaveBeenCalled()
+    expect(chat.fn).toHaveBeenCalledTimes(1)
+    expect(presented).toEqual([bubble(BUSY), bubble(BUSY), bubble(BUSY)])
+    chat.open()
+    await first
+    await orch.handleTranscript('답장 좋아')
+    expect(typeText).toHaveBeenCalledWith('좋아')
+  })
+
+  test('dictated words while another flow runs are not typed: a busy card keeps them to copy', async () => {
+    const press = held<ToolOutcome>({ present: bubble('눌렀어요') })
+    const typeText = vi.fn(async () => ({ ok: true as const, exe: 'notepad.exe' }))
+    const copy = vi.fn()
+    const { presented, orch } = setup({ match: matchIntentReal, pressControl: press.fn, typeText, copy })
+    const first = orch.handleTranscript('저장 버튼 눌러줘')
+    await vi.waitFor(() => expect(press.fn).toHaveBeenCalled())
+    await orch.dictated('내일 봐요')
+    expect(typeText).not.toHaveBeenCalled()
+    expect(presented.at(-1)).toMatchObject({ kind: 'card', title: BUSY, rows: [{ label: '글', value: '내일 봐요' }] })
+    await orch.handleAction('copy')
+    expect(copy).toHaveBeenCalledWith('내일 봐요')
+    press.open()
+    await first
+  })
+
+  test("a press card's yes while another flow runs is answered busy", async () => {
+    const run = vi.fn(async (): Promise<ToolOutcome> => ({ present: bubble("'삭제' 눌렀어요"), ok: true }))
+    const prompt: Presentation = { kind: 'card', title: "'삭제' 버튼을 누를까요?", rows: [], actions: [{ id: 'yes', label: '누르기' }, { id: 'no', label: '취소' }] }
+    const pressControl = vi.fn(async (): Promise<ToolOutcome> => ({ confirm: { prompt, run } }))
+    // a dictation's words being typed (a new command would have dropped the card)
+    const typing = held({ ok: true as const, exe: 'notepad.exe' })
+    const { presented, orch } = setup({ match: matchIntentReal, pressControl, typeText: typing.fn })
+    await orch.handleTranscript('삭제 버튼 눌러줘')
+    expect(presented).toEqual([prompt])
+    const other = orch.dictated('내일 봐요')
+    await vi.waitFor(() => expect(typing.fn).toHaveBeenCalled())
+    await orch.handleAction('yes')
+    expect(run).not.toHaveBeenCalled()
+    expect(presented.at(-1)).toEqual(bubble(BUSY))
+    typing.open()
+    await other
   })
 })

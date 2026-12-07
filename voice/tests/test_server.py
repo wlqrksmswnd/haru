@@ -23,15 +23,17 @@ class FakeRecorder:
         self.prerolls = []
         self.wakes = []  # record(wake=...) 값
         self.followups = []  # record(followup=...) 값
+        self.dictations = []  # record(dictation=...) 값
         self.entered = threading.Event()
         self.release = threading.Event()
         if not block:
             self.release.set()
 
-    def record(self, preroll_frames=HOTKEY_PREROLL_FRAMES, wake=False, followup=False):
+    def record(self, preroll_frames=HOTKEY_PREROLL_FRAMES, wake=False, followup=False, dictation=False):
         self.prerolls.append(preroll_frames)
         self.wakes.append(wake)
         self.followups.append(followup)
+        self.dictations.append(dictation)
         self.entered.set()
         assert self.release.wait(TIMEOUT)
         return self.audio
@@ -43,9 +45,11 @@ class FakeTranscriber:
         self.device = device
         self.error = error
         self.calls = 0
+        self.use_hints = []  # transcribe(use_hints=...) 값
 
-    def transcribe(self, audio):
+    def transcribe(self, audio, use_hints=True):
         self.calls += 1
+        self.use_hints.append(use_hints)
         if self.error and self.calls == 1:
             raise self.error
         return self.text
@@ -287,6 +291,17 @@ def test_hotkey_listen_has_hotkey_source():
     assert lines[-1] == {"type": "transcript", "text": "서버 켜줘", "source": "hotkey"}
     assert s.recorder.prerolls == [HOTKEY_PREROLL_FRAMES]
     assert s.recorder.wakes == [False]
+
+
+def test_dictation_listen_has_dictation_source_and_no_hints():
+    s = Server(wake=make_wake(FakeDetector()))
+    s.send({"cmd": "listen", "dictation": True})
+    s.wait_type("transcript")
+    lines = s.shutdown()
+    assert lines[-1] == {"type": "transcript", "text": "서버 켜줘", "source": "dictation"}
+    assert s.recorder.dictations == [True]
+    assert s.recorder.followups == [False]
+    assert s.transcriber.use_hints == [False]
 
 
 def test_followup_listen_has_followup_source():

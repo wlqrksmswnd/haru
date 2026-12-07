@@ -113,6 +113,15 @@ export type Intent =
   | { kind: 'agentCancel' }
   /** "이거 뭐야", "나이트 라이트 어디서 켜" (stage 3.5-6): one screenshot to the AI; where: point at a place. */
   | { kind: 'askScreen'; question: string; where: boolean }
+  /** "답장 좋아 7시에 봐" (stage 3.5-7): typed into the window listening started in, never sent. */
+  | { kind: 'typeText'; text: string }
+  /** "스포티파이에서 셔플 켜", "저장 버튼 눌러줘" (stage 3.5-7): a named control pressed with UI Automation. */
+  | { kind: 'pressControl'; app: string | null; control: string; action: 'press' | 'on' | 'off' }
+  /** "디스코드로 민수한테 10분 늦는다고 보내줘" (stage 3.5-7): the room is opened and the message typed, never sent. `indirect`: "…다고" speech the AI turns into direct speech. */
+  | { kind: 'chatMessage'; app: 'kakao' | 'discord'; to: string; message: string; indirect: boolean }
+  /** "받아써줘" (stage 3.5-7): one long listen, polished and typed into the window listening started in. */
+  | { kind: 'dictate' }
+export type ChatIntent = Extract<Intent, { kind: 'chatMessage' }>
 export type CardRow = { label: string; value: string }
 /**
  * Card buttons: yes/no, `pick:<i>` for the i-th (0-based) choice, and on an AI answer card

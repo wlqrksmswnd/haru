@@ -3,6 +3,7 @@ import {
   HOLD_MS,
   type ActionId,
   type CardRow,
+  type ChatIntent,
   type Intent,
   type PendingAction,
   type Presentation,
@@ -30,12 +31,17 @@ import type { DockerTools } from './tools/docker'
 import type { FileTools } from './tools/files'
 import { siteFor } from './commands/sites'
 import { isDelegateCue } from './commands/matcher'
+import { NEVER_WITHOUT_WAKE } from './voice/transcriptRoute'
 import type { TimerBook, TimerEntry } from './routine/timers'
 import type { Routine, RoutineBook } from './routine/routines'
 import { routineLabel } from './routine/routineParse'
 import { parseNotice } from './routine/timeParse'
 import type { Target, Watchers } from './watch/watchers'
 import type { AgentTools } from './agent/agentService'
+import { polishDictation } from './ai/polish'
+import { cleanForTyping, typeResultPresentation, type TypeResult } from './tools/typing'
+import { BUSY_TEXT, OneAtATime } from './tools/appControlLock'
+import type { PressIntent } from './tools/uiControl'
 
 export type HaruState = 'idle' | 'listening' | 'working'
 export type AliasKind = 'app' | 'project'
@@ -111,6 +117,14 @@ export type Deps = {
   screen?: ScreenTools
   /** The one AI call with that photo. */
   askScreen?: ScreenAsk
+  /** Types into the window listening started in, never sending (stage 3.5-7); without it "답장 …" says it can't. */
+  typeText?: (text: string) => Promise<TypeResult>
+  /** Presses a named button or toggle with UI Automation (stage 3.5-7). */
+  pressControl?: (i: PressIntent) => Promise<ToolOutcome>
+  /** Opens a KakaoTalk or Discord room and types the message, never sending (stage 3.5-7). */
+  chatMessage?: (i: ChatIntent) => Promise<Presentation>
+  /** Starts the long dictation listen (VoiceClient.dictate); false when voice is busy or not ready. */
+  dictate?: () => boolean
   /** Whether the last AI call found no key (to say so instead of "AI가 답하지 못했어요"). */
   noAiKey?: () => boolean
   /** Gmail and Calendar; without it those commands say how to connect. */
@@ -251,7 +265,8 @@ type Pending = {
 }
 /** One spoken sentence, recorded once in the history by whoever handled it last. */
 /** `secret`: the rules read a command whose sentence stays out of the history (a file search). */
-type Utterance = { text: string; source: SpeechSource; recorded: boolean; ai?: AiSpend[]; secret?: true }
+/** `noWake`: said without the wake word (may be a video): the AI may only fix the rule command's name. */
+type Utterance = { text: string; source: SpeechSource; recorded: boolean; ai?: AiSpend[]; secret?: true; noWake?: true }
 
 /** Atticus's budget: a typical AI call should cost under $0.002 and take under 6 seconds. */
 const TARGET_USD = 0.002
@@ -271,6 +286,13 @@ const said = (text: string): string =>
     .trim()
 
 const NO_DESKTOP = '창을 다룰 수 없어요'
+const NO_TYPING = '글을 넣을 수 없어요'
+const NO_PRESSING = '버튼을 누를 수 없어요'
+const NO_CHAT = '대화방에 글을 넣을 수 없어요'
+/** Another app-control flow is running (final review, ruling 13). */
+const appBusy = (): ToolOutcome => ({ present: bubble(BUSY_TEXT) })
+const NO_DICTATION = '받아쓰기를 할 수 없어요'
+const DICTATING = '받아쓰는 중이에요. 말을 멈추면 넣어요'
 const NO_FILES = '파일을 다룰 수 없어요'
 const NO_TIMERS = '알림을 맞출 수 없어요'
 /** A reminder missed while Haru was off longer than this ago is dropped, not shown. */
@@ -354,7 +376,14 @@ const NOT_LEARNED = new Set<string>([
   'agentStatus',
   'agentCancel',
   // the question may say what is on the screen; the screenshot itself is never kept
-  'askScreen'
+  'askScreen',
+  // the typed words are the user's own message: never kept in the history
+  'typeText',
+  'dictate',
+  // the names are of a screen: only the kind is kept
+  'pressControl',
+  // the person and the message are the user's own: only the kind is kept
+  'chatMessage'
 ])
 
 /** A miss of these says what was looked for: other commands as candidates would only hide it. */
@@ -421,6 +450,8 @@ export class Orchestrator {
   /** The project the last command ran on (for the history). */
   private lastRunProject: string | null = null
   private lastAnswer: LastAnswer | null = null
+  /** Typing, a chat room, a button press, a dictation's words: one at a time (final review). */
+  private readonly appControl = new OneAtATime()
   private noKeyNoticed = false
   /** A notice waiting for the pending card to finish; only the latest is kept. */
   private deferred: Presentation | null = null
@@ -494,6 +525,46 @@ export class Orchestrator {
     this.deferred = null
     this.deferredPriority = false
     this.notify(p)
+  }
+
+  /**
+   * The words of a dictation recording ("받아써줘"): polished by the AI when there is one, then
+   * typed into the window listening started in. The words are never kept (history says only
+   * the kind), and never read as a command.
+   */
+  async dictated(text: string): Promise<void> {
+    const d = this.deps
+    if (text.trim() === '') {
+      this.notify(bubble('받아쓴 말이 없어요'))
+      return
+    }
+    if (!d.typeText) {
+      this.notify(bubble(NO_TYPING))
+      return
+    }
+    await this.guarded(() =>
+      this.appControl.tryRun(
+        async () => {
+          const polished = await polishDictation(d.askText ?? null, text)
+          const r = await d.typeText!(polished)
+          const present = typeResultPresentation(r)
+          if (!r.ok && r.typed !== undefined) this.lastAnswer = { copyText: r.typed, urls: [], shown: present }
+          this.notify(present)
+        },
+        () => {
+          // another app-control flow is running: the words are not typed, but kept to copy
+          const words = cleanForTyping(text)
+          const present: Presentation = {
+            kind: 'card',
+            title: BUSY_TEXT,
+            rows: [{ label: '글', value: words }],
+            actions: [{ id: 'copy', label: '복사' }]
+          }
+          this.lastAnswer = { copyText: words, urls: [], shown: present }
+          this.notify(present)
+        }
+      )
+    )
   }
 
   private schedule(fn: () => void, ms: number): void {
@@ -582,6 +653,7 @@ export class Orchestrator {
     const allowAsk = opts.ai !== false
     let ai = allowAsk ? this.deps.ai : undefined
     const u: Utterance = { text, source, recorded: false }
+    if (!allowAsk) u.noWake = true
     // a file search that misses still keeps its words out of the history, whoever logs it
     if (intent && NOT_LEARNED.has(intent.kind)) u.secret = true
     // ② said again soon after it went wrong: the bigger model from the start
@@ -806,6 +878,11 @@ export class Orchestrator {
       }
       this.showUnknown(u, miss)
     }
+    // Without the wake word (aiOnNameMiss) the AI may only fix the name of the command the rules
+    // read: another kind, a screen question, an answer or a routine is not taken (ruling 14)
+    if (u.noWake && (r.kind === 'answer' || r.kind === 'routine' || (r.kind === 'intent' && r.intent.kind !== ruleKind))) {
+      return this.showUnknown(u, miss)
+    }
     switch (r.kind) {
       case 'intent':
         if (r.intent.kind === 'askScreen') {
@@ -893,6 +970,8 @@ export class Orchestrator {
     spokenName?: string,
     ruleKind?: string
   ): Promise<void> {
+    // Never from speech without the wake word, whoever read it (transcriptRoute's own set)
+    if (u.noWake && NEVER_WITHOUT_WAKE.has(intent.kind)) return this.showUnknown(u, null)
     const text = u.text
     // The rules read the same command and only missed the name: the alias is enough.
     const mayLearn = ruleKind !== intent.kind
@@ -1873,6 +1952,42 @@ export class Orchestrator {
         return d.agent ? d.agent.status() : { present: bubble(NO_AGENT) }
       case 'agentCancel':
         return d.agent ? d.agent.cancel() : { present: bubble(NO_AGENT) }
+      // App control: one flow at a time, a second is answered busy (final review, ruling 13)
+      case 'typeText': {
+        const typeText = d.typeText
+        if (!typeText) return { present: bubble(NO_TYPING) }
+        return this.appControl.tryRun<ToolOutcome>(async () => {
+          const r = await typeText(intent.text)
+          const present = typeResultPresentation(r)
+          // the card's copy button copies the text that was not typed
+          if (!r.ok && r.typed !== undefined) this.lastAnswer = { copyText: r.typed, urls: [], shown: present }
+          return { present }
+        }, appBusy)
+      }
+      case 'chatMessage': {
+        const chatMessage = d.chatMessage
+        if (!chatMessage) return { present: bubble(NO_CHAT) }
+        return this.appControl.tryRun<ToolOutcome>(async () => {
+          const present = await chatMessage(intent)
+          // the card's copy button copies the message that was not typed
+          if (present.kind === 'card' && present.actions?.some((a) => a.id === 'copy')) {
+            this.lastAnswer = { copyText: present.rows[0]?.value ?? '', urls: [], shown: present }
+          }
+          return { present }
+        }, appBusy)
+      }
+      case 'pressControl': {
+        const pressControl = d.pressControl
+        if (!pressControl) return { present: bubble(NO_PRESSING) }
+        // a card's yes or choice presses later: it takes the lock then
+        return this.appControl.tryRun(
+          async () => this.appControl.guardOutcome(await pressControl(intent), appBusy),
+          appBusy
+        )
+      }
+      case 'dictate':
+        if (!d.dictate || !d.typeText) return { present: bubble(NO_DICTATION) }
+        return d.dictate() ? { present: bubble(DICTATING), ok: true } : { present: bubble('듣고 있어요') }
       case 'askScreen':
         // asked by voice it goes to screen() before run(); nothing else runs it (no macro, no routine)
         return { present: bubble(SCREEN_SHOT_FAILED) }

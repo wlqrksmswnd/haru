@@ -59,6 +59,13 @@ import { Orchestrator, type HaruState } from './orchestrator'
 import { TimerBook } from './routine/timers'
 import { Scheduler } from './routine/scheduler'
 import { Watchers, type Target } from './watch/watchers'
+import { typeInto, type TypingDeps } from './tools/typing'
+import { pressFor, type PressDeps } from './tools/uiControl'
+import { directSpeech, pickControl } from './ai/polish'
+import { openChatAndType, type ChatDeps } from './tools/chat'
+import { ListenTargets } from './tools/listenTargets'
+import type { ChatProfile } from './tools/appProfiles'
+import type { ListenTarget } from './tools/uiTypes'
 import { RoutineBook } from './routine/routines'
 import type { Look } from './overlay'
 import { createOverlayWindow, initialLayout, OverlayMover } from './overlayWindow'
@@ -540,6 +547,49 @@ function start(): void {
   let lastFront: FrontProgram | null = null
   /** The last window in front that is not Haru's own: what "이 창" means. */
   let lastTarget: Target | null = null
+  /** The window in front when listening started (F8 or the wake word): where "답장 …" is typed. */
+  // Counts only for the listen it was captured for (final review): see tools/listenTargets.ts
+  const listenTargets = new ListenTargets()
+  const isHaruWindow = (t: ListenTarget): boolean => t.pid === process.pid || t.pid === host.pid()
+  /**
+   * Asked at once and not awaited: listening goes on while the helper answers. Haru's own window
+   * keeps the previous target only if it is under 2 minutes old; a failed answer leaves none.
+   */
+  const captureListenTarget = (): void => {
+    const id = listenTargets.begin()
+    host
+      .request({ op: 'front' })
+      .then((r) => listenTargets.captured(id, r.ok && r.front ? r.front : null, isHaruWindow))
+      .catch(() => listenTargets.captured(id, null, isHaruWindow))
+  }
+  const typing: TypingDeps = {
+    target: () => listenTargets.current(),
+    front: async () => {
+      const r = await host.request({ op: 'front' })
+      return r.ok && r.front ? r.front : null
+    },
+    // Not knowing the focus is no refusal: the helper still types only into the front window
+    focus: async (hwnd) => {
+      const r = await host.request({ op: 'focusInfo', hwnd })
+      return r.ok && r.focus ? r.focus : { kind: 'unknown', name: '', className: '', topHwnd: 0 }
+    },
+    bringFront: async (hwnd) => {
+      await host.request({ op: 'show', hwnd, state: 'front' })
+    },
+    type: async (hwnd, text) => {
+      const r = await host.request({ op: 'typeText', hwnd, text })
+      return r.ok ? { ok: true } : { ok: false, error: r.error }
+    },
+    isHaru: isHaruWindow,
+    // kind, program and length only
+    log: (e) => {
+      try {
+        actionLog.record({ by: 'haru', command: `${e.op} ${e.exe}`, class: 'ask', result: 'ok', ...e })
+      } catch (err) {
+        console.warn('[haru] action log', err)
+      }
+    }
+  }
   const gameSeen = (p: FrontProgram | null): GameSeen | null => {
     if (!p) return null
     // get-windows gives screen pixels; Electron's displays are in DIP (scaled monitors).
@@ -826,6 +876,65 @@ function start(): void {
       ...devServers.ownedPids().keys()
     ]
   })
+  // Pressing a named button with UI Automation (stage 3.5-7)
+  const pressing: PressDeps = {
+    windowFor: async (name) => {
+      if (name === null) {
+        // the same target typing uses: only the one captured for this listen
+        const t = typing.target()
+        return t && !isHaruWindow(t) ? t : null
+      }
+      const w = await desktop.windowFor(name)
+      return w ? { hwnd: w.hwnd, pid: w.pid, exe: w.exe, title: w.title, className: '', elevated: false } : null
+    },
+    list: async (hwnd) => {
+      const r = await host.request({ op: 'uiaList', hwnd })
+      return r.ok && r.controls ? r.controls : []
+    },
+    press: async (hwnd, id, action) => {
+      const r = await host.request({ op: 'uiaPress', hwnd, id, action })
+      // the toggle after the press: pressFor says so when it is not what was asked
+      if (!r.ok) return { ok: false, error: r.error }
+      return r.toggle ? { ok: true, toggle: r.toggle } : { ok: true }
+    },
+    pick: (spoken, names) => pickControl(askText, spoken, names),
+    safeMode: () => config.get().safeMode,
+    // kind, program, button name and the real result (ok/fail) only
+    log: (e) => {
+      try {
+        actionLog.record({ by: 'haru', command: `${e.op} ${e.exe}`, class: 'ask', ...e })
+      } catch (err) {
+        console.warn('[haru] action log', err)
+      }
+    },
+    front: typing.front,
+    bringFront: typing.bringFront
+  }
+  // KakaoTalk / Discord rooms: the name is typed and the message put in, never sent (stage 3.5-7)
+  const sameProfileExe = (w: Win, p: ChatProfile): boolean => w.exe.replace(/\.exe$/i, '').toLowerCase() === p.exe.toLowerCase()
+  const chatting: ChatDeps = {
+    // The window list has no class: chat.ts picks the main window by title (unique for KakaoTalk)
+    // and checks it again with the helper's front, which has the real class
+    windows: async (p) =>
+      (await listWindows())
+        .filter((x) => sameProfileExe(x, p))
+        .map((w) => ({ hwnd: w.hwnd, pid: w.pid, exe: w.exe, title: w.title, className: '', elevated: false })),
+    bringFront: typing.bringFront,
+    front: typing.front,
+    focus: typing.focus,
+    chord: async (hwnd, keys) => (await host.request({ op: 'chord', hwnd, keys })).ok,
+    type: typing.type,
+    wait: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
+    rewrite: (msg) => directSpeech(askText, msg),
+    // kind, program and length only: no name, no message
+    log: (e) => {
+      try {
+        actionLog.record({ by: 'haru', command: `${e.op} ${e.exe}`, class: 'ask', result: 'ok', ...e })
+      } catch (err) {
+        console.warn('[haru] action log', err)
+      }
+    }
+  }
   const orch = new Orchestrator({
     match: matchIntent,
     launchApp: (name) =>
@@ -934,6 +1043,10 @@ function start(): void {
       marker
     }),
     askScreen: createScreenAsk(() => new Anthropic()),
+    typeText: (text) => typeInto(typing, text),
+    pressControl: (i) => pressFor(pressing, i),
+    chatMessage: (i) => openChatAndType(chatting, i),
+    dictate: () => voice?.dictate() ?? false,
     games: {
       mark: markGame,
       mode: (on) => {
@@ -997,6 +1110,7 @@ function start(): void {
       case 'listening':
         return setState('listening')
       case 'wake':
+        captureListenTarget()
         return setState('listening')
       case 'partial':
         return showHeard()
@@ -1010,6 +1124,11 @@ function start(): void {
         )
         // Before the result, so the line is there when the bubble or card shows
         showHeard(route.kind === 'ignore')
+        if (route.kind === 'dictation') {
+          // typed into the window listening started in; the recording itself took no new target
+          orch.dictated(route.text).catch((err) => console.error('[haru]', err))
+          return
+        }
         if (route.kind === 'ignore') {
           console.log(`[haru] ${e.source} ignored: ${route.reason} ${e.text}`)
           return
@@ -1018,7 +1137,7 @@ function start(): void {
           .handleTranscript(route.text, {
             ai: route.ai,
             aiOnNameMiss: route.aiOnNameMiss,
-            source: e.source
+            source: e.source === 'dictation' ? 'hotkey' : e.source // dictation went to dictated() above
           })
           .catch((err) => console.error('[haru]', err))
           .finally(() => {
@@ -1071,6 +1190,7 @@ function start(): void {
     if (voice?.hasGivenUp) return notify(bubble(VOICE_GAVE_UP))
     if (!voice?.isReady) return notify(bubble('준비 중이에요'))
     if (!voice.listen()) return notify(bubble('듣고 있어요'))
+    captureListenTarget() // not awaited; the front window is still the one the user was in
     setState('listening')
   })
   if (!listenOk) failed.push(`듣기 ${hotkey}`)
