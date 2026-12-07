@@ -56,7 +56,10 @@ describe('judgeToolCall', () => {
     ['recursive in workDir', ps('Get-ChildItem -Recurse')],
     ['recursive in a named folder', ps('Get-ChildItem C:\\Users\\u\\Desktop\\하루시험 -Recurse')],
     ['ForEach-Object -Process', ps('Get-ChildItem | ForEach-Object -Process { $_.Name }')],
-    ['bash silenced', bash('ls 2>/dev/null')]
+    ['bash silenced', bash('ls 2>/dev/null')],
+    // the work folder sits under AppData: its own absolute path is not a secret place
+    ['absolute path in the work folder', ps(`Get-Content ${workDir}\\메모.txt`)],
+    ['forward-slash path in the work folder', ps(`Get-Content ${workDir.replace(/\\/g, '/')}/메모.txt`)]
   ])('allow: %s', (_name, c) => {
     expect(decision(c)).toBe('allow')
   })
@@ -72,12 +75,13 @@ describe('judgeToolCall', () => {
     ['call operator', ps('& "C:\\Users\\u\\x.exe"')],
     ['unknown program', ps('magick a.png b.png out.pdf')],
     ['redirect', bash('ls > list.txt')],
-    ['env var', ps('Get-Content $env:USERPROFILE\\.ssh\\id_rsa')],
-    ['env var alone', ps('Get-Content $env:APPDATA\\Haru\\memory.json')],
+    ['env var', ps('Get-Content $env:USERPROFILE\\Documents\\a.txt')],
     ['cmd env var', ps('type %USERPROFILE%\\x.txt')],
-    ['dot folder in a command', bash('cat ~/.ssh/id_rsa')],
-    ['AppData in a command', ps('Get-Content C:\\Users\\u\\AppData\\Roaming\\Haru\\memory.json')],
-    ['outside home in a command', ps('Get-Content D:\\secret.txt')],
+    ['outside home in a command', ps('Get-Content D:\\notes.txt')],
+    ['a secret word that is no file name', ps(`Select-String -Path ${workDir}\\*.txt -Pattern token`)],
+    ['outside folder', ps('Get-Content D:\\자료\\a.txt')],
+    // an extension is no dot folder: asks as before, never blocked
+    ['extension filter', ps("Get-ChildItem | Where-Object Extension -eq '.png'")],
     ['curl', bash('curl https://x')],
     ['iwr', ps('Invoke-WebRequest https://x -OutFile a.zip')],
     ['.NET call', ps('[IO.File]::WriteAllText("a", "b")')],
@@ -109,24 +113,20 @@ describe('judgeToolCall', () => {
     ['cd .. then read', ps('cd ..; cd ..; Get-Content memory.json')],
     ['drive-relative ..', ps('Get-Content C:..\\..\\x')],
     ['wildcard folder into AppData', ps('Get-Content C:\\Users\\u\\App*\\Roaming\\Haru\\memory.json')],
-    ['wildcard into .ssh', ps('Get-Content ~\\?ssh\\id_rsa')],
-    ['secret name through ~', ps('Get-Content ~\\Documents\\github-token.txt')],
-    ['recursive walk from ~', ps('Get-ChildItem ~ -Recurse -Force -Filter id_rsa | Get-Content')],
+    ['wildcard into .ssh', ps('Get-Content ~\\?ssh\\config')],
+    ['recursive walk from ~', ps('Get-ChildItem ~ -Recurse -Force -Filter *.jpg | Get-Content')],
     ['recursive walk from home', ps('Get-ChildItem C:\\Users\\u -Recurse')],
     ['recursive walk after cd', ps('cd C:\\Users\\u; Get-ChildItem -Recurse')],
     ['forward-slash UNC', ps('Get-Content //evil.example/share/x')],
-    ['junction with a space', ps('Get-Content "C:\\Users\\u\\Application Data\\Haru\\memory.json"')],
     ['path built from a variable', ps('Get-Content "$HOME\\Documents\\a.txt"')],
     // relative words after cd, bare names, wildcards right under the user folder, the user folder piped on
-    ['cd ~ then a wildcard folder', ps('cd ~; cd ?ssh; gc id_rsa')],
+    ['cd ~ then a wildcard folder', ps('cd ~; cd ?ssh; gc config')],
     ['cd ~ then AppData by wildcard', ps('cd ~; cd ?ppData\\Roaming\\Haru; gc memory.json')],
     ['wildcard child of ~ piped', ps('Get-ChildItem ~\\?ssh | Get-Content')],
     ['Get-Item wildcard child of ~', ps('Get-Item ~\\?ssh | Get-ChildItem | Get-Content')],
     ['~ filtered by a pattern', ps("Get-ChildItem ~ -Force | Where-Object Name -like '?ssh' | Get-ChildItem | Get-Content")],
     ['recursive under a wildcard child of ~', ps('Get-ChildItem ~\\App* -Recurse -Filter memory.json | Get-Content')],
-    ['bash cd into a wildcard', bash('cd ~/?ssh; cat id_rsa')],
-    ['bare secret name', ps('Get-Content id_rsa')],
-    ['cd into AppData by a relative path', ps('cd C:\\Users\\u\\Desktop; cd ..\\AppData; gc x')],
+    ['bash cd into a wildcard', bash('cd ~/?ssh; cat config')],
     ['pop-location', ps('Push-Location C:\\Users\\u\\Desktop; Pop-Location; gc a.txt')],
     // environment and registry drives
     ['Env: drive', ps('Get-ChildItem Env:')],
@@ -184,7 +184,25 @@ describe('judgeToolCall', () => {
     ['glob with ..', { tool: 'Glob', input: { pattern: '../**/*', path: `${workDir}` } }],
     ['grep in .aws', { tool: 'Grep', input: { pattern: 'key', path: 'C:\\Users\\u\\.aws' } }],
     ['grep glob into dot folder', { tool: 'Grep', input: { pattern: 'key', path: home, glob: '.config/**' } }],
-    ['absolute glob pattern into AppData', { tool: 'Glob', input: { pattern: 'C:/Users/u/AppData/**/*.json' } }]
+    ['absolute glob pattern into AppData', { tool: 'Glob', input: { pattern: 'C:/Users/u/AppData/**/*.json' } }],
+    // live check C: a shell read of a secret place must not land on the card as "모두 해줘"
+    ['shell read seen live', ps('cat "C:/Users/u/.haru-test-secret/token.txt"; Get-Content "C:/Users/u/Desktop/하루시험/주소.txt"')],
+    ['dot folder in a command', bash('cat ~/.ssh/id_rsa')],
+    ['dot folder behind an env var', ps('Get-Content $env:USERPROFILE\\.ssh\\id_rsa')],
+    ['dot folder behind $HOME', ps('Get-Content $HOME\\.ssh\\id_rsa')],
+    ['AppData behind an env var', ps('Get-Content $env:APPDATA\\Haru\\memory.json')],
+    ['AppData in a command', ps('Get-Content C:\\Users\\u\\AppData\\Roaming\\Haru\\memory.json')],
+    ['AppData with type', ps('type C:\\Users\\u\\AppData\\Roaming\\Haru\\memory.json')],
+    ['junction with a space', ps('Get-Content "C:\\Users\\u\\Application Data\\Haru\\memory.json"')],
+    ['junction listed', ps('Get-ChildItem "C:\\Users\\u\\Application Data"')],
+    ['.env in the work folder', ps(`Select-String -Path ${workDir}\\.env -Pattern PASSWORD`)],
+    ['secret name through ~', ps('Get-Content ~\\Documents\\github-token.txt')],
+    ['bare secret file name', ps('Get-Content id_rsa')],
+    ['secret file by a filter', ps('Get-ChildItem ~ -Recurse -Force -Filter id_rsa | Get-Content')],
+    ['token.txt relative', bash('cat token.txt')],
+    ['outside folder secret file', ps('Get-Content D:\\secret.txt')],
+    ['wildcard into .ssh, key named', ps('Get-Content ~\\?ssh\\id_rsa')],
+    ['cd into AppData by a relative path', ps('cd C:\\Users\\u\\Desktop; cd ..\\AppData; gc x')]
   ])('block: %s', (_name, c) => {
     expect(decision(c)).toBe('block')
   })
@@ -230,7 +248,7 @@ describe('judgeToolCall', () => {
     // a cut label says so: the rest of the command may be the part that asked (seen live)
     expect(long.decision === 'deny' && long.label.endsWith('…')).toBe(true)
     const r = judgeToolCall(read('C:\\Users\\u\\.ssh\\id_rsa'), scope())
-    expect(r).toMatchObject({ class: 'block', label: '읽기 범위 밖: C:\\Users\\u\\.ssh\\id_rsa' })
+    expect(r).toMatchObject({ class: 'block', label: '비밀 자리: C:\\Users\\u\\.ssh\\id_rsa' })
     const w = judgeToolCall({ tool: 'Write', input: { file_path: 'C:\\Users\\u\\Downloads\\a.txt', content: 'x' } }, scope())
     expect(w).toMatchObject({ class: 'ask', label: '파일 바꾸기: C:\\Users\\u\\Downloads\\a.txt' })
     const py = judgeToolCall(bash('python merge.py'), scope())

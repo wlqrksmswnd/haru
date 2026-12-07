@@ -5,8 +5,9 @@ import { classifyCommand, scriptPieces } from '../safety/policy'
  * Stage 3.5-5: Haru judges every tool call of the background agent (claude -p) through a
  * PreToolUse hook. Anything not listed here is refused. The agent never asks the user: an `ask`
  * call is refused and shown on the result card, where "해줘" lets that exact call through for the
- * resumed run. Shell commands pass only when every part is provably a read in scope; when in doubt
- * they ask, since the card shows the exact command.
+ * resumed run. Shell commands pass only when every part is provably a read in scope. A command that
+ * names a secret place (dot folder, AppData, secret-looking file) is blocked, so "모두 해줘" cannot
+ * open it; any other doubt asks, since the card shows the exact command.
  */
 export type AgentScope = {
   home: string
@@ -29,6 +30,8 @@ const ask = (reason: string): Deny => ({ class: 'ask', reason })
 const block = (reason: string): Deny => ({ class: 'block', reason })
 
 const OUT_OF_SCOPE = '읽기 범위 밖'
+/** dot folders, AppData, secret-looking names, other users: never read, not even with "해줘" */
+const SECRET_PLACE = '비밀 자리'
 const FILE_CHANGE = '파일 바꾸기'
 const SCRIPT = '스크립트 실행'
 const PROGRAM = '프로그램 실행'
@@ -94,7 +97,7 @@ function reach(abs: string | null, d: Dirs): Reach {
 const readable = (abs: string | null, d: Dirs): boolean => reach(abs, d) === 'ok'
 const readDeny = (abs: string | null, d: Dirs): Deny | null => {
   const r = reach(abs, d)
-  return r === 'ok' ? null : r === 'secret' ? block(OUT_OF_SCOPE) : ask(OUT_OF_SCOPE)
+  return r === 'ok' ? null : r === 'secret' ? block(SECRET_PLACE) : ask(OUT_OF_SCOPE)
 }
 
 /** A glob pattern must not climb out or walk into AppData or dot folders. */
@@ -188,6 +191,24 @@ function hasRedirect(cmd: string): boolean {
 
 const DOT_SEGMENT = /(^|[\s\\/'"=:])\.[A-Za-z0-9_-]/
 const ABS_PATH = /[A-Za-z]:[\\/][^\s'"`;|&<>(){}]*/g
+/** A dot folder or file as part of a path (`~/.ssh`, `…\.env`), not an extension like '.png'. */
+const DOT_IN_PATH = /[\\/]\.[A-Za-z0-9_-]/
+const JUNCTION_TEXT =
+  /(^|[\s\\/'"])(application data|local settings|my documents|start menu|nethood|printhood|sendto)([\s\\/'"]|$)/i
+/** A file name that looks like a secret (`token.txt`, `.env`, `id_rsa`), not a bare search word. */
+const secretFile = (name: string): boolean =>
+  SECRET_NAME.test(name) && (name.startsWith('.') || /\.[a-z0-9]+$/i.test(name) || /^id_(rsa|ed25519)/i.test(name))
+
+/** The command without the work folder's own path, which lives under AppData itself. */
+function withoutWork(cmd: string, d: Dirs): string {
+  let out = cmd
+  for (const form of [d.work, d.work.replace(/\\/g, '/')]) {
+    for (let i = out.toLowerCase().indexOf(form); i !== -1; i = out.toLowerCase().indexOf(form)) {
+      out = out.slice(0, i) + 'WORK' + out.slice(i + form.length)
+    }
+  }
+  return out
+}
 
 const CD = new Set(['cd', 'sl', 'set-location', 'push-location', 'pushd', 'chdir'])
 const FOREACH = new Set(['%', 'foreach', 'foreach-object'])
@@ -219,7 +240,8 @@ function judgePathWord(raw: string, d: Dirs, s: AgentScope, cwd: string): PathWo
   }
   const fixed = wild === -1 ? w : segs.slice(0, wild).join('\\') || '.'
   const root = norm(fixed, cwd, s.home)
-  return { deny: readable(root, d) ? null : ask(OUT_OF_SCOPE), root: root ?? undefined }
+  // a secret place named in a shell is blocked like the Read tool: "모두 해줘" must not open it
+  return { deny: readDeny(root, d), root: root ?? undefined }
 }
 
 /**
@@ -280,6 +302,12 @@ function judgeShell(cmd: string, d: Dirs, s: AgentScope, bashTool: boolean, dept
   const base = classifyCommand('powershell', ['-Command', cmd])
   if (base.class === 'block') return block(base.reason ?? '막힌 명령')
   if (base.class === 'ask') return ask(base.reason ?? '시스템 명령')
+  // secret places are blocked before anything else, even behind a variable: "모두 해줘" never opens them
+  const text = withoutWork(cmd, d)
+  if (/appdata/i.test(text) || DOT_IN_PATH.test(text) || JUNCTION_TEXT.test(text)) return block(SECRET_PLACE)
+  for (const tok of text.split(/[\s'"`;|,()=<>]+/)) {
+    if (secretFile(tok.split(/[\\/]/).pop() ?? '')) return block(SECRET_PLACE)
+  }
   // other places a command hides inside a string (here-strings, ${ }, backticks) are not judged
   if (/\$\{|@["']/.test(cmd) || cmd.includes('`')) return ask(PROGRAM)
   // the call operator and dot-sourcing run whatever follows, even a quoted name or a variable
@@ -290,13 +318,11 @@ function judgeShell(cmd: string, d: Dirs, s: AgentScope, bashTool: boolean, dept
   if (/(^|[\s'"(,=])(env|hk[a-z]{1,3}|cert|variable|function|wsman|registry)::?/i.test(cmd)) return ask(OUT_OF_SCOPE)
   if (bashTool && /\$\{?[A-Z_][A-Z0-9_]*/.test(cmd)) return ask(OUT_OF_SCOPE)
   if (hasRedirect(cmd)) return ask(FILE_CHANGE)
-  if (/appdata/i.test(cmd) || DOT_SEGMENT.test(cmd)) return ask(OUT_OF_SCOPE)
-  if (/(^|[\s\\/'"])(application data|local settings|my documents|start menu|nethood|printhood|sendto)([\s\\/'"]|$)/i.test(cmd)) {
-    return ask(OUT_OF_SCOPE)
-  }
+  if (DOT_SEGMENT.test(text)) return ask(OUT_OF_SCOPE)
   for (const m of cmd.matchAll(ABS_PATH)) {
     if (/[{$]/.test(cmd[m.index! + m[0].length] ?? '')) return ask(OUT_OF_SCOPE)
-    if (!readable(norm(m[0], s.workDir, s.home), d)) return ask(OUT_OF_SCOPE)
+    const bad = readDeny(norm(m[0], s.workDir, s.home), d)
+    if (bad) return bad
   }
   if (/(^|[\s'"(,=])(\\\\|\/\/)[^\s\\/]/.test(cmd)) return ask(OUT_OF_SCOPE)
   // .NET method calls ($f.MoveTo(…), $x.Delete(), $t::Delete(…), $_.'Delete'()) and property writes change things
