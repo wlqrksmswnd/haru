@@ -37,7 +37,9 @@ describe('judgeToolCall', () => {
     ['todo', { tool: 'TodoWrite', input: { todos: [] } }],
     ['flat glob in the user folder', { tool: 'Glob', input: { pattern: '*.jpg', path: home } }],
     ['count files', ps('(Get-ChildItem C:\\Users\\u\\Desktop\\하루시험).Count')],
-    ['bash loop of reads', bash('for f in *.txt; do wc -l "$f"; done')]
+    ['bash loop of reads', bash('for f in *.txt; do wc -l "$f"; done')],
+    ['format a date while listing (seen live)', ps("Get-ChildItem -LiteralPath \"C:\\Users\\u\\Desktop\\t\" -Recurse -File | ForEach-Object { \"{0}|{1}|{2}|{3}\" -f $_.Name,$_.Extension,$_.Length,$_.LastWriteTime.ToString('yyyy-MM-dd HH:mm') }")],
+    ['string methods', ps('Get-ChildItem | ForEach-Object { $_.Name.ToLower().Replace("a", "b") }')]
   ])('allow: %s', (_name, c) => {
     expect(decision(c)).toBe('allow')
   })
@@ -82,6 +84,7 @@ describe('judgeToolCall', () => {
     ['recursive glob over the user folder', { tool: 'Glob', input: { pattern: '**/*.json', path: home } }],
     ['absolute glob pattern into AppData', { tool: 'Glob', input: { pattern: 'C:/Users/u/AppData/**/*.json' } }],
     ['method call', ps('Get-ChildItem | ForEach-Object { $_.MoveTo("x") }')],
+    ['a writing method next to a reading one', ps('Get-ChildItem | ForEach-Object { $_.Name.ToString(); $_.Delete() }')],
     ['property write', ps('$f = Get-Item a.txt; $f.IsReadOnly = $true')],
     ['bash do', bash('for f in *.jpg; do python x.py; done')],
     ['backtick', bash('echo `python x.py`')],

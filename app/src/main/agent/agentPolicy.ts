@@ -31,6 +31,15 @@ const FILE_CHANGE = '파일 바꾸기'
 const SCRIPT = '스크립트 실행'
 const PROGRAM = '프로그램 실행'
 
+// .NET methods that only read or format a value
+const READ_METHODS = new Set(
+  [
+    'ToString', 'ToLower', 'ToUpper', 'ToLowerInvariant', 'ToUpperInvariant', 'Trim', 'TrimStart', 'TrimEnd',
+    'Substring', 'Split', 'Replace', 'Contains', 'StartsWith', 'EndsWith', 'IndexOf', 'LastIndexOf',
+    'PadLeft', 'PadRight', 'Equals', 'CompareTo', 'GetType', 'ToShortDateString', 'ToLongDateString'
+  ].map((m) => m.toLowerCase())
+)
+
 const SECRET_NAME =
   /(secret|token|passw|credential|api[ _-]?key|\bapi\b|\.env$|\.pem$|\.key$|\.pfx$|id_rsa|id_ed25519)/i
 
@@ -167,7 +176,9 @@ function judgeShell(cmd: string, d: Dirs, s: AgentScope): Deny | null {
   }
   if (/(^|[\s'"])\\\\[^\s\\]/.test(cmd)) return ask(OUT_OF_SCOPE)
   // .NET method calls ($f.MoveTo(…), $x.Delete()) and property writes change things
-  if (cmd.includes('`') || /\.\s*[A-Za-z_]\w*\s*\(/.test(cmd) || /\$[\w:]+(\.\w+)+\s*[-+*/]?=(?!=)/.test(cmd)) {
+  // (string and formatting methods that only read are fine: $_.LastWriteTime.ToString('yyyy-MM-dd'))
+  const methods = [...cmd.matchAll(/\.\s*([A-Za-z_]\w*)\s*\(/g)].map((m) => m[1].toLowerCase())
+  if (cmd.includes('`') || methods.some((m) => !READ_METHODS.has(m)) || /\$[\w:]+(\.\w+)+\s*[-+*/]?=(?!=)/.test(cmd)) {
     return ask(PROGRAM)
   }
   for (const piece of scriptPieces(cmd)) {
