@@ -23,6 +23,9 @@ import Anthropic from '@anthropic-ai/sdk'
 import icon from '../../resources/icon.png?asset'
 import { createClaudeInterpreter } from './ai/claudeInterpreter'
 import { createAskText, describeProject, summarizeFailure } from './ai/oneShot'
+import { createScreenAsk } from './ai/screenAsk'
+import { createScreenTools } from './screen/capture'
+import { createMarker } from './screen/markerWindow'
 import { descriptionsOf, refreshDescriptions } from './context/descriptions'
 import { readProjectSource } from './context/projectInfo'
 import type { AiContext } from './ai/types'
@@ -590,6 +593,8 @@ function start(): void {
   // Short one-off calls: failure summaries (only the error lines are sent) and project
   // descriptions (only the README's first lines and package.json name/description).
   let noKey = false
+  // The ring that points at a place on screen (screen questions); made on first use
+  const marker = createMarker()
   const askText = createAskText(
     () => new Anthropic(),
     () => {
@@ -923,6 +928,12 @@ function start(): void {
     clipboard: { read: () => clipboard.readText() },
     askText,
     noAiKey: () => noKey,
+    // stage 3.5-6: screen questions; Haru's own windows are left out of the photo
+    screen: createScreenTools({
+      ownWindows: () => [overlay, marker.window()].filter((w): w is BrowserWindow => w !== null),
+      marker
+    }),
+    askScreen: createScreenAsk(() => new Anthropic()),
     games: {
       mark: markGame,
       mode: (on) => {
