@@ -3448,3 +3448,71 @@ describe('chatMessage', () => {
     expect(presented).toEqual([bubble('대화방에 글을 넣을 수 없어요')])
   })
 })
+
+// final review (ruling 13): one app-control flow at a time; a second is answered, not queued
+describe('one app-control flow at a time', () => {
+  function held<T>(value: T) {
+    let open = (): void => {}
+    const wait = new Promise<void>((r) => (open = r))
+    const fn = vi.fn(async () => {
+      await wait
+      return value
+    })
+    return { fn, open }
+  }
+  const BUSY = '하던 일을 끝내는 중이에요'
+
+  test('typing while a chat flow runs is answered busy and types nothing; after it, typing runs', async () => {
+    const chat = held(bubble('민수 방에 넣었어요. 보내기는 Enter를 직접 눌러 주세요'))
+    const typeText = vi.fn(async () => ({ ok: true as const, exe: 'notepad.exe' }))
+    const pressControl = vi.fn(async (): Promise<ToolOutcome> => ({ present: bubble('눌렀어요') }))
+    const { presented, orch } = setup({ match: matchIntentReal, chatMessage: chat.fn, typeText, pressControl })
+    const first = orch.handleTranscript('디스코드로 민수한테 10분 늦는다고 보내줘')
+    await vi.waitFor(() => expect(chat.fn).toHaveBeenCalled())
+    await orch.handleTranscript('답장 좋아')
+    await orch.handleTranscript('저장 버튼 눌러줘')
+    await orch.handleTranscript('디스코드로 영희한테 간다고 보내줘')
+    expect(typeText).not.toHaveBeenCalled()
+    expect(pressControl).not.toHaveBeenCalled()
+    expect(chat.fn).toHaveBeenCalledTimes(1)
+    expect(presented).toEqual([bubble(BUSY), bubble(BUSY), bubble(BUSY)])
+    chat.open()
+    await first
+    await orch.handleTranscript('답장 좋아')
+    expect(typeText).toHaveBeenCalledWith('좋아')
+  })
+
+  test('dictated words while another flow runs are not typed: a busy card keeps them to copy', async () => {
+    const press = held<ToolOutcome>({ present: bubble('눌렀어요') })
+    const typeText = vi.fn(async () => ({ ok: true as const, exe: 'notepad.exe' }))
+    const copy = vi.fn()
+    const { presented, orch } = setup({ match: matchIntentReal, pressControl: press.fn, typeText, copy })
+    const first = orch.handleTranscript('저장 버튼 눌러줘')
+    await vi.waitFor(() => expect(press.fn).toHaveBeenCalled())
+    await orch.dictated('내일 봐요')
+    expect(typeText).not.toHaveBeenCalled()
+    expect(presented.at(-1)).toMatchObject({ kind: 'card', title: BUSY, rows: [{ label: '글', value: '내일 봐요' }] })
+    await orch.handleAction('copy')
+    expect(copy).toHaveBeenCalledWith('내일 봐요')
+    press.open()
+    await first
+  })
+
+  test("a press card's yes while another flow runs is answered busy", async () => {
+    const run = vi.fn(async (): Promise<ToolOutcome> => ({ present: bubble("'삭제' 눌렀어요"), ok: true }))
+    const prompt: Presentation = { kind: 'card', title: "'삭제' 버튼을 누를까요?", rows: [], actions: [{ id: 'yes', label: '누르기' }, { id: 'no', label: '취소' }] }
+    const pressControl = vi.fn(async (): Promise<ToolOutcome> => ({ confirm: { prompt, run } }))
+    // a dictation's words being typed (a new command would have dropped the card)
+    const typing = held({ ok: true as const, exe: 'notepad.exe' })
+    const { presented, orch } = setup({ match: matchIntentReal, pressControl, typeText: typing.fn })
+    await orch.handleTranscript('삭제 버튼 눌러줘')
+    expect(presented).toEqual([prompt])
+    const other = orch.dictated('내일 봐요')
+    await vi.waitFor(() => expect(typing.fn).toHaveBeenCalled())
+    await orch.handleAction('yes')
+    expect(run).not.toHaveBeenCalled()
+    expect(presented.at(-1)).toEqual(bubble(BUSY))
+    typing.open()
+    await other
+  })
+})

@@ -39,7 +39,8 @@ import { parseNotice } from './routine/timeParse'
 import type { Target, Watchers } from './watch/watchers'
 import type { AgentTools } from './agent/agentService'
 import { polishDictation } from './ai/polish'
-import { typeResultPresentation, type TypeResult } from './tools/typing'
+import { cleanForTyping, typeResultPresentation, type TypeResult } from './tools/typing'
+import { BUSY_TEXT, OneAtATime } from './tools/appControlLock'
 import type { PressIntent } from './tools/uiControl'
 
 export type HaruState = 'idle' | 'listening' | 'working'
@@ -288,6 +289,8 @@ const NO_DESKTOP = '창을 다룰 수 없어요'
 const NO_TYPING = '글을 넣을 수 없어요'
 const NO_PRESSING = '버튼을 누를 수 없어요'
 const NO_CHAT = '대화방에 글을 넣을 수 없어요'
+/** Another app-control flow is running (final review, ruling 13). */
+const appBusy = (): ToolOutcome => ({ present: bubble(BUSY_TEXT) })
 const NO_DICTATION = '받아쓰기를 할 수 없어요'
 const DICTATING = '받아쓰는 중이에요. 말을 멈추면 넣어요'
 const NO_FILES = '파일을 다룰 수 없어요'
@@ -447,6 +450,8 @@ export class Orchestrator {
   /** The project the last command ran on (for the history). */
   private lastRunProject: string | null = null
   private lastAnswer: LastAnswer | null = null
+  /** Typing, a chat room, a button press, a dictation's words: one at a time (final review). */
+  private readonly appControl = new OneAtATime()
   private noKeyNoticed = false
   /** A notice waiting for the pending card to finish; only the latest is kept. */
   private deferred: Presentation | null = null
@@ -537,13 +542,29 @@ export class Orchestrator {
       this.notify(bubble(NO_TYPING))
       return
     }
-    await this.guarded(async () => {
-      const polished = await polishDictation(d.askText ?? null, text)
-      const r = await d.typeText!(polished)
-      const present = typeResultPresentation(r)
-      if (!r.ok && r.typed !== undefined) this.lastAnswer = { copyText: r.typed, urls: [], shown: present }
-      this.notify(present)
-    })
+    await this.guarded(() =>
+      this.appControl.tryRun(
+        async () => {
+          const polished = await polishDictation(d.askText ?? null, text)
+          const r = await d.typeText!(polished)
+          const present = typeResultPresentation(r)
+          if (!r.ok && r.typed !== undefined) this.lastAnswer = { copyText: r.typed, urls: [], shown: present }
+          this.notify(present)
+        },
+        () => {
+          // another app-control flow is running: the words are not typed, but kept to copy
+          const words = cleanForTyping(text)
+          const present: Presentation = {
+            kind: 'card',
+            title: BUSY_TEXT,
+            rows: [{ label: '글', value: words }],
+            actions: [{ id: 'copy', label: '복사' }]
+          }
+          this.lastAnswer = { copyText: words, urls: [], shown: present }
+          this.notify(present)
+        }
+      )
+    )
   }
 
   private schedule(fn: () => void, ms: number): void {
@@ -1931,25 +1952,39 @@ export class Orchestrator {
         return d.agent ? d.agent.status() : { present: bubble(NO_AGENT) }
       case 'agentCancel':
         return d.agent ? d.agent.cancel() : { present: bubble(NO_AGENT) }
+      // App control: one flow at a time, a second is answered busy (final review, ruling 13)
       case 'typeText': {
-        if (!d.typeText) return { present: bubble(NO_TYPING) }
-        const r = await d.typeText(intent.text)
-        const present = typeResultPresentation(r)
-        // the card's copy button copies the text that was not typed
-        if (!r.ok && r.typed !== undefined) this.lastAnswer = { copyText: r.typed, urls: [], shown: present }
-        return { present }
+        const typeText = d.typeText
+        if (!typeText) return { present: bubble(NO_TYPING) }
+        return this.appControl.tryRun<ToolOutcome>(async () => {
+          const r = await typeText(intent.text)
+          const present = typeResultPresentation(r)
+          // the card's copy button copies the text that was not typed
+          if (!r.ok && r.typed !== undefined) this.lastAnswer = { copyText: r.typed, urls: [], shown: present }
+          return { present }
+        }, appBusy)
       }
       case 'chatMessage': {
-        if (!d.chatMessage) return { present: bubble(NO_CHAT) }
-        const present = await d.chatMessage(intent)
-        // the card's copy button copies the message that was not typed
-        if (present.kind === 'card' && present.actions?.some((a) => a.id === 'copy')) {
-          this.lastAnswer = { copyText: present.rows[0]?.value ?? '', urls: [], shown: present }
-        }
-        return { present }
+        const chatMessage = d.chatMessage
+        if (!chatMessage) return { present: bubble(NO_CHAT) }
+        return this.appControl.tryRun<ToolOutcome>(async () => {
+          const present = await chatMessage(intent)
+          // the card's copy button copies the message that was not typed
+          if (present.kind === 'card' && present.actions?.some((a) => a.id === 'copy')) {
+            this.lastAnswer = { copyText: present.rows[0]?.value ?? '', urls: [], shown: present }
+          }
+          return { present }
+        }, appBusy)
       }
-      case 'pressControl':
-        return d.pressControl ? d.pressControl(intent) : { present: bubble(NO_PRESSING) }
+      case 'pressControl': {
+        const pressControl = d.pressControl
+        if (!pressControl) return { present: bubble(NO_PRESSING) }
+        // a card's yes or choice presses later: it takes the lock then
+        return this.appControl.tryRun(
+          async () => this.appControl.guardOutcome(await pressControl(intent), appBusy),
+          appBusy
+        )
+      }
       case 'dictate':
         if (!d.dictate || !d.typeText) return { present: bubble(NO_DICTATION) }
         return d.dictate() ? { present: bubble(DICTATING), ok: true } : { present: bubble('듣고 있어요') }
