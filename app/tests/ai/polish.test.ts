@@ -35,3 +35,15 @@ test('directSpeech ends in one line too and falls back to the words', async () =
   expect(await directSpeech(null, '곧 간다고')).toBe('곧 간다고')
   expect(await directSpeech(async () => '네', '오늘 저녁에 같이 밥 먹자고 전해 줘')).toBe('오늘 저녁에 같이 밥 먹자고 전해 줘')
 })
+
+test('a polish over 1.5x the words (an added explanation) keeps the words', async () => {
+  const raw = '내일 봐요'
+  expect(await polishDictation(async () => '내일 봐요. 참고로 이 글은 약속을 정하는 내용이에요', raw)).toBe(raw)
+  expect(await polishDictation(async () => '내일 봐요요', raw)).toBe('내일 봐요요')
+})
+
+test('directSpeech may grow a short message but not past max(2x, +10)', async () => {
+  expect(await directSpeech(async () => '10분 늦을 것 같아', '10분 늦는다')).toBe('10분 늦을 것 같아')
+  const raw = '곧 간다고'
+  expect(await directSpeech(async () => '곧 갈게요. 그리고 오늘 일정은 아래와 같습니다. 확인해 주세요', raw)).toBe(raw)
+})

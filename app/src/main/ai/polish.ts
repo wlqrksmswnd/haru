@@ -22,6 +22,11 @@ const DIRECT_SYSTEM = [
 
 /** An answer this much shorter than the words is a cut, not a polish: the words stay. */
 const MIN_RATIO = 0.5
+/** A polish this much longer added something (an explanation, more sentences): the words stay. */
+const MAX_RATIO = 1.5
+/** Indirect -> direct speech may grow a short message: up to twice, or 10 characters more. */
+const DIRECT_MAX_RATIO = 2
+const DIRECT_MAX_EXTRA = 10
 const MAX_TOKENS = 1024
 
 /** 군말을 지우고 문장부호를 고친 글. AI가 없거나 이상하게 답하면 받아쓴 그대로(한 줄로). */
@@ -29,7 +34,9 @@ export async function polishDictation(ask: AskText | null, raw: string): Promise
   const plain = cleanForTyping(raw)
   if (!ask || plain === '') return plain
   const polished = cleanForTyping((await ask(POLISH_SYSTEM, raw, MAX_TOKENS)) ?? '')
-  if (polished === '' || [...polished].length < [...plain].length * MIN_RATIO) return plain
+  const n = [...plain].length
+  const m = [...polished].length
+  if (polished === '' || m < n * MIN_RATIO || m > n * MAX_RATIO) return plain
   return polished
 }
 
@@ -38,6 +45,8 @@ export async function directSpeech(ask: AskText | null, message: string): Promis
   const plain = cleanForTyping(message)
   if (!ask || plain === '') return plain
   const out = cleanForTyping((await ask(DIRECT_SYSTEM, message, MAX_TOKENS)) ?? '')
-  if (out === '' || [...out].length < [...plain].length * MIN_RATIO) return plain
+  const n = [...plain].length
+  const m = [...out].length
+  if (out === '' || m < n * MIN_RATIO || m > Math.max(n * DIRECT_MAX_RATIO, n + DIRECT_MAX_EXTRA)) return plain
   return out
 }

@@ -3290,11 +3290,25 @@ describe('dictation', () => {
     expect(b.presented).toEqual([bubble('받아쓰기를 할 수 없어요')])
   })
 
-  test('dictated() types the polished words and the history keeps no text', async () => {
+  test('dictated() types the polished words; the history keeps only the kind', async () => {
     const typeText = vi.fn(async () => ({ ok: true as const, exe: 'notepad' }))
     const askText = vi.fn(async () => '내일 봐요.')
-    const { presented, orch } = setup({ match: matchIntentReal, typeText, askText })
+    const record = vi.fn()
+    const learning = {
+      match: () => [],
+      learn: () => null,
+      used: vi.fn(),
+      forget: vi.fn(),
+      candidates: async () => [],
+      record,
+      stats: () => ({ phrases: 0, noAiRate: null })
+    }
+    const { presented, orch } = setup({ match: matchIntentReal, typeText, askText, learning, dictate: () => true })
+    await orch.handleTranscript('받아써줘')
+    expect(record).toHaveBeenCalledWith(expect.objectContaining({ text: null, kind: 'dictate' }))
+    presented.length = 0
     await orch.dictated('음 그러니까 내일 봐요')
+    expect(JSON.stringify(record.mock.calls)).not.toContain('내일')
     expect(askText).toHaveBeenCalledTimes(1)
     expect(typeText).toHaveBeenCalledWith('내일 봐요.')
     expect(presented).toEqual([bubble('입력했어요. 보내기는 직접 해 주세요')])
