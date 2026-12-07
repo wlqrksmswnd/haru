@@ -4,6 +4,7 @@ import {
   AgentRunner,
   buildArgs,
   buildEnv,
+  systemPrompt,
   type AgentChild,
   type AgentResult
 } from '../../src/main/agent/agentRunner'
@@ -394,6 +395,27 @@ describe('AgentRunner', () => {
     port = null
     expect(t.runner.resume(t.done[0].r.skipped.map((s) => s.key))).toBe('noHook')
     expect(t.spawned).toHaveLength(1)
+  })
+
+  test('systemPrompt names the shell (live check D: New-Item -LiteralPath is not in 5.1)', () => {
+    const p = systemPrompt(WORK)
+    expect(p).toContain('Windows PowerShell 5.1')
+    expect(p).toContain('파일을 바꾸는 명령은 한 번에 하나씩')
+  })
+
+  test('resume prompt lets the agent check and fix once', async () => {
+    const t = setup()
+    t.runner.start('정리', [])
+    t.spawned[0].child.out(init())
+    t.hook('PowerShell', { command: 'Move-Item a.jpg b\\' })
+    t.spawned[0].child.exit(0)
+    await t.flush()
+    expect(t.runner.resume(t.done[0].r.skipped.map((s) => s.key))).toBe('started')
+    const prompt = t.spawned[1].child.written.join('')
+    expect(prompt).toContain('먼저 허락한 명령을 정확히 그대로 실행')
+    expect(prompt).toContain('결과를 확인')
+    expect(prompt).toContain('고치거나 마저 하는 명령은 한 번씩만 시도')
+    expect(prompt).not.toContain('그 일만')
   })
 
   test('resume with nothing to resume', () => {
