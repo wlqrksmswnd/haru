@@ -222,12 +222,66 @@ function judgePathWord(raw: string, d: Dirs, s: AgentScope, cwd: string): PathWo
   return { deny: readable(root, d) ? null : ask(OUT_OF_SCOPE), root: root ?? undefined }
 }
 
-function judgeShell(cmd: string, d: Dirs, s: AgentScope, bashTool: boolean): Deny | null {
+/**
+ * Takes every `$( … )` out of a command (also inside "…", not inside '…'): what runs there is
+ * judged as a command of its own, and the rest sees `$sub` in its place. null when unbalanced.
+ */
+function liftSubexpressions(cmd: string): { outer: string; inners: string[] } | null {
+  const inners: string[] = []
+  let outer = ''
+  let single = false
+  for (let i = 0; i < cmd.length; i++) {
+    const c = cmd[i]
+    if (c === "'" && !single) single = !inDouble(cmd, i)
+    else if (c === "'" && single) single = false
+    if (single || c !== '$' || cmd[i + 1] !== '(') {
+      outer += c
+      continue
+    }
+    let depth = 1
+    let q: string | null = null
+    let j = i + 2
+    for (; j < cmd.length && depth > 0; j++) {
+      const k = cmd[j]
+      if (q) {
+        if (k === q) q = null
+      } else if (k === '"' || k === "'") q = k
+      else if (k === '(') depth++
+      else if (k === ')') depth--
+    }
+    if (depth > 0) return null
+    inners.push(cmd.slice(i + 2, j - 1))
+    outer += '$sub'
+    i = j - 1
+  }
+  return { outer, inners }
+}
+
+/** Is position i inside a "…" string (counting quotes before it, '…' strings skipped)? */
+function inDouble(cmd: string, i: number): boolean {
+  let dq = false
+  let sq = false
+  for (let k = 0; k < i; k++) {
+    if (cmd[k] === '"' && !sq) dq = !dq
+    else if (cmd[k] === "'" && !dq) sq = !sq
+  }
+  return dq
+}
+
+function judgeShell(cmd: string, d: Dirs, s: AgentScope, bashTool: boolean, depth = 0): Deny | null {
+  // what runs inside $( ) is a command too: judge it, then the rest without it
+  const lifted = liftSubexpressions(cmd)
+  if (lifted === null || (lifted.inners.length > 0 && depth >= 3)) return ask(PROGRAM)
+  for (const inner of lifted.inners) {
+    const bad = judgeShell(inner, d, s, bashTool, depth + 1)
+    if (bad) return bad
+  }
+  cmd = lifted.outer
   const base = classifyCommand('powershell', ['-Command', cmd])
   if (base.class === 'block') return block(base.reason ?? '막힌 명령')
   if (base.class === 'ask') return ask(base.reason ?? '시스템 명령')
-  // commands hidden inside strings ("$(…)", here-strings) are never judged word by word
-  if (/\$[({]|@["']/.test(cmd) || cmd.includes('`')) return ask(PROGRAM)
+  // other places a command hides inside a string (here-strings, ${ }, backticks) are not judged
+  if (/\$\{|@["']/.test(cmd) || cmd.includes('`')) return ask(PROGRAM)
   // the call operator and dot-sourcing run whatever follows, even a quoted name or a variable
   const ops = cmd.replace(/&&/g, '').replace(/\d?>&\d/g, '')
   if (ops.includes('&') || /(^|[;|{(\n])\s*\.\s+[^\s.]/.test(cmd)) return ask(PROGRAM)
