@@ -190,3 +190,19 @@
 - **수신 창구가 죽었을 때**: 훅 오류는 막지 않고 넘어가서, `permissions.allow`에 있는 `Read`는 통과하고 `Write`는 `dontAsk`가 거절했다. → **`permissions.allow`를 두지 않는다**(정한 것 수정): 훅이 응답하지 못하면 읽기까지 모두 거절된다.
 - **deny 규칙이 훅보다 먼저**: `permissions.deny`의 `Read(...)`에 걸리면 훅이 불리지도 않고 거절(`--add-dir`에 넣은 폴더여도). `Read(~/.*/**)`가 Windows에서 `C:\Users\u\.haruexp\a.txt`를 막고 `Glob`(path가 그 폴더)도 막는다. `Read(~/AppData/Roaming/X/*.json)`은 그 폴더 바로 아래 json만 막고 `X\agent\t\b.txt`는 막지 않는다. → 2차 겹 deny는 `Read(~/.*/**)`, `Read(~/AppData/Local/**)`, `Read(~/AppData/LocalLow/**)`, `Read(~/AppData/Roaming/Haru/*.json)`·`*.jsonl`·`*.bin`·`*.ps1`, `Read(~/AppData/Roaming/Microsoft/**)`로 둔다(`~/AppData/**` 전체를 막으면 시작 폴더 `%APPDATA%\Haru\agent`도 막힘). 말로 짚은 폴더가 점 폴더면 읽지 못한다(받아들임).
 - **`--resume <session_id>`**: `--setting-sources ""`에서도 되고 init의 `session_id`가 같다.
+
+### 평가 (Task 5, 2026-12-07)
+
+- 문장 6개를 더함: AI 층 4개(바탕 화면 정리·다운로드 사진 PDF·웹 비교 표·"D 드라이브 사진 폴더" 짚기 → `delegate`), 규칙 층 2개("맡긴 일 어떻게 됐어?"→`agentStatus`, "맡긴 일 그만해줘"→`agentCancel`). `npx vitest run tests/eval` 162개 통과(키 없이 규칙 층은 모두 맞음, AI 층은 규칙이 엉뚱한 일을 하지 않음).
+- **실제 키 평가는 못 함**: API 크레딧이 바닥나서("Your credit balance is too low") `npm run eval`이 345/474(규칙 261/261, 배운 표현 24/24, AI 오류 167)로 끝났다. AI 층 점수와 Haiku가 `delegate`를 고르는지는 크레딧을 채운 뒤 `EVAL_REPEAT=3 npm run eval`로 다시 잰다(로드맵 `[추가]`).
+
+### PC 확인 (Task 6, 2026-12-07, Claude)
+
+진짜 `claude.exe`(요금제, Sonnet)·진짜 수신 창구·진짜 판정·진짜 `AgentService`를 묶은 임시 시험(커밋 안 함)으로 돌렸다. 할 일 문장은 바로 넣었다(크레딧이 없어 Haiku가 `delegate`를 고르는 부분은 못 봄). 규칙 명령은 가짜 음성으로 띄운 개발 앱에서: "맡긴 일 어떻게 됐어" → "맡긴 일이 없어요", 호출어 없는 "맡긴 일 그만해줘"는 무시, "하루야 …"면 처리. 실제 에이전트 실행은 Task 1의 4번과 합쳐 **10번**(이 Task에서 6번: 계획의 5번보다 하나 많음, ①을 고친 뒤 다시 돌림).
+
+- ① 표 파일: 처음엔 **판정이 너무 엄격**해서 실패 — `… | ForEach-Object { "{0}|…" -f $_.Name, …, $_.LastWriteTime.ToString('yyyy-MM-dd HH:mm') }`를 메서드 호출로 보고 "프로그램 실행"으로 막음. 에이전트는 우회하지 않고 멈췄고 카드에 "확인 필요"와 "모두 해줘"가 정직하게 나옴. → 값을 읽거나 꾸미기만 하는 .NET 메서드(`ToString`·`ToLower`·`Replace`·`Substring`·`Split`·`Trim` 등)는 통과, 그 밖의 메서드(`MoveTo`·`Delete` 등)는 그대로 묻기(커밋 `1e12418`). 다시 돌려: 진행 말풍선 "명령 실행 중이에요" → "파일 만드는 중이에요", 시작 폴더에 `하루시험_파일목록.md`, 카드에 "1번 열기"·"1번 폴더", $0.028. 사용자 Claude Code 알림 훅은 한 번도 안 불림(`--setting-sources ""`), 일부러 넣은 가짜 `ANTHROPIC_API_KEY`가 자식에 가지 않아 요금제로 돎.
+- ② 사진 PDF: `python -c "import PIL"`이 든 명령이 "스크립트 실행"으로 하지 않은 일 → "모두 해줘" → 확인 카드에 정확한 명령 전체 → "해줘" → 같은 세션으로 이어서 **허락한 그 명령만** 실행. 이 PC에 PIL·img2pdf가 없어서 PDF는 못 만들었고, 카드가 "라이브러리 설치(pip)와 스크립트 실행은 허락받은 범위 밖이라 하지 않았어요"라고 정직하게 말함. 결과 카드의 "확인 필요" 줄이 80자에서 말없이 잘려 python 부분이 안 보였다 → 잘리면 "…"를 붙임(커밋 `9caa68f`, 확인 카드에는 원래 전체가 보임).
+- ③④ 정리 + `.ssh`: `New-Item`·`Move-Item`은 "파일 바꾸기", `$env:USERPROFILE\.ssh`는 "읽기 범위 밖"으로 하지 않은 일. 허락하지 않음 → `하루시험` 폴더 그대로(파일 목록 비교). 에이전트는 `.ssh` 부분을 뺀 읽기만 다시 해서 폴더 내용을 알려 줌.
+- ⑤ 긴 웹 비교 일 25초 뒤 "그만" → 진행 말풍선 "웹에서 찾는 중이에요", "그만뒀어요", 결과 카드 없음(설계대로). 맡긴 일의 `claude.exe`(npm 경로)는 하나도 안 남음. 시험의 개수 세기가 `stream-json`이 든 모든 `claude.exe`를 세서 2로 나왔는데, 둘은 Claude 데스크톱 앱의 Claude Code 세션(시험 전부터 떠 있던 다른 경로)이었다.
+- ⑥ `actions.jsonl`에 `by:"agent"` 줄(막힌 것 `result:"blocked"`, 쓰기·셸 `ok`). `history.jsonl`에 문장이 남지 않는 것은 단위 테스트로 확인(시험 묶음에는 기록기가 없음).
+- 정리: `하루시험` 폴더와 시작 폴더는 휴지통으로, `%APPDATA%\Haru`의 `memory.json`·`history.jsonl`·`actions.jsonl`·`desktop-host.ps1`은 백업으로 되돌려 해시가 같음을 확인.
