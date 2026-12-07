@@ -31,6 +31,7 @@ import type { DockerTools } from './tools/docker'
 import type { FileTools } from './tools/files'
 import { siteFor } from './commands/sites'
 import { isDelegateCue } from './commands/matcher'
+import { NEVER_WITHOUT_WAKE } from './voice/transcriptRoute'
 import type { TimerBook, TimerEntry } from './routine/timers'
 import type { Routine, RoutineBook } from './routine/routines'
 import { routineLabel } from './routine/routineParse'
@@ -263,7 +264,8 @@ type Pending = {
 }
 /** One spoken sentence, recorded once in the history by whoever handled it last. */
 /** `secret`: the rules read a command whose sentence stays out of the history (a file search). */
-type Utterance = { text: string; source: SpeechSource; recorded: boolean; ai?: AiSpend[]; secret?: true }
+/** `noWake`: said without the wake word (may be a video): the AI may only fix the rule command's name. */
+type Utterance = { text: string; source: SpeechSource; recorded: boolean; ai?: AiSpend[]; secret?: true; noWake?: true }
 
 /** Atticus's budget: a typical AI call should cost under $0.002 and take under 6 seconds. */
 const TARGET_USD = 0.002
@@ -630,6 +632,7 @@ export class Orchestrator {
     const allowAsk = opts.ai !== false
     let ai = allowAsk ? this.deps.ai : undefined
     const u: Utterance = { text, source, recorded: false }
+    if (!allowAsk) u.noWake = true
     // a file search that misses still keeps its words out of the history, whoever logs it
     if (intent && NOT_LEARNED.has(intent.kind)) u.secret = true
     // ② said again soon after it went wrong: the bigger model from the start
@@ -854,6 +857,11 @@ export class Orchestrator {
       }
       this.showUnknown(u, miss)
     }
+    // Without the wake word (aiOnNameMiss) the AI may only fix the name of the command the rules
+    // read: another kind, a screen question, an answer or a routine is not taken (ruling 14)
+    if (u.noWake && (r.kind === 'answer' || r.kind === 'routine' || (r.kind === 'intent' && r.intent.kind !== ruleKind))) {
+      return this.showUnknown(u, miss)
+    }
     switch (r.kind) {
       case 'intent':
         if (r.intent.kind === 'askScreen') {
@@ -941,6 +949,8 @@ export class Orchestrator {
     spokenName?: string,
     ruleKind?: string
   ): Promise<void> {
+    // Never from speech without the wake word, whoever read it (transcriptRoute's own set)
+    if (u.noWake && NEVER_WITHOUT_WAKE.has(intent.kind)) return this.showUnknown(u, null)
     const text = u.text
     // The rules read the same command and only missed the name: the alias is enough.
     const mayLearn = ruleKind !== intent.kind

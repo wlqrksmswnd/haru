@@ -212,3 +212,17 @@ test('without a wake word, a chat message is dropped (a video must not open a ch
   expect(routeTranscript('디스코드로 민수한테 10분 늦는다고 보내줘', 'followup', () => false, true)).toMatchObject({ kind: 'ignore' })
   expect(routeTranscript('하루야 디스코드로 민수한테 10분 늦는다고 보내줘', 'wake')).toMatchObject({ kind: 'handle' })
 })
+
+// final review (ruling 14): one kind set, shared with the orchestrator's AI path
+test('NEVER_WITHOUT_WAKE holds the app-control kinds and screen questions', async () => {
+  const { NEVER_WITHOUT_WAKE } = await import('../../src/main/voice/transcriptRoute')
+  for (const k of ['typeText', 'pressControl', 'chatMessage', 'dictate', 'askScreen', 'closeApp', 'confirm', 'choose'])
+    expect(NEVER_WITHOUT_WAKE.has(k as never)).toBe(true)
+  expect(NEVER_WITHOUT_WAKE.has('launchApp' as never)).toBe(false)
+})
+
+test('no wake word: every kind of the shared set is ignored', () => {
+  for (const said of ['답장 좋아', '저장 버튼 눌러줘', '디스코드로 민수한테 늦는다고 보내줘', '받아써줘']) {
+    expect(routeTranscript(said, 'wake')).toEqual({ kind: 'ignore', reason: 'no wake word, not a command' })
+  }
+})

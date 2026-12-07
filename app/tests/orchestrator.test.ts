@@ -1615,6 +1615,58 @@ test('aiOnNameMiss: no AI when the rules did not read a command', async () => {
   expect(interpret).not.toHaveBeenCalled()
 })
 
+// final review (ruling 14): without the wake word the AI may only fix the name of the command the rules read
+test('aiOnNameMiss: an AI intent of another kind does not run', async () => {
+  const typeText = vi.fn(async () => ({ ok: true as const, exe: 'notepad.exe' }))
+  const { orch, presented, interpret, deps } = aiSetup(
+    [{ kind: 'intent', intent: { kind: 'typeText', text: '좋아' } }],
+    { launchApp: launcher(), typeText, match: vi.fn(() => ({ kind: 'launchApp' as const, app: '디스코' })) }
+  )
+  await orch.handleTranscript('디스코 켜줘', { ai: false, aiOnNameMiss: true, source: 'wake' })
+  expect(interpret).toHaveBeenCalledTimes(1)
+  expect(typeText).not.toHaveBeenCalled()
+  expect(vi.mocked(deps.launchApp).mock.calls.map((c) => c[0])).toEqual(['디스코'])
+  expect(presented.at(-1)).toEqual(bubble("'디스코' 바로가기를 못 찾았어요"))
+})
+
+test('aiOnNameMiss: an AI screen question, answer or routine is not taken either', async () => {
+  const askScreen = vi.fn()
+  for (const r of [
+    { kind: 'intent', intent: { kind: 'askScreen', question: '이거 뭐야', where: false } },
+    { kind: 'answer', text: '답이에요' },
+    { kind: 'routine', days: [1], time: '08:00', steps: ['크롬 켜줘'] }
+  ] as AiResult[]) {
+    const { orch, presented } = aiSetup([r], {
+      launchApp: launcher(),
+      askScreen: askScreen as unknown as Deps['askScreen'],
+      match: vi.fn(() => ({ kind: 'launchApp' as const, app: '디스코' }))
+    })
+    await orch.handleTranscript('디스코 켜줘', { ai: false, aiOnNameMiss: true, source: 'wake' })
+    expect(presented).toEqual([bubble("'디스코' 바로가기를 못 찾았어요")])
+  }
+  expect(askScreen).not.toHaveBeenCalled()
+})
+
+test('aiOnNameMiss: runAi refuses the kinds no-wake speech never runs, even of the same kind', async () => {
+  const pressControl = vi.fn(async (): Promise<ToolOutcome> => ({ present: bubble("'셔플' 버튼을 못 찾았어요"), miss: true }))
+  const { orch, interpret } = aiSetup(
+    [{ kind: 'intent', intent: { kind: 'pressControl', app: 'Spotify', control: 'Shuffle', action: 'on' } }],
+    { pressControl, match: vi.fn(() => ({ kind: 'pressControl' as const, app: '스포티파이', control: '셔플', action: 'on' as const })) }
+  )
+  await orch.handleTranscript('스포티파이에서 셔플 켜', { ai: false, aiOnNameMiss: true, source: 'wake' })
+  expect(interpret).toHaveBeenCalledTimes(1)
+  // the rule's own press only: never the AI's
+  expect(pressControl).toHaveBeenCalledTimes(1)
+  expect(pressControl).toHaveBeenCalledWith({ kind: 'pressControl', app: '스포티파이', control: '셔플', action: 'on' })
+})
+
+test('with the wake word the AI may still read a typing sentence', async () => {
+  const typeText = vi.fn(async () => ({ ok: true as const, exe: 'notepad.exe' }))
+  const { orch } = aiSetup([{ kind: 'intent', intent: { kind: 'typeText', text: '좋아' } }], { typeText })
+  await orch.handleTranscript('좋다고 넣어줘', { ai: true, source: 'wake' })
+  expect(typeText).toHaveBeenCalledWith('좋아')
+})
+
 test('ai: false alone still never asks the AI on a name miss', async () => {
   const { orch, interpret } = aiSetup([aiLaunch('Discord')], {
     launchApp: launcher(),
