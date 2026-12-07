@@ -206,3 +206,12 @@
 - ⑤ 긴 웹 비교 일 25초 뒤 "그만" → 진행 말풍선 "웹에서 찾는 중이에요", "그만뒀어요", 결과 카드 없음(설계대로). 맡긴 일의 `claude.exe`(npm 경로)는 하나도 안 남음. 시험의 개수 세기가 `stream-json`이 든 모든 `claude.exe`를 세서 2로 나왔는데, 둘은 Claude 데스크톱 앱의 Claude Code 세션(시험 전부터 떠 있던 다른 경로)이었다.
 - ⑥ `actions.jsonl`에 `by:"agent"` 줄(막힌 것 `result:"blocked"`, 쓰기·셸 `ok`). `history.jsonl`에 문장이 남지 않는 것은 단위 테스트로 확인(시험 묶음에는 기록기가 없음).
 - 정리: `하루시험` 폴더와 시작 폴더는 휴지통으로, `%APPDATA%\Haru`의 `memory.json`·`history.jsonl`·`actions.jsonl`·`desktop-host.ps1`은 백업으로 되돌려 해시가 같음을 확인.
+
+### 최종 리뷰 (2026-12-07)
+
+브랜치 전체 리뷰(심각 4, 중요 6)가 셸 판정의 구멍을 찾았다. 모두 테스트를 먼저 쓰고 고침(커밋 `f67d512`, `npm test` 1646개):
+- 심각: 문자열 속 `$( … )`·here-string 안의 명령(`Write-Output "$(Remove-Item …)"`), `&`·점 실행 뒤의 따옴표 이름·변수(`& 'msiexec'`, `& $u`), `% Delete`·`-MemberName`, 셸 글 속 경로(`..`, `App*` 같은 폴더 와일드카드, `~`, `//서버`, `Application Data` 같은 옛 이름 연결점, 변수로 만든 경로, 비밀 이름, 사용자 폴더에서 `-Recurse`, `cd` 뒤 `-Recurse`)가 읽기로 통과했다 → 모두 묻기.
+- 중요: `Read`가 연결점(`C:\Users\u\Application Data\…`)으로 AppData를 읽음 → 옛 이름 연결점은 비밀 자리. "C 드라이브"를 말하면 AppData가 열림 → 사용자 폴더 규칙은 짚은 폴더와 상관없이 먼저, 다른 사용자 폴더는 막음. `Env:`·`HKCU:`·bash `$GITHUB_TOKEN` → 묻기. `sort -o`·`uniq` → 묻기. `> nul\..\` → 쓰기로 봄. 비밀 자리(AppData·점 폴더·비밀 이름·연결점·다른 사용자·짧은 이름·UNC)를 `Read`·`Glob`·`Grep`으로 읽는 것은 **묻기에서 막기로**("모두 해줘"로 한꺼번에 허락되지 않게). 셸 명령은 글로 짐작하는 것이라 묻기로 둔다(카드에 정확한 명령이 보임).
+- 작은 것: 허락할 것이 없는 "모두 해줘"는 실행을 쓰지 않음. `FileInfo.Replace`가 파일을 바꿔서 `Replace`를 읽기 메서드에서 뺌.
+- 강해진 판정으로 실제 에이전트를 다시 돌리지는 않았다(실행 10번을 다 씀). PC 확인에서 실제로 쓰인 읽기 명령(①·③의 `Get-ChildItem … | Select-Object … | ConvertTo-Json`/`Format-Table`, 날짜 `ToString`)은 통과 테스트로 남겼다.
+- 남은 위험(받아들임): 사용자가 만든 심볼릭 링크·연결점, 읽을 수 있는 폴더 안의 `*`가 비밀 이름 파일까지 읽는 것(Grep과 같음), 사용자 문서 내용을 웹 주소에 실어 보내는 것, WebFetch가 DNS를 풀지 않음(`127.0.0.1.nip.io`, 하루 창구는 POST만 받음).
