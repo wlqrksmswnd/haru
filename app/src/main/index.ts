@@ -89,6 +89,11 @@ import { GoogleService } from './google/service'
 import { FollowUp } from './voice/followUp'
 import { buildHints } from './voice/hints'
 import { routeTranscript } from './voice/transcriptRoute'
+import { AgentRunner, realAgentSpawner } from './agent/agentRunner'
+import { AgentService } from './agent/agentService'
+import { resolveFolders } from './agent/folders'
+import { findClaude, listWorkFiles, oldRunDirs } from './agent/agentFs'
+import { recycle } from './safety/recycle'
 import { heardFor } from './voice/heard'
 import {
   realVoiceProcess,
@@ -116,6 +121,8 @@ let voice: VoiceClient | null = null
 let orchestrator: Orchestrator | null = null
 let notifyServer: NotifyServer | null = null
 let google: GoogleService | null = null
+/** The background agent (stage 3.5-5); its hook comes in through notifyServer. */
+let agentRunner: AgentRunner | null = null
 /** The front-window sampling for "recently viewed project"; stopped on quit. */
 let recentTimer: NodeJS.Timeout | null = null
 /** Re-reads the Game Bar's game list every 30 minutes; stopped on quit. */
@@ -400,7 +407,12 @@ function start(): void {
   }
   const cn = memory.get().claudeNotify
   if (cn) {
-    startNotifyServer({ token: cn.token, port: cn.port, onEvent: onClaudeEvent })
+    startNotifyServer({
+      token: cn.token,
+      port: cn.port,
+      onEvent: onClaudeEvent,
+      onAgentTool: (body, token) => (agentRunner ? agentRunner.handleHook(body, token) : null)
+    })
       .then((srv) => {
         notifyServer = srv
         if (srv.port === cn.port) return
@@ -610,6 +622,60 @@ function start(): void {
     },
     Date.now
   )
+  // The background agent (stage 3.5-5): claude -p on the user's plan, every tool call judged here
+  const agentRoot = path.join(app.getPath('userData'), 'agent')
+  const runner = new AgentRunner({
+    claudePath: () =>
+      findClaude({
+        exists: (p) => fs.existsSync(p),
+        home: app.getPath('home'),
+        appData: app.getPath('appData'),
+        pathEnv: process.env.PATH ?? ''
+      }),
+    spawn: realAgentSpawner,
+    exec,
+    now: () => new Date(),
+    setTimer: (fn, ms) => setTimeout(fn, ms),
+    clearTimer: (t) => clearTimeout(t as NodeJS.Timeout),
+    home: app.getPath('home'),
+    agentRoot,
+    // null until the notify server listens: the agent never runs without its judge
+    hookPort: () => notifyServer?.port ?? null,
+    env: process.env,
+    mkdir: (d) => fs.mkdirSync(d, { recursive: true }),
+    listFiles: listWorkFiles,
+    log: actionLog,
+    onDone: (r, task) => agentService.onDone(r, task)
+  })
+  agentRunner = runner
+  const agentService = new AgentService({
+    runner,
+    resolveFolders: (names) =>
+      resolveFolders(names, {
+        known: (f) => app.getPath(f),
+        listDirs: async (d) =>
+          (await fs.promises.readdir(d, { withFileTypes: true }))
+            .filter((e) => e.isDirectory() && !e.name.startsWith('.'))
+            .map((e) => path.join(d, e.name)),
+        home: app.getPath('home')
+      }),
+    now: Date.now,
+    openPath: (p) => shell.openPath(p),
+    reveal: (p) => shell.showItemInFolder(p),
+    notify: notifyWhenFree
+  })
+  // Run folders older than 30 days go to the recycle bin, quietly
+  void fs.promises
+    .readdir(agentRoot)
+    .then((names) =>
+      recycle(
+        (p) => shell.trashItem(p),
+        oldRunDirs(names, new Date()).map((n) => path.join(agentRoot, n)),
+        actionLog,
+        'haru'
+      )
+    )
+    .catch(() => {})
   // Watching a download or a window (stage 3.5-4): in memory only, checked without the AI
   let lastWatchTick = 0
   const watchers = new Watchers({
@@ -871,6 +937,7 @@ function start(): void {
     watchTarget: () => lastTarget,
     tasksRunning: () => taskRunner.busy(),
     claudeNotifyOn: () => trayItems.claudeNotifyEnabled(),
+    agent: agentService,
     present,
     setState
   })
@@ -1076,6 +1143,7 @@ app.on('before-quit', (e) => {
   if (gameBarTimer) clearInterval(gameBarTimer)
   scheduler?.stop()
   google?.stop()
+  agentRunner?.dispose() // its whole process tree, no result card
   // A hung taskkill must not keep Haru from quitting.
   let timer: NodeJS.Timeout | undefined
   const timeout = new Promise<void>((resolve) => {

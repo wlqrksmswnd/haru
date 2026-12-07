@@ -78,7 +78,8 @@ describe('buildTools', () => {
     const search = tools.find((t) => 'type' in t && t.type?.startsWith('web_search'))
     expect(search).toMatchObject({ name: 'web_search', max_uses: 2 })
     for (const t of tools as Record<string, unknown>[]) {
-      if (t.input_schema) {
+      // delegate is a base tool but not strict (stage 3.5-5: 16 strict base tools already)
+      if (t.input_schema && t.name !== 'delegate') {
         expect(t.strict).toBe(true)
         expect((t.input_schema as Record<string, unknown>).additionalProperties).toBe(false)
       }
@@ -303,6 +304,19 @@ describe('createClaudeInterpreter', () => {
     expect(second.map((m) => m.role)).toEqual(['user', 'assistant'])
   })
 
+  it('force delegate sets tool_choice; without it there is none', async () => {
+    const task = { task: '보고서 만들기', folders: ['하루시험'] }
+    const { client, calls } = fakeClient(msg([toolUse('delegate', task)]), msg([toolUse('delegate', task)]))
+    const ai = createClaudeInterpreter(() => client)
+    const r = await ai.interpret('이거 맡아줘. 보고서 만들어줘', ctx, { force: 'delegate' })
+    expect(r).toMatchObject({ kind: 'intent', intent: { kind: 'delegate', task: '보고서 만들기' } })
+    expect(calls[0].body.tool_choice).toEqual({ type: 'tool', name: 'delegate' })
+    await ai.interpret('보고서 만들어줘', ctx)
+    expect(calls[1].body.tool_choice).toBeUndefined()
+    // the tools and system stay the same: the cached prefix holds
+    expect(JSON.stringify(calls[0].body.tools)).toBe(JSON.stringify(calls[1].body.tools))
+  })
+
   it('pause_turn twice → failed', async () => {
     const paused = msg([], 'pause_turn')
     const { client } = fakeClient(paused, paused)
@@ -485,7 +499,8 @@ describe('Google tools (2026-12-05)', () => {
   it('only when Google is connected, before web search', () => {
     expect(names(ctx)).not.toContain('addEvent')
     const n = names(g)
-    expect(n.slice(-4)).toEqual(['addEvent', 'showSchedule', 'showMail', 'web_search'])
+    // delegate (stage 3.5-5) is the last base tool
+    expect(n.slice(-5)).toEqual(['addEvent', 'showSchedule', 'showMail', 'delegate', 'web_search'])
   })
 
   it('adds no optional parameter: still 18 across all tools', () => {
@@ -655,5 +670,28 @@ describe('Hangul names', () => {
     expect(line).toBeDefined()
     expect(line).toContain('하루')
     expect(line).toContain('한글로')
+  })
+})
+
+describe('delegate (stage 3.5-5)', () => {
+  it('is a base tool, not strict, with task and optional folders', () => {
+    const t = toolNamed(buildTools(ctx), 'delegate') as AnyTool & { strict?: boolean; input_schema: { required: string[] } }
+    expect(t).toBeDefined()
+    expect(t.strict).toBeUndefined()
+    expect(t.input_schema.required).toEqual(['task'])
+    expect(Object.keys(t.input_schema.properties ?? {})).toEqual(['task', 'folders'])
+  })
+  it('tool_use delegate → intent; bad input → unknown', () => {
+    expect(parseResponse(msg([toolUse('delegate', { task: ' 사진들 PDF로 묶어줘 ', folders: ['하루시험', 3, ''] })]), ctx, 'x')).toEqual({
+      kind: 'intent',
+      intent: { kind: 'delegate', task: '사진들 PDF로 묶어줘', folders: ['하루시험'] }
+    })
+    expect(parseResponse(msg([toolUse('delegate', { task: '다운로드 정리' })]), ctx, 'x')).toMatchObject({
+      intent: { kind: 'delegate', task: '다운로드 정리', folders: [] }
+    })
+    expect(parseResponse(msg([toolUse('delegate', { task: '  ' })]), ctx, 'x')).toEqual({ kind: 'unknown' })
+    expect(parseResponse(msg([toolUse('delegate', {})]), ctx, 'x')).toEqual({ kind: 'unknown' })
+    const long = parseResponse(msg([toolUse('delegate', { task: 'x'.repeat(900), folders: Array(9).fill('a') })]), ctx, 'x')
+    expect(long.kind === 'intent' && long.intent.kind === 'delegate' && [long.intent.task.length, long.intent.folders.length]).toEqual([500, 5])
   })
 })

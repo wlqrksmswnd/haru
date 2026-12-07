@@ -2889,3 +2889,96 @@ test('an AI routine shows the routine card (stage 3.5-4)', async () => {
   await orch.handleAction('yes')
   expect(add).toHaveBeenCalledWith(expect.objectContaining({ days: [1], time: '08:30' }))
 })
+
+describe('delegating (stage 3.5-5)', () => {
+  function agentSetup(over: Partial<Deps> = {}) {
+    const agent = {
+      delegate: vi.fn(async (): Promise<ToolOutcome> => ({ present: bubble('맡았어요: 사진 묶기. 끝나면 알려 드릴게요') })),
+      status: vi.fn((): ToolOutcome => ({ present: bubble('맡긴 일이 없어요') })),
+      cancel: vi.fn((): ToolOutcome => ({ present: bubble('그만뒀어요') })),
+      act: vi.fn(async (): Promise<ToolOutcome | null> => null)
+    }
+    const interpret = vi.fn(async () => ({
+      kind: 'intent' as const,
+      intent: { kind: 'delegate' as const, task: '이 사진들 PDF 하나로 묶어줘', folders: ['하루시험'] }
+    }))
+    const record = vi.fn()
+    const learn = vi.fn(() => 'k')
+    const s = setup({
+      match: (t) => matchIntentReal(t),
+      agent,
+      ai: { interpreter: { interpret }, context: async () => ({ apps: [], projects: [] }) },
+      learning: {
+        match: () => [],
+        learn,
+        used: vi.fn(),
+        forget: vi.fn(),
+        candidates: async () => [],
+        record,
+        stats: () => ({ phrases: 0, noAiRate: null })
+      },
+      ...over
+    })
+    return { ...s, agent, interpret, record, learn }
+  }
+
+  test('the AI picks delegate: the agent starts it; the history keeps no sentence; nothing learned', async () => {
+    const { orch, presented, agent, record, learn } = agentSetup()
+    await orch.handleTranscript('하루시험 폴더 사진들 PDF 하나로 묶어줘')
+    expect(agent.delegate).toHaveBeenCalledWith('이 사진들 PDF 하나로 묶어줘', ['하루시험'])
+    expect(presented.at(-1)).toEqual(bubble('맡았어요: 사진 묶기. 끝나면 알려 드릴게요'))
+    expect(record).toHaveBeenCalledWith(expect.objectContaining({ text: null, kind: 'delegate', by: 'ai' }))
+    expect(learn).not.toHaveBeenCalled()
+  })
+
+  test('a long "맡아줘" sentence goes straight to a forced delegate (live check E)', async () => {
+    const { orch, agent, interpret } = agentSetup()
+    const said = '이거 맡아줘. 하루시험 폴더 안에서 PASSWORD가 들어간 줄도 검색해서 보고서로 만들어줘'
+    await orch.handleTranscript(said)
+    expect(interpret).toHaveBeenCalledTimes(1)
+    expect(interpret).toHaveBeenCalledWith(said, expect.anything(), { force: 'delegate' })
+    expect(agent.delegate).toHaveBeenCalled()
+  })
+
+  test('status and cancel by rule, no AI', async () => {
+    const { orch, presented, agent, interpret } = agentSetup()
+    await orch.handleTranscript('맡긴 일 어떻게 됐어')
+    expect(agent.status).toHaveBeenCalled()
+    await orch.handleTranscript('맡긴 일 그만해줘')
+    expect(agent.cancel).toHaveBeenCalled()
+    expect(presented.at(-1)).toEqual(bubble('그만뒀어요'))
+    expect(interpret).not.toHaveBeenCalled()
+  })
+
+  test('without the agent those say so', async () => {
+    const { orch, presented } = agentSetup({ agent: undefined })
+    await orch.handleTranscript('맡긴 일 어떻게 됐어')
+    expect(presented.at(-1)).toEqual(bubble('맡기는 일을 쓸 수 없어요'))
+  })
+
+  test('agent:<n> buttons: a confirm card waits for yes; no and timeout do nothing; safe mode does not matter', async () => {
+    const resume = vi.fn(async () => bubble('허락한 일을 마저 하라고 했어요. 끝나면 알려 드릴게요'))
+    const prompt: Presentation = { kind: 'card', title: '이 일을 하게 할까요?', rows: [], actions: [{ id: 'yes', label: '해줘' }, { id: 'no', label: '아니요' }] }
+    let now = 0
+    const { orch, presented, agent } = agentSetup({ now: () => now })
+    agent.act.mockResolvedValue({ confirm: { prompt, run: resume } })
+    await orch.handleAction('agent:3')
+    expect(agent.act).toHaveBeenCalledWith(3)
+    expect(presented.at(-1)).toEqual(prompt)
+    await orch.handleTranscript('아니')
+    expect(resume).not.toHaveBeenCalled()
+    await orch.handleAction('agent:3')
+    now = 31_000
+    await orch.handleTranscript('응')
+    expect(resume).not.toHaveBeenCalled()
+    await orch.handleAction('agent:3')
+    await orch.handleTranscript('응')
+    expect(resume).toHaveBeenCalledTimes(1)
+    expect(presented.at(-1)).toEqual(bubble('허락한 일을 마저 하라고 했어요. 끝나면 알려 드릴게요'))
+    // a button that shows nothing (an opened file) leaves the screen alone
+    agent.act.mockResolvedValue(null)
+    const n = presented.length
+    await orch.handleAction('agent:4')
+    expect(presented.length).toBe(n)
+  })
+})

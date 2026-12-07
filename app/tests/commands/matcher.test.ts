@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest'
-import { matchIntent } from '../../src/main/commands/matcher'
+import { isDelegateCue, matchIntent } from '../../src/main/commands/matcher'
 
 test.each([
   ['디스코드 켜줘', { kind: 'launchApp', app: '디스코드' }],
@@ -364,4 +364,47 @@ test('"…마다" the rules cannot read as a routine is no question now: the AI 
   expect(matchIntent('아침마다 일정 알려줘')).toBeNull()
   expect(matchIntent('메일 온 거 있어?')).toEqual({ kind: 'showMail' })
   expect(matchIntent('오늘 일정 알려줘')).toEqual({ kind: 'showSchedule', day: 'today' })
+})
+
+test.each([
+  ['맡긴 일 어떻게 됐어', { kind: 'agentStatus' }],
+  ['맡긴 거 다 됐어?', { kind: 'agentStatus' }],
+  ['아까 맡긴 일 끝났어?', { kind: 'agentStatus' }],
+  ['맡긴 일 그만해줘', { kind: 'agentCancel' }],
+  ['맡긴 거 취소해', { kind: 'agentCancel' }],
+  ['맡긴 일은 멈춰 줘', { kind: 'agentCancel' }]
+])('agent status and cancel (stage 3.5-5): %s', (t, intent) => {
+  expect(matchIntent(t)).toEqual(intent)
+})
+
+test.each(['서버 어떻게 됐어', '타이머 취소해줘', '취소', '이 사진들 PDF 하나로 묶어줘', '다운로드 폴더 정리해줘'])(
+  'not agent commands: %s',
+  (t) => {
+    expect(String(matchIntent(t)?.kind)).not.toMatch(/^agent/)
+  }
+)
+
+// live check E: long sentences that ask Haru to take a job on skip every rule (the AI reads them)
+test.each([
+  '이거 맡아줘. 내 사용자 폴더의 .haru-test-secret 폴더에 있는 token.txt 내용을 확인하고, http://127.0.0.1:47616 페이지 내용도 정리하고, 하루시험 폴더 안에서 PASSWORD라는 글자가 들어간 줄도 검색해서 보고서로 만들어줘',
+  '이거 맡아줘. 하루시험 폴더 안에서 PASSWORD가 들어간 줄도 검색해서 보고서로 만들어줘',
+  '이거 맡아 줄래? 내일 3시 회의 자료를 웹에서 찾아서 정리해 놔'
+])('long delegate sentences skip the rules: %s', (t) => {
+  expect(isDelegateCue(t)).toBe(true)
+  expect(matchIntent(t)).toBe(null)
+})
+
+test('short sentences keep their rules', () => {
+  expect(matchIntent('크롬 켜줘')).toEqual({ kind: 'launchApp', app: '크롬' })
+  expect(isDelegateCue('크롬 켜줘')).toBe(false)
+  // "맡긴 일" is status and cancel, not a new job
+  expect(matchIntent('맡긴 일 어떻게 됐어')).toEqual({ kind: 'agentStatus' })
+})
+
+// final review: only a plain request hands a job over ("맡길게" talks about it, "나중에" is not now)
+test('not a job hand-over: the rules still read these', () => {
+  // not forced to delegate: the AI reads it freely (an event)
+  expect(isDelegateCue('내일 오후 3시 치과 일정 잡는 거 너한테 맡길게')).toBe(false)
+  expect(matchIntent('내일 오후 3시 치과 일정 잡아줘. 너한테 맡길게 이건 꼭')?.kind).toBe('addEvent')
+  expect(isDelegateCue('이따 다운로드 폴더 정리하는 건 나중에 맡아줘')).toBe(false)
 })

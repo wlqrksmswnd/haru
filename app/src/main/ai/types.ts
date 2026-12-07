@@ -77,7 +77,12 @@ type AiResultKind =
   | { kind: 'error'; reason: 'noKey' | 'failed'; detail?: string }
 
 /** Swappable AI back end (Claude API now; another API or a local model later). */
+export type InterpretOptions = { model?: string; force?: 'delegate' }
+
 export interface Interpreter {
-  /** `model`: a bigger model than the default (escalation); omitted means Haiku. */
-  interpret(text: string, ctx: AiContext, opts?: { model?: string }): Promise<AiResult>
+  /**
+   * `model`: a bigger model than the default (escalation); omitted means Haiku.
+   * `force`: the one tool the answer must use (a long "맡아줘" sentence is a job to delegate).
+   */
+  interpret(text: string, ctx: AiContext, opts?: InterpretOptions): Promise<AiResult>
 }

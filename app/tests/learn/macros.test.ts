@@ -3,7 +3,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { parseMacroDefinition, splitSteps } from '../../src/main/commands/macroParse'
-import { MAX_MACROS, MacroBook, isConfirmStep, macroKey, stepLabel } from '../../src/main/learn/macros'
+import { MAX_MACROS, MacroBook, confirmStepLabel, isConfirmStep, macroKey, stepLabel } from '../../src/main/learn/macros'
 import { matchIntent } from '../../src/main/commands/matcher'
 import { DEFAULT_MEMORY, JsonStore } from '../../src/main/store/jsonStore'
 
@@ -83,4 +83,10 @@ test('isConfirmStep: port kill, event save and container stop cannot be macro st
 test('isConfirmStep: moving or deleting an event asks first, so no macro or routine holds it', () => {
   expect(isConfirmStep({ kind: 'moveEvent', words: ['치과'], date: null, time: '16:00' })).toBe(true)
   expect(isConfirmStep({ kind: 'deleteEvent', words: ['치과'] })).toBe(true)
+})
+
+test('a delegated task cannot be a macro or routine step (stage 3.5-5)', () => {
+  const d = { kind: 'delegate' as const, task: '사진 PDF로 묶기', folders: [] }
+  expect(isConfirmStep(d)).toBe(true)
+  expect(confirmStepLabel(d)).toBe('맡기는 일')
 })

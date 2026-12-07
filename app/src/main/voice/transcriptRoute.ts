@@ -76,7 +76,10 @@ export function routeTranscript(
       // a video saying "2 더하기 2" would get an answer card
       intent.kind === 'calc' ||
       // the copied text goes to the AI only when the user really asked
-      intent.kind === 'clipboard'
+      intent.kind === 'clipboard' ||
+      // a video saying "맡긴 일 그만해" would stop the user's background task
+      intent.kind === 'agentStatus' ||
+      intent.kind === 'agentCancel'
     if (isAnswer && !(intent === null && learned(text))) {
       return { kind: 'ignore', reason: 'no wake word, not a command' }
     }

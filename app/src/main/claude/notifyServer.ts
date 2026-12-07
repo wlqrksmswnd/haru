@@ -43,6 +43,11 @@ export async function startNotifyServer(opts: {
   token: string
   port: number
   onEvent: (e: ClaudeEvent) => void
+  /**
+   * Stage 3.5-5: the background agent's PreToolUse hook (POST /agent/pretool). Gets the body and
+   * the x-haru-agent-token header and returns the hook's JSON answer, or null to refuse (403).
+   */
+  onAgentTool?: (body: unknown, token: string | undefined) => object | null
   tries?: number
 }): Promise<NotifyServer> {
   const server = http.createServer((req, res) => {
@@ -50,9 +55,10 @@ export async function startNotifyServer(opts: {
       res.writeHead(code).end()
     }
     if (req.method !== 'POST') return done(405)
+    const agentPath = (req.url ?? '').split('?')[0] === '/agent/pretool'
     if (
       req.headers.origin !== undefined ||
-      !tokenMatches(req.headers['x-haru-token'], opts.token)
+      (agentPath ? !opts.onAgentTool : !tokenMatches(req.headers['x-haru-token'], opts.token))
     ) {
       req.resume()
       return done(403)
@@ -78,6 +84,18 @@ export async function startNotifyServer(opts: {
         body = JSON.parse(stripBom(Buffer.concat(chunks).toString('utf8')))
       } catch {
         // not JSON: nothing to show
+      }
+      if (agentPath) {
+        const t = req.headers['x-haru-agent-token']
+        let answer: object | null = null
+        try {
+          answer = opts.onAgentTool!(body, typeof t === 'string' ? t : undefined)
+        } catch (err) {
+          console.error('[haru] agent hook failed:', err)
+        }
+        if (answer === null) return done(403)
+        res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify(answer))
+        return
       }
       const e = parseClaudeEvent((req.url ?? '').split('?')[0], body)
       done(204)

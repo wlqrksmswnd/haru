@@ -23,6 +23,25 @@ const CANCEL_TIMER = /^(?:(\S+?)\s*번\s*)?(타이머|알림|알람|리마인더
 /** "지켜보는 거 보여줘", "그만 지켜봐", "2번 지켜보기 그만" (stage 3.5-4). */
 const SHOW_WATCHES = /^(지금\s*)?지켜\s*보는\s*(거|것|게)\s*(뭐|있|보여|확인|알려)/
 const STOP_WATCH = /^(?:(\S+?)\s*번\s*)?(?:(?:그만|이제)\s*지켜\s*봐|지켜\s*보(?:기|는\s*거)?\s*(?:을|를)?\s*(?:그만|멈춰|취소|꺼))/
+/** "맡긴 일 어떻게 됐어?", "맡긴 거 그만해줘" (stage 3.5-5). */
+const AGENT_JOB = /^(?:아까\s*)?맡긴\s*(?:일|거|것|게)\s*(?:은|는|이|가|을|를)?\s*/
+/**
+ * "이거 맡아줘. …": the user hands Haru a job now (stage 3.5-5). Only the plain request: "맡길게"
+ * talks about one ("치과 일정 잡는 거 너한테 맡길게" is an event), "나중에·이따" is not now, and
+ * "맡긴 일" is status or cancel.
+ */
+export const DELEGATE_CUE = /맡아\s*(?:줘|줄래|주세요|주실래)/
+const NOT_NOW = /(나중에|이따|다음에)/
+/** Shorter sentences keep their rules ("이 창 맡아줘" is no job to delegate). */
+const DELEGATE_MIN_LENGTH = 25
+
+/** A long sentence that hands Haru a job: the rules skip it and the AI must pick delegate. */
+export function isDelegateCue(text: string): boolean {
+  const t = text.trim()
+  return t.length >= DELEGATE_MIN_LENGTH && DELEGATE_CUE.test(t) && !NOT_NOW.test(t)
+}
+const AGENT_STATUS = /^(?:어떻게\s*(?:됐|되)|다\s*(?:됐|했|끝났)|끝났|뭐\s*하|진행|어디까지|얼마나)/
+const AGENT_CANCEL = /^(?:그만|취소|멈춰|중단|꺼)/
 /** "루틴 보여줘", "1번 루틴 지워줘" (stage 3.5-4). */
 const SHOW_ROUTINES = /^루틴\s*(목록)?\s*(뭐|있|보여|확인|알려)/
 const FORGET_ROUTINE = /^(\S+?)\s*번\s*루틴\s*(을|를)?\s*(지워|삭제|없애|취소|그만)/
@@ -150,6 +169,8 @@ function matchRule(t: string): Intent | null {
 export function matchIntent(text: string, now: Date = new Date()): Intent | null {
   const t = normalize(text)
   if (!t) return null
+  // a long job sentence holds file words, dates, addresses: no rule may take a piece of it (live check E)
+  if (isDelegateCue(t)) return null
 
   if (YES.test(t)) return { kind: 'confirm', yes: true }
   if (NO.test(t)) return { kind: 'confirm', yes: false }
@@ -191,6 +212,13 @@ export function matchIntent(text: string, now: Date = new Date()): Intent | null
   if (cancelTimer) {
     const n = cancelTimer[1] ? parseKoreanNumber(cancelTimer[1]) : null
     return { kind: 'cancelTimer', index: n !== null && n > 0 ? n : null }
+  }
+
+  const agentJob = t.match(AGENT_JOB)
+  if (agentJob) {
+    const rest = t.slice(agentJob[0].length)
+    if (AGENT_STATUS.test(rest)) return { kind: 'agentStatus' }
+    if (AGENT_CANCEL.test(rest)) return { kind: 'agentCancel' }
   }
 
   if (SHOW_WATCHES.test(t)) return { kind: 'showWatches' }
