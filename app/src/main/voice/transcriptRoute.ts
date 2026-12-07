@@ -79,7 +79,9 @@ export function routeTranscript(
       intent.kind === 'clipboard' ||
       // a video saying "맡긴 일 그만해" would stop the user's background task
       intent.kind === 'agentStatus' ||
-      intent.kind === 'agentCancel'
+      intent.kind === 'agentCancel' ||
+      // a video saying "이거 뭐야" would send the screen to the AI
+      intent.kind === 'askScreen'
     if (isAnswer && !(intent === null && learned(text))) {
       return { kind: 'ignore', reason: 'no wake word, not a command' }
     }

@@ -17,6 +17,9 @@ import { normalizePhrase, type LearnedMatch } from './learn/phrases'
 import { REPEAT_WINDOW_MS, shouldEscalate, type Recent, type RecentOutcome } from './ai/escalate'
 import { SONNET } from './ai/models'
 import { plainText } from './ai/plainText'
+import { isScreenFollowUp, isWhereQuestion } from './commands/screenParse'
+import type { ScreenAsk } from './ai/screenAsk'
+import type { ScreenTools, Shot } from './screen/types'
 import { confirmStepLabel, isConfirmStep, macroKey, stepLabel, type Macro } from './learn/macros'
 import type { AiBudget, AiSpend, HandledBy, HistoryEntry, HistoryResult } from './learn/history'
 import type { Candidate } from './learn/candidates'
@@ -104,6 +107,10 @@ export type Deps = {
   clipboard?: { read(): string | Promise<string> }
   /** One short AI call (the clipboard rework); null when it failed or there is no key. */
   askText?: AskText
+  /** Screen questions (stage 3.5-6): the photo of the mouse's monitor and pointing on it. */
+  screen?: ScreenTools
+  /** The one AI call with that photo. */
+  askScreen?: ScreenAsk
   /** Whether the last AI call found no key (to say so instead of "AI가 답하지 못했어요"). */
   noAiKey?: () => boolean
   /** Gmail and Calendar; without it those commands say how to connect. */
@@ -272,6 +279,13 @@ const MISSED_MAX_MS = 24 * 3_600_000
 const LATE_MS = 60_000
 const NO_WATCH = '지켜보기를 쓸 수 없어요'
 const NO_AGENT = '맡기는 일을 쓸 수 없어요'
+const SCREEN_SHOT_FAILED = '화면을 못 찍었어요'
+const SCREEN_NO_KEY = '화면을 보려면 AI 키가 있어야 해요'
+const SCREEN_FAILED = '화면을 못 읽었어요'
+const SAY_WAKE_WORD = '이 말은 "하루야"라고 부르고 말해 주세요'
+/** A screen answer is followed up ("그럼 이건?") within this, by a short sentence. */
+const SCREEN_FOLLOW_MS = 120_000
+const SCREEN_FOLLOW_MAX_CHARS = 20
 const NOT_CONNECTED = "Google에 연결되지 않았어요. 트레이에서 'Google 연결'을 눌러 주세요"
 /** Commands that do not run on a project. */
 const NO_PROJECT = new Set<string>([
@@ -338,7 +352,9 @@ const NOT_LEARNED = new Set<string>([
   // the task may name files, people or what is bought: kept out like a question
   'delegate',
   'agentStatus',
-  'agentCancel'
+  'agentCancel',
+  // the question may say what is on the screen; the screenshot itself is never kept
+  'askScreen'
 ])
 
 /** A miss of these says what was looked for: other commands as candidates would only hide it. */
@@ -412,6 +428,8 @@ export class Orchestrator {
   private deferredPriority = false
   /** Recent sentences and how they ended (escalation ②), oldest first. */
   private recent: Recent[] = []
+  /** The last screen question and its answer (text only), for a follow-up; memory only. */
+  private lastScreen: { question: string; answer: string; at: number } | null = null
 
   constructor(private readonly deps: Deps) {}
 
@@ -422,6 +440,8 @@ export class Orchestrator {
    * The same goes for a correctable AI command and an answer card's buttons.
    */
   notify(p: Presentation): void {
+    // a ring pointed on screen belongs to the answer before (the pointing comes after its card)
+    this.safely(() => this.deps.screen?.clearPoint())
     if (this.pending && p !== this.pending.action.prompt) this.pending = null
     if (this.lastAi && p !== this.lastAi.shown) this.lastAi = null
     if (this.lastLearned && p !== this.lastLearned.shown) this.lastLearned = null
@@ -497,6 +517,9 @@ export class Orchestrator {
     }
     const source = opts.source ?? 'hotkey'
     const intent = this.deps.match(text)
+    // whatever is said next ends a screen follow-up; a screen question sets it again
+    const lastScreen = this.lastScreen
+    this.lastScreen = null
     if (intent?.kind === 'confirm') {
       // A bare "아니" with no card up: the learned phrase just used was wrong.
       const bareNo = BARE_NO.test(
@@ -521,6 +544,8 @@ export class Orchestrator {
     if (intent?.kind === 'aiBudget') return this.showBudget()
     if (intent?.kind === 'calc') return this.showCalc(intent, source)
     if (intent?.kind === 'clipboard') return this.guarded(() => this.copied(intent, opts.ai !== false, source))
+    if (intent?.kind === 'askScreen')
+      return this.guarded(() => this.screen(intent, opts.ai !== false, source, lastScreen))
     if (intent?.kind === 'remember') return this.keepRule(intent.text)
     if (intent?.kind === 'showRules') return this.showRules()
     if (intent?.kind === 'forgetRule') return this.forgetRule(intent)
@@ -536,6 +561,11 @@ export class Orchestrator {
     const macro = this.deps.macros ? this.safely(() => this.deps.macros!.find(text)) : null
     if (macro && namesOnly(intent, macro)) {
       return this.guarded(() => this.runMacro(macro, opts.source ?? 'hotkey'))
+    }
+    // "그럼 이건?" soon after a screen answer: another screen question (never a learned phrase's sentence)
+    if (intent === null && opts.ai !== false && this.screenFollowUp(text, lastScreen)) {
+      const q = { question: text.trim(), where: isWhereQuestion(text) }
+      return this.guarded(() => this.screen(q, true, source, lastScreen))
     }
     const correction = matchCorrection(text)
     if (correction && this.pending) {
@@ -778,6 +808,10 @@ export class Orchestrator {
     }
     switch (r.kind) {
       case 'intent':
+        if (r.intent.kind === 'askScreen') {
+          u.recorded = true // screen() writes the one history line, with this AI call on it
+          return this.screen(r.intent, true, u.source, null, 'ai', u.ai)
+        }
         if (r.unsure && 'project' in r.intent && r.intent.project) {
           return this.askUnsure(u, r.intent, r.intent.project, r.spokenName)
         }
@@ -1471,6 +1505,94 @@ export class Orchestrator {
     return { ...(value !== undefined ? { value } : {}), ...(project ? { project } : {}) }
   }
 
+  private screenFollowUp(text: string, last: { at: number } | null): boolean {
+    if (!last || this.now() - last.at > SCREEN_FOLLOW_MS) return false
+    if (text.trim().length > SCREEN_FOLLOW_MAX_CHARS) return false
+    if (!isScreenFollowUp(text)) return false
+    const l = this.deps.learning
+    return !(l && (this.safely(() => l.match(text)) ?? []).length > 0)
+  }
+
+  /**
+   * A question about the screen (stage 3.5-6): one photo of the mouse's monitor, one AI call, an
+   * answer card and, for "where", a ring on screen. Only with the wake word or hotkey. The photo
+   * stays in memory; the history gets the kind, never the question.
+   */
+  private async screen(
+    q: { question: string; where: boolean },
+    allowAi: boolean,
+    source: SpeechSource,
+    previous: { question: string; answer: string; at: number } | null,
+    by: HandledBy = 'rule',
+    spent: AiSpend[] = []
+  ): Promise<void> {
+    this.pending = null
+    const ai = [...spent]
+    const l = this.deps.learning
+    const record = (who: HandledBy, result: HistoryResult): void => {
+      if (l)
+        this.safely(() =>
+          l.record({ text: null, source, by: who, kind: 'askScreen', result, ...(ai.length ? { ai } : {}) })
+        )
+    }
+    if (!allowAi) {
+      record('none', 'unknown')
+      return this.notify(bubble(SAY_WAKE_WORD))
+    }
+    const tools = this.deps.screen
+    const ask = this.deps.askScreen
+    let shot: Shot | null = null
+    try {
+      shot = tools ? await tools.capture() : null
+    } catch (e) {
+      console.error('[haru] screen capture failed:', e)
+    }
+    if (!tools || !shot) {
+      record('none', 'error')
+      return this.notify(bubble(SCREEN_SHOT_FAILED))
+    }
+    if (!ask) {
+      record('none', 'error')
+      return this.notify(bubble(SCREEN_NO_KEY))
+    }
+    const fresh = previous && this.now() - previous.at <= SCREEN_FOLLOW_MS ? previous : null
+    const reply = await ask({
+      image: shot.image,
+      mediaType: shot.mediaType,
+      width: shot.width,
+      height: shot.height,
+      question: q.question,
+      mouse: shot.mouse,
+      where: q.where,
+      ...(fresh ? { previous: { question: fresh.question, answer: fresh.answer } } : {})
+    })
+    if (reply.usage) ai.push({ model: reply.usage.model, ms: reply.usage.ms, usd: reply.usage.usd })
+    if (reply.kind === 'error') {
+      record('none', 'error')
+      return this.notify(bubble(reply.reason === 'noKey' ? SCREEN_NO_KEY : SCREEN_FAILED))
+    }
+    const answer = plainText(reply.text)
+    const card: Presentation = {
+      kind: 'card',
+      title: '화면',
+      rows: answer
+        .split('\n')
+        .map((s) => s.trim())
+        .filter((s) => s !== '')
+        .map((value) => ({ label: '', value })),
+      actions: [{ id: 'copy', label: '복사' }],
+      holdMs: ANSWER_HOLD_MS,
+      dismiss: true
+    }
+    record(by, 'ok')
+    this.notify(card)
+    this.lastAnswer = { copyText: answer, urls: [], shown: card }
+    this.lastScreen = { question: q.question, answer, at: this.now() }
+    // after the card: the card's own notify would clear the ring
+    const taken = shot
+    if (reply.point) this.safely(() => tools.point(taken, reply.point!))
+  }
+
   /** Records the sentence once, by whoever handled it. */
   private log(u: Utterance, by: HandledBy, result: HistoryResult, intent?: ExecIntent): void {
     if (u.recorded) return
@@ -1751,6 +1873,9 @@ export class Orchestrator {
         return d.agent ? d.agent.status() : { present: bubble(NO_AGENT) }
       case 'agentCancel':
         return d.agent ? d.agent.cancel() : { present: bubble(NO_AGENT) }
+      case 'askScreen':
+        // asked by voice it goes to screen() before run(); nothing else runs it (no macro, no routine)
+        return { present: bubble(SCREEN_SHOT_FAILED) }
       case 'openSite':
         if (!isWebUrl(intent.url)) return { present: bubble('열 수 없는 주소예요') }
         d.openUrl(intent.url)

@@ -179,3 +179,8 @@ test('without a wake word, agent status and cancel are dropped (a video saying i
   expect(routeTranscript('맡긴 일 어떻게 됐어', 'wake')).toMatchObject({ kind: 'ignore' })
   expect(routeTranscript('하루야 맡긴 일 그만해줘', 'wake')).toMatchObject({ kind: 'handle', text: '맡긴 일 그만해줘' })
 })
+
+test('wake without wake word: a screen question is not taken (no screenshot for video speech)', () => {
+  expect(routeTranscript('이거 뭐야', 'wake')).toEqual({ kind: 'ignore', reason: 'no wake word, not a command' })
+  expect(routeTranscript('나이트 라이트 어디서 켜', 'wake')).toEqual({ kind: 'ignore', reason: 'no wake word, not a command' })
+})

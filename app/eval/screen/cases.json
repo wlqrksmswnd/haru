@@ -1,0 +1,26 @@
+[
+  {
+    "file": "display.png",
+    "question": "나이트 라이트 어디서 켜",
+    "where": true,
+    "mouse": { "x": 780, "y": 420 },
+    "box": { "x": 1320, "y": 225, "width": 95, "height": 52 },
+    "note": "설정 > 디스플레이. 한국어 Windows에선 '야간 모드' 스위치(계정 이름은 가림)"
+  },
+  {
+    "file": "bluetooth.png",
+    "question": "블루투스 어디서 꺼",
+    "where": true,
+    "mouse": { "x": 780, "y": 420 },
+    "box": { "x": 1355, "y": 128, "width": 85, "height": 42 },
+    "note": "설정 > Bluetooth 및 장치. 맨 위 스위치(PC 이름은 가림)"
+  },
+  {
+    "file": "vscode.jpg",
+    "question": "파일 저장 어디서 해",
+    "where": true,
+    "mouse": { "x": 780, "y": 300 },
+    "box": { "x": 35, "y": 4, "width": 42, "height": 28 },
+    "note": "VS Code로 연 shot.ts. 메뉴 'File'(터미널 패널은 가림)"
+  }
+]

@@ -408,3 +408,20 @@ test('not a job hand-over: the rules still read these', () => {
   expect(matchIntent('내일 오후 3시 치과 일정 잡아줘. 너한테 맡길게 이건 꼭')?.kind).toBe('addEvent')
   expect(isDelegateCue('이따 다운로드 폴더 정리하는 건 나중에 맡아줘')).toBe(false)
 })
+
+// stage 3.5-6: screen questions, before the app rules ("어디서 켜" is no app called "… 어디서")
+test('screen questions read as askScreen', () => {
+  expect(matchIntent('나이트 라이트 어디서 켜')).toEqual({ kind: 'askScreen', question: '나이트 라이트 어디서 켜', where: true })
+  expect(matchIntent('블루투스 어디서 꺼?')).toEqual({ kind: 'askScreen', question: '블루투스 어디서 꺼', where: true })
+  expect(matchIntent('이 코드 뭐가 문제야?')).toEqual({ kind: 'askScreen', question: '이 코드 뭐가 문제야', where: false })
+})
+
+test('window, file, watch and game sentences do not leak into screen questions', () => {
+  expect(matchIntent('크롬 큰 화면으로 옮겨줘')?.kind).toBe('arrangeWindows')
+  // these read as nothing today (the AI takes them): kept so
+  expect(matchIntent('화면 왼쪽에 크롬')).toBeNull()
+  expect(matchIntent('도쿄 메모 어디 있어')).toBeNull()
+  expect(matchIntent('다운로드 폴더 어디 있어')).toBeNull()
+  expect(matchIntent('이 창 닫히면 알려줘')?.kind).toBe('watch')
+  expect(matchIntent('이거 게임이야')?.kind).toBe('markGame')
+})

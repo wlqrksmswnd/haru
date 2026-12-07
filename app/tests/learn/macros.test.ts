@@ -90,3 +90,9 @@ test('a delegated task cannot be a macro or routine step (stage 3.5-5)', () => {
   expect(isConfirmStep(d)).toBe(true)
   expect(confirmStepLabel(d)).toBe('맡기는 일')
 })
+
+test('a screen question cannot be a macro or routine step (stage 3.5-6)', () => {
+  const s = { kind: 'askScreen' as const, question: '이거 뭐야', where: false }
+  expect(isConfirmStep(s)).toBe(true)
+  expect(confirmStepLabel(s)).toBe('화면 보기')
+})

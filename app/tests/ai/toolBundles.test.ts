@@ -241,3 +241,24 @@ describe('watch and gcal bundles (stage 3.5-4)', () => {
     expect(JSON.stringify(bodies[0].messages)).toContain('(지금: 2026-12-07 10:00 월요일)')
   })
 })
+
+describe('screen bundle (stage 3.5-6)', () => {
+  test.each(['이 아이콘은 뭘 하는 거야', '저기 빨간 거 뭐야', '여기 어디 눌러', '저 빨간 아이콘은 뭘 하는 거야', '왼쪽 위 버튼은 뭐야'])('%s → screen', (t) => {
+    expect(bundlesFor(t)).toContain('screen')
+  })
+  test('a plain command gets no screen tool', () => {
+    expect(bundlesFor('크롬 켜줘')).not.toContain('screen')
+  })
+  test('askScreen → the intent, the question cut to 200', () => {
+    expect(bundleIntent('askScreen', { question: '이거 뭐야', where: false })).toEqual({
+      kind: 'intent',
+      intent: { kind: 'askScreen', question: '이거 뭐야', where: false }
+    })
+    const long = bundleIntent('askScreen', { question: '가'.repeat(300), where: true })
+    expect(long?.kind === 'intent' && long.intent.kind === 'askScreen' && long.intent.question.length).toBe(200)
+  })
+  test('askScreen without a question → null', () => {
+    expect(bundleIntent('askScreen', { question: '', where: true })).toBeNull()
+    expect(bundleIntent('askScreen', { question: 3 })).toBeNull()
+  })
+})
