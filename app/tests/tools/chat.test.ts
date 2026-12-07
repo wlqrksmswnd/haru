@@ -130,7 +130,7 @@ describe('openChatAndType', () => {
     const { d, calls } = setup({
       findMain: async () => main,
       fronts: [main, main, room],
-      focuses: [focus('edit', '검색'), focus('edit', '')]
+      focuses: [focus('edit', '검색'), focus('edit', '', 99)]
     })
     const p = await openChatAndType(d, kakao)
     expect(calls).toEqual(['bring', 'front', 'ctrl+f', 'focus', 'type:민수', 'front', 'enter', 'front', 'focus', 'type:10분 늦을 것 같아'])
@@ -240,5 +240,78 @@ describe('CHAT_PROFILES', () => {
     expect(d.roomOpened('@민수 - Discord', '민수')).toBe(true)
     expect(d.roomOpened('#일반 | 민수네 서버 - Discord', '민수')).toBe(false)
     expect(d.roomOpened('친구 - Discord', '민수')).toBe(false)
+  })
+})
+
+describe('fix round 1', () => {
+  const dm = win({ title: '@김민수 - Discord' })
+  const other = win({ title: '@영희 - Discord' })
+  const typed = (calls: string[]): string[] => calls.filter((c) => c.startsWith('type:'))
+
+  it('Discord: Enter 전 제목이 이미 맞고 바뀌지 않으면 한 번 더 기다린 뒤 넣는다(이미 그 방)', async () => {
+    const { d, calls } = setup({ fronts: [dm, dm, dm] })
+    const p = await openChatAndType(d, discord)
+    expect(typed(calls)).toEqual(['type:민수', 'type:10분 늦을 것 같아'])
+    expect(text(p)).toContain('민수 방에 넣었어요')
+  })
+
+  it('Discord: Enter 전 제목이 맞는데 전환기가 다른 방을 열면 복사 카드, 메시지는 안 친다', async () => {
+    const { d, calls } = setup({ fronts: [dm, dm, other] })
+    const p = await openChatAndType(d, discord)
+    expect(p.kind).toBe('card')
+    expect(typed(calls)).toEqual(['type:민수'])
+    expect(calls.filter((c) => c === 'enter')).toHaveLength(1)
+  })
+
+  it('Discord: Enter 전 제목이 맞고 제목이 바뀌어 다른 이름이 되면 넣지 않는다', async () => {
+    const { d, calls } = setup({ fronts: [dm, other] })
+    const p = await openChatAndType(d, discord)
+    expect(p.kind).toBe('card')
+    expect(typed(calls)).toEqual(['type:민수'])
+  })
+
+  it('Discord: 제목이 바뀌어 맞으면 바로 넣는다', async () => {
+    const { d, calls } = setup({ fronts: [other, win({ title: '@민수 - Discord' })] })
+    await openChatAndType(d, discord)
+    expect(typed(calls)).toEqual(['type:민수', 'type:10분 늦을 것 같아'])
+  })
+
+  it('이름을 친 뒤 확인에서 던지면 Esc만 누르고 Enter는 없다', async () => {
+    const { d, calls } = setup()
+    let n = 0
+    d.focus = async () => {
+      calls.push('focus')
+      if (++n === 2) throw new Error('boom')
+      return SEARCH
+    }
+    const p = await openChatAndType(d, discord)
+    expect(calls).not.toContain('enter')
+    expect(calls.at(-1)).toBe('escape')
+    expect(text(p)).toBe("'민수' 방을 못 열었어요")
+  })
+
+  it('Enter 뒤 rewrite가 던지면 복사 카드, 메시지는 안 친다', async () => {
+    const { d, calls } = setup({
+      rewrite: async () => {
+        throw new Error('boom')
+      }
+    })
+    const p = await openChatAndType(d, { ...discord, indirect: true })
+    expect(p.kind).toBe('card')
+    expect(typed(calls)).toEqual(['type:민수'])
+    expect(calls.filter((c) => c === 'enter')).toHaveLength(1)
+  })
+
+  it('카카오톡: 입력칸이 방 창 안이 아니면(topHwnd 다름) 넣지 않는다', async () => {
+    const main = win({ exe: 'KakaoTalk.exe', title: '카카오톡' })
+    const room = win({ hwnd: 99, exe: 'KakaoTalk.exe', title: '민수' })
+    const { d, calls } = setup({
+      findMain: async () => main,
+      fronts: [main, main, room],
+      focuses: [focus('edit', '검색'), focus('edit', '', 10)]
+    })
+    const p = await openChatAndType(d, kakao)
+    expect(p.kind).toBe('card')
+    expect(typed(calls)).toEqual(['type:민수'])
   })
 })

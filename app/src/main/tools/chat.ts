@@ -39,6 +39,8 @@ const ROOM_POLL_MS = 250
 const ROOM_FOCUS_MS = 300
 /** The helper brings the window forward asynchronously. */
 const BRING_FRONT_MS = 200
+/** A Discord title that already named the target before Enter must still do so this long after. */
+const SAME_TITLE_MS = 400
 const MAX_NAME_CHARS = 40
 
 const bubble = (text: string): Presentation => ({ kind: 'bubble', text })
@@ -63,71 +65,94 @@ export async function openChatAndType(d: ChatDeps, i: ChatIntent): Promise<Prese
   const first = await d.front()
   if (!first || first.hwnd !== main.hwnd) return notOpened(to)
 
-  if (!(await d.chord(main.hwnd, p.openSearch))) return notOpened(to)
-  await d.wait(SEARCH_OPEN_MS)
-  // Not the search box: nothing is typed (the name + Enter would go out as a message). Esc closes what opened.
-  if (!p.isSearchBox(await d.focus(main.hwnd), main.hwnd)) {
-    await d.chord(main.hwnd, 'escape')
-    return notOpened(to)
-  }
-  const named = await d.type(main.hwnd, to)
-  if (!named.ok) {
-    await d.chord(main.hwnd, 'escape')
-    return notOpened(to)
-  }
-  await d.wait(NAME_SHOWN_MS)
-
-  // Right before Enter: KakaoTalk must still show the main window (a chat window has a message box);
-  // Discord's focus must still be the quick switcher and no message box.
-  let stillSearching: boolean
-  if (i.app === 'kakao') {
-    const now = await d.front()
-    stillSearching = now !== null && now.hwnd === main.hwnd
-  } else {
-    const f = await d.focus(main.hwnd)
-    stillSearching = p.isSearchBox(f, main.hwnd) && !p.isMessageBox(f)
-  }
-  if (!stillSearching) {
-    await d.chord(main.hwnd, 'escape')
-    return notOpened(to)
-  }
-  // The only Enter of the flow: the search box is proven, the message is not typed yet.
-  if (!(await d.chord(main.hwnd, 'enter'))) return notOpened(to)
-
-  let room: ListenTarget | null = null
-  for (let waited = 0; waited <= ROOM_WAIT_MS; waited += ROOM_POLL_MS) {
-    const now = await d.front()
-    if (now && sameExe(now.exe, p) && p.roomOpened(now.title, to)) {
-      room = now
-      break
+  // Any throw from here to Enter: Esc closes the search, nothing more is done. Enter is only reached
+  // through the checks below, so no path of this block presses it by accident.
+  try {
+    if (!(await d.chord(main.hwnd, p.openSearch))) return notOpened(to)
+    await d.wait(SEARCH_OPEN_MS)
+    // Not the search box: nothing is typed (the name + Enter would go out as a message). Esc closes what opened.
+    if (!p.isSearchBox(await d.focus(main.hwnd), main.hwnd)) {
+      await d.chord(main.hwnd, 'escape')
+      return notOpened(to)
     }
-    await d.wait(ROOM_POLL_MS)
-  }
-  if (!room) {
-    return {
-      kind: 'card',
-      title: `'${to}' 방이 맞는지 몰라서 넣지 않았어요`,
-      rows: [{ label: '글', value: message }],
-      actions: [{ id: 'copy', label: '복사' }]
+    const named = await d.type(main.hwnd, to)
+    if (!named.ok) {
+      await d.chord(main.hwnd, 'escape')
+      return notOpened(to)
     }
+    await d.wait(NAME_SHOWN_MS)
+
+    // Right before Enter: KakaoTalk must still show the main window (a chat window has a message box);
+    // Discord's focus must still be the quick switcher and no message box.
+    let stillSearching: boolean
+    if (i.app === 'kakao') {
+      const now = await d.front()
+      stillSearching = now !== null && now.hwnd === main.hwnd
+    } else {
+      const f = await d.focus(main.hwnd)
+      stillSearching = p.isSearchBox(f, main.hwnd) && !p.isMessageBox(f)
+    }
+    if (!stillSearching) {
+      await d.chord(main.hwnd, 'escape')
+      return notOpened(to)
+    }
+    // The only Enter of the flow: the search box is proven, the message is not typed yet.
+    if (!(await d.chord(main.hwnd, 'enter'))) return notOpened(to)
+  } catch {
+    try {
+      await d.chord(main.hwnd, 'escape')
+    } catch {
+      // nothing more to do
+    }
+    return notOpened(to)
   }
 
-  await d.wait(ROOM_FOCUS_MS)
-  if (!isMessageFocus(i.app, p, await d.focus(room.hwnd))) {
-    return bubble(`'${to}' 방의 입력칸을 못 찾아서 넣지 않았어요`)
+  // After Enter the room is open or not: a failure from here on shows the message to copy instead.
+  const copyCard = (title: string): Presentation => ({
+    kind: 'card',
+    title,
+    rows: [{ label: '글', value: message }],
+    actions: [{ id: 'copy', label: '복사' }]
+  })
+  try {
+    // Discord's room window is the main window: a title that matches before Enter proves nothing.
+    // It counts when it changed, or when it was already the target and stays so after a wait.
+    const before = first.title
+    let room: ListenTarget | null = null
+    for (let waited = 0; waited <= ROOM_WAIT_MS; waited += ROOM_POLL_MS) {
+      let now = await d.front()
+      if (now && sameExe(now.exe, p) && p.roomOpened(now.title, to)) {
+        if (i.app === 'discord' && now.title === before) {
+          await d.wait(SAME_TITLE_MS)
+          now = await d.front()
+          if (now && sameExe(now.exe, p) && now.title === before && p.roomOpened(now.title, to)) room = now
+        } else room = now
+        if (room) break
+      }
+      await d.wait(ROOM_POLL_MS)
+    }
+    if (!room) return copyCard(`'${to}' 방이 맞는지 몰라서 넣지 않았어요`)
+
+    await d.wait(ROOM_FOCUS_MS)
+    if (!isMessageFocus(i.app, p, await d.focus(room.hwnd), room.hwnd)) {
+      return copyCard(`'${to}' 방의 입력칸을 못 찾아서 넣지 않았어요`)
+    }
+    const text = i.indirect ? cleanForTyping(await d.rewrite(message)) || message : message
+    const typed = await d.type(room.hwnd, text)
+    let result: TypeResult
+    if (typed.ok) result = { ok: true, exe: room.exe }
+    else if (typed.error === 'not front') result = { ok: false, reason: 'moved', text: '창이 바뀌어서 넣지 않았어요', typed: text }
+    else if (typed.error === 'ime') result = { ok: false, reason: 'ime', text: '한글 입력기 상태를 정리하지 못해서 넣지 않았어요' }
+    else result = { ok: false, reason: 'failed', text: '입력하지 못했어요' }
+    if (result.ok) d.log({ op: 'chat', exe: room.exe, chars: [...text].length })
+    return typeResultPresentation(result, to)
+  } catch {
+    return copyCard(`'${to}' 방에 넣지 못했어요`)
   }
-  const text = i.indirect ? cleanForTyping(await d.rewrite(message)) || message : message
-  const typed = await d.type(room.hwnd, text)
-  let result: TypeResult
-  if (typed.ok) result = { ok: true, exe: room.exe }
-  else if (typed.error === 'not front') result = { ok: false, reason: 'moved', text: '창이 바뀌어서 넣지 않았어요', typed: text }
-  else if (typed.error === 'ime') result = { ok: false, reason: 'ime', text: '한글 입력기 상태를 정리하지 못해서 넣지 않았어요' }
-  else result = { ok: false, reason: 'failed', text: '입력하지 못했어요' }
-  if (result.ok) d.log({ op: 'chat', exe: room.exe, chars: [...text].length })
-  return typeResultPresentation(result, to)
 }
 
 /** KakaoTalk: a text box. Discord: the box named "메시지 …". */
-function isMessageFocus(app: ChatIntent['app'], p: ChatProfile, f: FocusInfo): boolean {
-  return app === 'kakao' ? f.kind === 'edit' : p.isMessageBox(f)
+function isMessageFocus(app: ChatIntent['app'], p: ChatProfile, f: FocusInfo, roomHwnd: number): boolean {
+  // KakaoTalk: the text box must be inside the room window itself
+  return app === 'kakao' ? f.kind === 'edit' && f.topHwnd === roomHwnd : p.isMessageBox(f)
 }
