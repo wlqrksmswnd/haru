@@ -142,6 +142,8 @@ describe('judgeToolCall', () => {
     expect(v).toMatchObject({ decision: 'deny', class: 'ask', label: '파일 바꾸기: Move-Item a.jpg b\\' })
     const long = judgeToolCall(ps(`Move-Item ${'a'.repeat(200)}.jpg b\\`), scope())
     expect(long.decision === 'deny' && long.label.length).toBe(80)
+    // a cut label says so: the rest of the command may be the part that asked (seen live)
+    expect(long.decision === 'deny' && long.label.endsWith('…')).toBe(true)
     const r = judgeToolCall(read('C:\\Users\\u\\.ssh\\id_rsa'), scope())
     expect(r).toMatchObject({ class: 'ask', label: '읽기 범위 밖: C:\\Users\\u\\.ssh\\id_rsa' })
     const w = judgeToolCall({ tool: 'Write', input: { file_path: 'C:\\Users\\u\\Downloads\\a.txt', content: 'x' } }, scope())

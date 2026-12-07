@@ -294,5 +294,6 @@ export function judgeToolCall(call: ToolCall, scope: AgentScope): AgentVerdict {
   const d = judge(call, scope)
   if (d === null) return ALLOW
   if (d.class === 'ask' && scope.approved.includes(callKey(call))) return ALLOW
-  return { decision: 'deny', ...d, label: `${d.reason}: ${summary(call)}`.slice(0, 80) }
+  const label = `${d.reason}: ${summary(call)}`
+  return { decision: 'deny', ...d, label: label.length > 80 ? `${label.slice(0, 79)}…` : label }
 }
