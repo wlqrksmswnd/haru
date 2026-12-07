@@ -243,7 +243,7 @@ describe('watch and gcal bundles (stage 3.5-4)', () => {
 })
 
 describe('screen bundle (stage 3.5-6)', () => {
-  test.each(['이 아이콘은 뭘 하는 거야', '저기 빨간 거 뭐야', '여기 어디 눌러'])('%s → screen', (t) => {
+  test.each(['이 아이콘은 뭘 하는 거야', '저기 빨간 거 뭐야', '여기 어디 눌러', '저 빨간 아이콘은 뭘 하는 거야', '왼쪽 위 버튼은 뭐야'])('%s → screen', (t) => {
     expect(bundlesFor(t)).toContain('screen')
   })
   test('a plain command gets no screen tool', () => {

@@ -89,6 +89,8 @@ export type Action =
   | { do: 'delegate'; folder?: string; folders?: string }
   | { do: 'agentStatus' }
   | { do: 'agentCancel' }
+  /** Stage 3.5-6: a question about the screen (one photo to the AI); where: points at a place. */
+  | { do: 'askScreen'; where: boolean }
   /** A macro saved ("'집중 모드'라고 하면 …"): its name and step labels, joined by ", ". */
   | { do: 'saveMacro'; name: string; steps: string }
   /** An AI answer card or bubble, and no tool run. */
@@ -364,6 +366,23 @@ export async function runCase(
       list: () => [],
       stop: () => 0,
       act: () => {}
+    },
+    // stage 3.5-6: a 1×1 photo; the screen call only records what was asked
+    screen: {
+      capture: async () => ({
+        image: 'AA==',
+        mediaType: 'image/jpeg',
+        width: 1,
+        height: 1,
+        mouse: { x: 0, y: 0 },
+        display: { x: 0, y: 0, width: 1920, height: 1080 }
+      }),
+      point: () => {},
+      clearPoint: () => {}
+    },
+    askScreen: async (q) => {
+      actions.push({ do: 'askScreen', where: q.where })
+      return { kind: 'answer', text: '시험', usage: { model: 'fake', ms: 0, usd: 0, inputTokens: 0, outputTokens: 0, cacheWrite: 0, cacheRead: 0, searches: 0 } }
     },
     agent: {
       delegate: async (_task, folders) => {

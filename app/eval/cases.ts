@@ -160,7 +160,7 @@ export const CASES: Case[] = [
   { text: '잠깐만 기다려 봐', expect: { do: 'nothing' }, layer: 'ai' },
   { text: '하루 종일 코딩했어', expect: { do: 'nothing' }, layer: 'ai' },
   { text: '커밋 메시지를 뭐라고 쓸까', expect: { do: 'nothing' }, layer: 'ai' },
-  { text: '이 코드 왜 안 돌아가지', expect: { do: 'nothing' }, layer: 'ai' },
+  { text: '이 코드 왜 안 돌아가지', expect: { do: 'askScreen', where: false }, layer: 'rule', note: '3.5-6부터 화면 질문(전엔 답만)' },
 
   // ── 호출어 없이 들린 말(영상 소리일 수도): 규칙만, AI 안 감
   { text: '크롬 켜줘', expect: { do: 'launchApp', app: 'Google Chrome' }, layer: 'rule', opts: { ai: false, source: 'wake' } },
@@ -231,6 +231,20 @@ export const CASES: Case[] = [
   { text: '12:30에 점심 약속 추가해줘', expect: { do: 'addEvent', date: '2026-12-07', time: '12:30' }, layer: 'rule' },
   { text: '맡긴 일 어떻게 됐어', expect: { do: 'agentStatus' }, layer: 'rule' },
   { text: '맡긴 일 그만해줘', expect: { do: 'agentCancel' }, layer: 'rule' },
+
+  // ── 화면 보기 (3.5단계 6번): 화면 질문만 사진을 찍고, 창 배치·파일 말은 새지 않음
+  { text: '이거 뭐야', expect: { do: 'askScreen', where: false }, layer: 'rule' },
+  { text: '이 코드 뭐가 문제야', expect: { do: 'askScreen', where: false }, layer: 'rule' },
+  { text: '이 에러 뭐야', expect: { do: 'askScreen', where: false }, layer: 'rule' },
+  { text: '나이트 라이트 어디서 켜', expect: { do: 'askScreen', where: true }, layer: 'rule', note: '앱 켜기로 읽지 않음' },
+  { text: '블루투스 어디서 꺼?', expect: { do: 'askScreen', where: true }, layer: 'rule', note: '앱 끄기로 읽지 않음' },
+  { text: '저장 버튼 어디 있어', expect: { do: 'askScreen', where: true }, layer: 'rule' },
+  { text: '크롬 큰 화면으로 옮겨줘', expect: { do: 'arrangeWindows', places: 'chrome:full:big' }, layer: 'rule', note: '화면 질문 아님' },
+  { text: '화면 왼쪽에 크롬', expect: { do: 'arrangeWindows', places: 'chrome:left:current' }, layer: 'ai', note: '화면 질문 아님' },
+  { text: '도쿄 메모 어디 있어', expect: { do: 'findFiles', words: '도쿄 메모' }, layer: 'ai', note: '화면 질문 아님' },
+  { text: '다운로드 폴더 어디 있어', expect: { do: 'openFolder', folder: 'downloads' }, layer: 'ai', note: '화면 질문 아님' },
+  { text: '저 빨간 아이콘은 뭘 하는 거야', expect: { do: 'askScreen', where: false }, layer: 'ai' },
+  { text: '여기 보이는 숫자 무슨 뜻이야', expect: { do: 'askScreen', where: false }, layer: 'ai' },
 
   // ── 배운 표현: 앞 문장을 AI가 알아들어 배운 뒤 (키 없이도 맞아야 함)
   { text: '5173 날려', expect: { do: 'killPort', port: 5173 }, layer: 'learned', learned: [KILL_8081] },

@@ -21,7 +21,8 @@ const WORDS: [Bundle, RegExp][] = [
   ['watch', /분\s*(뒤|후)|시간\s*(뒤|후)|타이머|알람|깨워|알려|마다|매일|평일|주말|끝나면|뜨면|나오면|닫히면/],
   ['gcal', /일정|약속|회의|미팅|캘린더|스케줄|할\s*일|투두/],
   // stage 3.5-6: a question about what is on the screen
-  ['screen', /이거|이게|이건|저거|저게|저기|여기|보이는|이\s*(?:코드|에러|오류|화면|창|버튼|아이콘|글|메시지)|어디서|어디\s*눌러|뭐라고\s*써/]
+  // "저 빨간 아이콘": a thing on screen named with a word between (eval 2026-12-07)
+  ['screen', /이거|이게|이건|저거|저게|저기|여기|보이는|이\s*(?:코드|에러|오류|화면|창|버튼|아이콘|글|메시지)|아이콘|버튼|어디서|어디\s*눌러|뭐라고\s*써/]
 ]
 
 /** gcal only when Google is connected (its tools would only say "not connected"). */
