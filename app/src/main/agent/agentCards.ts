@@ -1,11 +1,19 @@
 import path from 'node:path'
 import { HOLD_MS, type ActionId, type CardRow, type Presentation } from '../commands/types'
 import { plainText } from '../ai/plainText'
-import { isRunnableFile } from '../safety/policy'
 import type { AgentResult, Skipped } from './agentRunner'
 
 /** Stage 3.5-5: what a delegated task's result card and its "모두 해줘" confirm card show. */
 export type CardAct = { kind: 'open'; file: string } | { kind: 'reveal'; file: string } | { kind: 'approve' }
+
+/**
+ * An agent that read the web wrote these files: only plain documents and pictures open with a click
+ * (an .hta, .website or macro document could run something); everything else shows its folder.
+ */
+const OPENABLE = new Set([
+  'md', 'txt', 'csv', 'tsv', 'pdf', 'json', 'png', 'jpg', 'jpeg', 'gif', 'webp', 'bmp', 'docx', 'xlsx', 'pptx'
+])
+export const opensSafely = (file: string): boolean => OPENABLE.has(path.extname(file).slice(1).toLowerCase())
 
 const SUMMARY_MAX = 400
 const MAX_FILES = 5
@@ -67,7 +75,7 @@ export function resultCard(r: AgentResult, task: string, id: (a: CardAct) => Act
   rows.push(...summaryRows(r.summary))
   r.files.slice(0, MAX_FILES).forEach((file, i) => {
     rows.push({ label: String(i + 1), value: path.win32.basename(file) })
-    if (!isRunnableFile(file)) actions.push({ id: id({ kind: 'open', file }), label: `${i + 1}번 열기` })
+    if (opensSafely(file)) actions.push({ id: id({ kind: 'open', file }), label: `${i + 1}번 열기` })
     actions.push({ id: id({ kind: 'reveal', file }), label: `${i + 1}번 폴더` })
   })
   rows.push(...listed('확인 필요', r.skipped.map((s) => s.label)))

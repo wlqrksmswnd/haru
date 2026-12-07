@@ -1,6 +1,5 @@
 import type { ActionId, Presentation, ToolOutcome } from '../commands/types'
-import { isRunnableFile } from '../safety/policy'
-import { approveCard, resultCard, short, type CardAct } from './agentCards'
+import { approveCard, opensSafely, resultCard, short, type CardAct } from './agentCards'
 import type { AgentResult, AgentRunner, Skipped } from './agentRunner'
 
 /**
@@ -82,7 +81,7 @@ export class AgentService implements AgentTools {
   async act(n: number): Promise<ToolOutcome | null> {
     const a = this.actions.get(n)
     if (!a) return null
-    if (a.kind === 'reveal' || (a.kind === 'open' && isRunnableFile(a.file))) {
+    if (a.kind === 'reveal' || (a.kind === 'open' && !opensSafely(a.file))) {
       this.d.reveal(a.file)
       return null
     }

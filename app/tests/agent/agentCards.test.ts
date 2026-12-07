@@ -31,6 +31,15 @@ const card = (r: AgentResult, task = '하루시험 폴더 목록 표로') => {
 }
 
 describe('resultCard', () => {
+  test('only plain document and picture kinds get an open button (final review)', () => {
+    const safe = ['a.md', 'b.csv', 'c.pdf', 'd.png', 'e.docx', 'f.txt', 'g.jpg', 'h.xlsx', 'i.json']
+    const risky = ['r.hta', 'x.website', 'y.theme', 'm.docm', 'n.xlsm', 'p.html', 'q', 's.svg', 't.mht']
+    const opens = (files: string[]): number =>
+      (card(base({ files: files.map((f) => `${W}\\${f}`) })).actions ?? []).filter((a) => a.label.endsWith('열기')).length
+    for (let i = 0; i < safe.length; i += 5) expect(opens(safe.slice(i, i + 5))).toBe(safe.slice(i, i + 5).length)
+    for (let i = 0; i < risky.length; i += 5) expect(opens(risky.slice(i, i + 5))).toBe(0)
+  })
+
   test('done: summary without markdown, files with open and folder buttons', () => {
     const c = card(
       base({

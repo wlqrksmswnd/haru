@@ -198,19 +198,28 @@ const unquote = (w: string): string => w.replace(/^['"]|['"]$/g, '')
  * A word that names a file or folder (has a slash or starts with ~): it must stay in scope, with
  * no `..`, no wildcard in a folder part, and not be built from variables or expressions.
  */
-function judgePathWord(raw: string, d: Dirs, s: AgentScope): Deny | null {
+type PathWord = { deny: Deny | null; root?: string }
+function judgePathWord(raw: string, d: Dirs, s: AgentScope, cwd: string): PathWord {
   let w = unquote(raw).replace(/^-\w+:/, '')
   w = w.replace(/^\d?>>?/, '')
-  if (/^(\/dev\/null|nul|\$null)$/i.test(w)) return null
-  if (!(w.startsWith('~') || w.startsWith('..') || /[\\/]/.test(w))) return null
-  if (/^[\\/]{2}/.test(w)) return ask(OUT_OF_SCOPE)
-  if (/[$({+@`]/.test(w)) return ask(OUT_OF_SCOPE)
+  if (/^(\/dev\/null|nul|\$null)$/i.test(w)) return { deny: null }
+  if (!(w.startsWith('~') || w.startsWith('..') || /[\\/]/.test(w))) return { deny: null }
+  const out = { deny: ask(OUT_OF_SCOPE) }
+  if (/^[\\/]{2}/.test(w)) return out
+  if (/[$({+@`]/.test(w)) return out
   const segs = w.split(/[\\/]+/)
-  if (segs.some((seg) => seg === '..' || seg.endsWith(':..'))) return ask(OUT_OF_SCOPE)
+  if (segs.some((seg) => seg === '..' || seg.endsWith(':..'))) return out
   const wild = segs.findIndex((seg) => /[*?[]/.test(seg))
-  if (wild !== -1 && wild < segs.length - 1) return ask(OUT_OF_SCOPE)
-  const fixed = wild === -1 ? w : segs.slice(0, -1).join('\\') || '.'
-  return readable(norm(fixed, s.workDir, s.home), d) ? null : ask(OUT_OF_SCOPE)
+  if (wild !== -1) {
+    // a folder pattern may not start with a wildcard (it could match a dot folder) and nothing
+    // right under the user folder or above may be a pattern (AppData, .ssh, the old junctions)
+    if (segs.slice(wild, -1).some((seg) => /^[*?[]/.test(seg))) return out
+    const parent = norm(segs.slice(0, wild).join('\\') || '.', cwd, s.home)
+    if (parent === null || coversAppData(parent, d)) return out
+  }
+  const fixed = wild === -1 ? w : segs.slice(0, wild).join('\\') || '.'
+  const root = norm(fixed, cwd, s.home)
+  return { deny: readable(root, d) ? null : ask(OUT_OF_SCOPE), root: root ?? undefined }
 }
 
 function judgeShell(cmd: string, d: Dirs, s: AgentScope, bashTool: boolean): Deny | null {
@@ -252,18 +261,22 @@ function judgeShell(cmd: string, d: Dirs, s: AgentScope, bashTool: boolean): Den
   const all = pieces.flat()
   let cd = false
   let recursive = false
-  for (const raw of all) {
-    const bad = judgePathWord(raw, d, s)
-    if (bad) return bad
-    // a secret-looking file named in the command (the Read tool refuses the same file)
-    const last = unquote(raw).split(/[\\/]/).pop() ?? ''
-    if (/[\\/~.]/.test(raw) && SECRET_NAME.test(last)) return ask(OUT_OF_SCOPE)
-    if (RECURSIVE_FLAG.test(raw)) recursive = true
-  }
+  let homeRoot = false
+  // relative words resolve where the last cd went
+  let cwd = s.workDir
   for (const piece of pieces) {
     const words = [...piece]
     while (words.length > 0 && KEYWORDS.has(words[0].toLowerCase())) words.shift()
     if (words.length === 0) continue
+    for (const raw of words) {
+      const p = judgePathWord(raw, d, s, cwd)
+      if (p.deny) return p.deny
+      if (p.root !== undefined && coversAppData(p.root, d)) homeRoot = true
+      // a secret-looking file named in the command (the Read tool refuses the same file)
+      const last = unquote(raw).split(/[\\/]/).pop() ?? ''
+      if (!raw.startsWith('-') && SECRET_NAME.test(last)) return ask(OUT_OF_SCOPE)
+      if (RECURSIVE_FLAG.test(raw)) recursive = true
+    }
     const w = unquote(words[0])
     if (/[\\/]/.test(w) || /\.(ps1|psm1|bat|cmd|exe|com|py|pyw|js|mjs|cjs|vbs|sh)$/i.test(w)) return ask(SCRIPT)
     // bash runs a quoted word or a variable in command position
@@ -279,8 +292,25 @@ function judgeShell(cmd: string, d: Dirs, s: AgentScope, bashTool: boolean): Den
     if (FOREACH.has(name) && words.length > 1 && !/^-(process|begin|end)$/i.test(words[1])) return ask(PROGRAM)
     if (name === 'sort' && words.some((x) => /^(-o|--output)/.test(x))) return ask(FILE_CHANGE)
     if (name === 'tree' || name === 'du') recursive = true
-    if (CD.has(name)) cd = true
+    if (name === 'pop-location' || name === 'popd') return ask(OUT_OF_SCOPE)
+    if (CD.has(name)) {
+      cd = true
+      const target = words.slice(1).find((x) => !x.startsWith('-'))
+      // bash "cd" alone goes home; PowerShell's stays
+      if (target === undefined) {
+        if (bashTool) return ask(OUT_OF_SCOPE)
+        continue
+      }
+      const t = unquote(target)
+      if (/[*?[]/.test(t)) return ask(OUT_OF_SCOPE)
+      const abs = norm(t, cwd, s.home)
+      if (abs === null || !readable(abs, d) || coversAppData(abs, d)) return ask(OUT_OF_SCOPE)
+      cwd = abs
+    }
   }
+  // the user folder (or above) as the start of a pipe or with hidden items: objects flow on to
+  // commands that cannot be followed ("… | Where-Object Name -like '?ssh' | Get-Content")
+  if (homeRoot && (pieces.length > 1 || /-fo(rce?)?\b|-hid/i.test(cmd))) return ask(OUT_OF_SCOPE)
   if (recursive) {
     // a walk from the user folder or above goes through AppData; after cd, "." is somewhere else
     if (cd) return ask(OUT_OF_SCOPE)
