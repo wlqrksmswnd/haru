@@ -94,7 +94,6 @@ function reach(abs: string | null, d: Dirs): Reach {
   if (under(abs, W.dirname(d.home))) return 'secret'
   return d.extra.some((x) => under(abs, x)) ? 'ok' : 'out'
 }
-const readable = (abs: string | null, d: Dirs): boolean => reach(abs, d) === 'ok'
 const readDeny = (abs: string | null, d: Dirs): Deny | null => {
   const r = reach(abs, d)
   return r === 'ok' ? null : r === 'secret' ? block(SECRET_PLACE) : ask(OUT_OF_SCOPE)
@@ -193,6 +192,8 @@ const DOT_SEGMENT = /(^|[\s\\/'"=:])\.[A-Za-z0-9_-]/
 const ABS_PATH = /[A-Za-z]:[\\/][^\s'"`;|&<>(){}]*/g
 /** A dot folder or file as part of a path (`~/.ssh`, `…\.env`), not an extension like '.png'. */
 const DOT_IN_PATH = /[\\/]\.[A-Za-z0-9_-]/
+/** The argument of a match/replace operator or Select-String -Pattern: search text, not a path. */
+const SEARCH_ARG = /-(?:[ci]?(?:not)?(?:match|like|replace|split)|pattern|simplematch)\s+('[^']*'|"[^"]*"|\S+)/gi
 const JUNCTION_TEXT =
   /(^|[\s\\/'"])(application data|local settings|my documents|start menu|nethood|printhood|sendto)([\s\\/'"]|$)/i
 /** A file name that looks like a secret (`token.txt`, `.env`, `id_rsa`), not a bare search word. */
@@ -229,7 +230,11 @@ function judgePathWord(raw: string, d: Dirs, s: AgentScope, cwd: string): PathWo
   if (/^[\\/]{2}/.test(w)) return out
   if (/[$({+@`]/.test(w)) return out
   const segs = w.split(/[\\/]+/)
-  if (segs.some((seg) => seg === '..' || seg.endsWith(':..'))) return out
+  // .. always asks; where it lands may be a secret place (from the work folder it is AppData)
+  if (segs.some((seg) => seg === '..' || seg.endsWith(':..'))) {
+    const landed = /[*?[]/.test(w) ? null : norm(w, cwd, s.home)
+    return reach(landed, d) === 'secret' ? { deny: block(SECRET_PLACE) } : out
+  }
   const wild = segs.findIndex((seg) => /[*?[]/.test(seg))
   if (wild !== -1) {
     // a folder pattern may not start with a wildcard (it could match a dot folder) and nothing
@@ -301,13 +306,23 @@ function judgeShell(cmd: string, d: Dirs, s: AgentScope, bashTool: boolean, dept
   cmd = lifted.outer
   const base = classifyCommand('powershell', ['-Command', cmd])
   if (base.class === 'block') return block(base.reason ?? '막힌 명령')
-  if (base.class === 'ask') return ask(base.reason ?? '시스템 명령')
-  // secret places are blocked before anything else, even behind a variable: "모두 해줘" never opens them
-  const text = withoutWork(cmd, d)
+  // secret places are blocked before anything else, even behind a variable or as a copy's source:
+  // "모두 해줘" never opens them. Search text (-match '\.jpg$', -Pattern 'start menu') is no path.
+  const text = withoutWork(cmd.replace(SEARCH_ARG, ' '), d)
   if (/appdata/i.test(text) || DOT_IN_PATH.test(text) || JUNCTION_TEXT.test(text)) return block(SECRET_PLACE)
+  const moves = /(^|[\s;|&(])(cd|sl|chdir|set-location|push-location|pushd)\s/i.test(cmd)
   for (const tok of text.split(/[\s'"`;|,()=<>]+/)) {
-    if (secretFile(tok.split(/[\\/]/).pop() ?? '')) return block(SECRET_PLACE)
+    // inside the work folder any name may be read (as with the Read tool)
+    if (tok.startsWith('WORK')) continue
+    // a wildcard in the name ("-Filter *.key") names no one file
+    const last = tok.split(/[\\/]/).pop() ?? ''
+    if (!/[*?[]/.test(last) && secretFile(last)) return block(SECRET_PLACE)
+    // after a cd, .. is judged below where the cd went
+    if (moves && tok.includes('..')) continue
+    const p = judgePathWord(tok, d, s, s.workDir)
+    if (p.deny?.class === 'block') return p.deny
   }
+  if (base.class === 'ask') return ask(base.reason ?? '시스템 명령')
   // other places a command hides inside a string (here-strings, ${ }, backticks) are not judged
   if (/\$\{|@["']/.test(cmd) || cmd.includes('`')) return ask(PROGRAM)
   // the call operator and dot-sourcing run whatever follows, even a quoted name or a variable
@@ -354,7 +369,8 @@ function judgeShell(cmd: string, d: Dirs, s: AgentScope, bashTool: boolean, dept
       if (p.root !== undefined && coversAppData(p.root, d)) homeRoot = true
       // a secret-looking file named in the command (the Read tool refuses the same file)
       const last = unquote(raw).split(/[\\/]/).pop() ?? ''
-      if (!raw.startsWith('-') && SECRET_NAME.test(last)) return ask(OUT_OF_SCOPE)
+      const inWork = p.root !== undefined && under(p.root, d.work)
+      if (!raw.startsWith('-') && !inWork && SECRET_NAME.test(last)) return ask(OUT_OF_SCOPE)
       if (RECURSIVE_FLAG.test(raw)) recursive = true
     }
     const w = unquote(words[0])
@@ -384,8 +400,10 @@ function judgeShell(cmd: string, d: Dirs, s: AgentScope, bashTool: boolean, dept
       const t = unquote(target)
       if (/[*?[]/.test(t)) return ask(OUT_OF_SCOPE)
       const abs = norm(t, cwd, s.home)
-      if (abs === null || !readable(abs, d) || coversAppData(abs, d)) return ask(OUT_OF_SCOPE)
-      cwd = abs
+      const into = readDeny(abs, d)
+      if (into) return into
+      if (coversAppData(abs!, d)) return ask(OUT_OF_SCOPE)
+      cwd = abs!
     }
   }
   // the user folder (or above) as the start of a pipe or with hidden items: objects flow on to
