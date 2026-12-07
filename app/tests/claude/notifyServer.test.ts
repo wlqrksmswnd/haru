@@ -125,3 +125,46 @@ test('newToken is long random hex', () => {
   expect(a).toMatch(/^[0-9a-f]{48}$/)
   expect(newToken()).not.toBe(a)
 })
+
+function post(port: number, path: string, headers: Record<string, string>, body: string): Promise<{ code: number; text: string }> {
+  return new Promise((resolve, reject) => {
+    const req = http.request({ host: '127.0.0.1', port, method: 'POST', path, headers }, (res) => {
+      let text = ''
+      res.setEncoding('utf8')
+      res.on('data', (c) => (text += c))
+      res.on('end', () => resolve({ code: res.statusCode ?? 0, text }))
+    })
+    req.on('error', reject)
+    req.end(body)
+  })
+}
+
+test('/agent/pretool: hands the body and agent token to onAgentTool and returns its JSON', async () => {
+  const seen: { body: unknown; token: string | undefined }[] = []
+  const s = await startNotifyServer({
+    token: 'tok',
+    port: 0,
+    onEvent: () => {},
+    onAgentTool: (body, token) => {
+      seen.push({ body, token })
+      return token === 'agent-tok' ? { hookSpecificOutput: { permissionDecision: 'allow' } } : null
+    }
+  })
+  closers.push(s.close)
+  const ok = await post(s.port, '/agent/pretool', { 'x-haru-agent-token': 'agent-tok' }, '{"tool_name":"Read"}')
+  expect(ok.code).toBe(200)
+  expect(JSON.parse(ok.text)).toEqual({ hookSpecificOutput: { permissionDecision: 'allow' } })
+  expect(seen[0]).toEqual({ body: { tool_name: 'Read' }, token: 'agent-tok' })
+  // a wrong token: onAgentTool says null → 403
+  expect((await post(s.port, '/agent/pretool', { 'x-haru-agent-token': 'x' }, '{}')).code).toBe(403)
+  // a web page (Origin) never reaches it
+  expect((await post(s.port, '/agent/pretool', { 'x-haru-agent-token': 'agent-tok', Origin: 'http://evil' }, '{}')).code).toBe(403)
+  expect(seen).toHaveLength(2)
+  // the notice token does not open the agent path, and the agent token does not raise notices
+  expect((await post(s.port, '/haru-notify/stop', { 'x-haru-agent-token': 'agent-tok' }, '{}')).code).toBe(403)
+})
+
+test('/agent/pretool without an agent handler → 403', async () => {
+  const s = await start()
+  expect((await post(s.port, '/agent/pretool', { 'X-Haru-Token': 'tok' }, '{}')).code).toBe(403)
+})
