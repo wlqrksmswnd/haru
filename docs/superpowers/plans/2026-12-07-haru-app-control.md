@@ -276,3 +276,12 @@ it('log에 이름·메시지가 없다', …)
 - Ruling 5의 근거도 같은 창이었을 수 있다: Task 1에서 뒤에 있는 새 Edge가 페이지 버튼을 안 보이던 때 목록에 섞여 나온 "Edge 안내 말풍선(링크·'확인')"은 이번에 본 "프로필 동기화" 창과 같아 보이고, 이 창은 페이지 창을 disabled로 만든다. 그렇다면 "뒤의 Chromium 창은 한 번 앞에 띄워야 버튼이 보인다"는 진짜 Chromium의 성질이 아닐 수 있다. 앞으로 띄우는 길은 그대로 두었고(해가 없음), 실제 Spotify로 확인한다(로드맵 사용자 확인 ㉣).
 - 시험 Edge의 계정 로그인: 새 프로필 Edge(Task 1의 `edge-profile`~`edge-profile4`, 이번 첫 프로필)는 Windows의 Microsoft 계정으로 저절로 로그인했다(Task 1 프로필 넷 모두 `Preferences`에 계정 정보가 있었음). 그동안 그 계정의 동기화가 켜져 있었을 수 있어서 시험 페이지 방문(`file:///…/input-test.html`)이 다른 기기의 Edge 기록에 남았거나 계정의 동기화 기기 목록에 시험 프로필이 보일 수 있다(여기서는 확인할 수 없음). 임시 프로필 폴더는 모두 지웠다. 앞으로는 `--inprivate --disable-sync`로만 띄운다.
 - 계획과 다르게 한 것: 시험 페이지 제목에 "시험 페이지"를 넣었다(앱 이름으로 창을 찾는 길을 확인하려고. "엣지"는 사용자의 Edge와 겹쳐 쓰지 않음). 시험 Edge는 `--inprivate --disable-sync`로 띄운다.
+
+### 최종 리뷰 고침 (2026-12-08)
+
+- 화면 질문 먼저: 매처에서 `parseScreenQuestion`을 `parsePress`보다 앞에 둠(볼륨·미디어·창 배치·화면 질문의 예전 순서는 그대로, 누르기가 그 뒤). `parsePress`는 물음표(`?`·`？`)로 끝나거나 어디·뭐·뭘·어떻게·왜가 동사 앞에 있으면 null, 소리·볼륨·음량·음소거도 null("크롬에서 소리 꺼줘"는 `main`처럼 규칙 없음 → AI).
+- 호출어 없는 말: `NEVER_WITHOUT_WAKE`(transcriptRoute.ts) 한 목록을 Orchestrator도 씀. aiOnNameMiss 길에서 AI 답이 규칙과 다른 종류·답·루틴이면 규칙의 못 찾음을 보이고, `runAi`는 호출어 없는 말이면 목록의 종류를 거절.
+- 한 번에 하나(Ruling 13): `tools/appControlLock.ts` `OneAtATime`. 자물쇠는 index.ts 의존성이 아니라 Orchestrator 호출 자리(`typeText`·`chatMessage`·`pressControl`의 run, `dictated()`)에 둠 — 의존성에 걸면 `dictated()`가 안에서 부르는 `typeText`가 자기 자신에게 막힌다. 누르기의 확인 카드 yes·고르기도 그때 자물쇠를 잡음. 받아쓴 말이 막히면 복사 카드.
+- 카카오톡 메인 창: `ChatDeps.findMain`·`running`을 `windows(p)`로 바꾸고 `chat.ts` `pickMain`이 고름. 카카오톡은 제목이 맞는 창이 하나일 때만(`oneMainWindow`), 앞으로 온 창을 도우미 `front`의 실제 클래스로 다시 `mainWindow`에 보이고, Ctrl+F 전 그 창 안 입력칸에 포커스가 있으면 멈춤(`notMainFocus`). 창 목록(get-windows)에는 클래스가 없고 카카오톡 메인 창 클래스는 재지 않아서(대화방과 같을 수 있음) 클래스는 요구하지 않음 → 로드맵 사용자 확인 ㉪·㉫. 메인 창을 트레이로 닫고 "카카오톡"이라는 방만 열려 있으며 그 방의 입력칸에 포커스가 없을 때는 여전히 막지 못함(남은 위험, 사용자 확인 ㉪).
+- 작은 것: 누르기의 `toggle`을 넘겨 바라던 상태가 아니면 "'셔플'을 눌렀는데 아직 꺼져 있어요"(한글 아닌 이름은 "을(를)"). 듣기 대상은 `tools/listenTargets.ts`로 그 듣기에서 잡은 것만(하루가 앞이면 처음 잡은 지 2분 안의 전 대상만, 잡기 실패는 없음), `typeInto`와 앱 이름 없는 `pressFor`가 같은 것을 씀. Discord 첫 찾기 칸 확인에도 `!isMessageBox`. DiscordPTB·DiscordCanary도 버튼 막기. 규칙이 못 맞춘 버튼을 AI가 고르면 확인 카드(미룬 ⑮). 실행 기록에 누르기의 진짜 결과(미룬 ⑭의 실행 기록 쪽, `history.jsonl` 쪽은 남음).
+- 검증: `npm test` 108 파일 2096 통과, `npm run typecheck`, `npx electron-vite build` 통과. 실제 평가·앱 실행은 하지 않음.
