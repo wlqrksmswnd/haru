@@ -76,7 +76,13 @@ export function createMarker(): Marker {
       hide()
       const id = shown
       const w = make()
-      w.setBounds({ x: Math.round(bounds.x), y: Math.round(bounds.y), width: Math.round(bounds.width), height: Math.round(bounds.height) })
+      const target = { x: Math.round(bounds.x), y: Math.round(bounds.y), width: Math.round(bounds.width), height: Math.round(bounds.height) }
+      w.setBounds(target)
+      // moving onto a monitor with another scale can come out scaled on Windows: set it once more
+      const got = w.getBounds()
+      if (got.x !== target.x || got.y !== target.y || got.width !== target.width || got.height !== target.height) {
+        w.setBounds(target)
+      }
       const html = markerHtml(at.x, at.y, label)
       w.loadURL('data:text/html;charset=utf-8,' + encodeURIComponent(html))
         .then(() => {

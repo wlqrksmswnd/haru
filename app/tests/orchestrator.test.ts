@@ -3154,6 +3154,23 @@ describe('screen questions (stage 3.5-6)', () => {
     expect(tools.capture).toHaveBeenCalledTimes(1)
   })
 
+  // final review: a short unrelated question within 2 minutes must not answer from a screenshot
+  test.each(['오늘 날씨 어때', '지금 몇 시야', '유튜브 틀어줘'])('%s within 2 minutes is no follow-up', async (said) => {
+    const { orch, tools, now } = screenSetup()
+    await orch.handleTranscript('이거 뭐야')
+    now.t = 10_000
+    await orch.handleTranscript(said)
+    expect(tools.capture).toHaveBeenCalledTimes(1)
+  })
+
+  test.each(['그럼 이건?', '저건?', '더 자세히', '왜 그래?', '그거 끄려면?'])('%s within 2 minutes is a follow-up', async (said) => {
+    const { orch, tools, now } = screenSetup()
+    await orch.handleTranscript('이거 뭐야')
+    now.t = 10_000
+    await orch.handleTranscript(said)
+    expect(tools.capture).toHaveBeenCalledTimes(2)
+  })
+
   test('a sentence over 20 characters is no follow-up', async () => {
     const { orch, tools, now } = screenSetup()
     await orch.handleTranscript('이거 뭐야')

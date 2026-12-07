@@ -13,7 +13,8 @@ const ASKING = /(뭐|무슨|뭔|왜|어떻게|설명)/
 const COMMAND = /(최대화|최소화|닫|꺼\s*줘|켜\s*줘|알려|맡아|옮겨|게임)/
 
 const WHERE = [
-  /\S\s*어디서\s*(?:켜|꺼|바꿔|바꾸|설정|찾|해|하|열|눌러)/,
+  // no 해·하: "회의 어디서 해" asks for a place in the world, not on the screen
+  /\S\s*어디서\s*(?:켜|꺼|바꿔|바꾸|설정|찾|열|눌러)/,
   /(?:버튼|메뉴|설정|옵션|모드|탭|스위치|아이콘)\s*(?:은|는|이|가)?\s*어디\s*(?:있|야|에)/,
   /어디\s*(?:를\s*)?눌러/,
   /^여기서\s*(?:뭐|뭘|어디)\s*(?:를\s*)?눌러/
@@ -29,6 +30,16 @@ export function parseScreenQuestion(text: string): { where: boolean } | null {
   if (WHERE.some((r) => r.test(t))) return { where: true }
   if (POINTING.test(t) && ASKING.test(t) && !COMMAND.test(t)) return { where: false }
   return null
+}
+
+/**
+ * A short sentence after a screen answer goes on about the screen only with a word that leans on
+ * it ("그럼 이건?", "더 자세히", "왜?", "그거 끄려면?"); "오늘 날씨 어때" or "유튜브 틀어줘" is new.
+ */
+export function isScreenFollowUp(text: string): boolean {
+  return /(그럼|그러면|그래서|이건|이거|이게|저건|저거|저게|그건|그거|그게|여기|거기|저기|어디|자세히|더\s|^더|다른|다음|^왜|뭐\s*눌러)/.test(
+    text.trim()
+  )
 }
 
 /** For a follow-up ("그럼 이건 어디서 꺼"): only whether it asks for a place. */

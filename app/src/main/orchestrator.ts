@@ -17,7 +17,7 @@ import { normalizePhrase, type LearnedMatch } from './learn/phrases'
 import { REPEAT_WINDOW_MS, shouldEscalate, type Recent, type RecentOutcome } from './ai/escalate'
 import { SONNET } from './ai/models'
 import { plainText } from './ai/plainText'
-import { isWhereQuestion } from './commands/screenParse'
+import { isScreenFollowUp, isWhereQuestion } from './commands/screenParse'
 import type { ScreenAsk } from './ai/screenAsk'
 import type { ScreenTools, Shot } from './screen/types'
 import { confirmStepLabel, isConfirmStep, macroKey, stepLabel, type Macro } from './learn/macros'
@@ -1508,6 +1508,7 @@ export class Orchestrator {
   private screenFollowUp(text: string, last: { at: number } | null): boolean {
     if (!last || this.now() - last.at > SCREEN_FOLLOW_MS) return false
     if (text.trim().length > SCREEN_FOLLOW_MAX_CHARS) return false
+    if (!isScreenFollowUp(text)) return false
     const l = this.deps.learning
     return !(l && (this.safely(() => l.match(text)) ?? []).length > 0)
   }
