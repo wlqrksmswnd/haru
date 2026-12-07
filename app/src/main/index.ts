@@ -63,6 +63,7 @@ import { typeInto, type TypingDeps } from './tools/typing'
 import { pressFor, type PressDeps } from './tools/uiControl'
 import { directSpeech, pickControl } from './ai/polish'
 import { openChatAndType, type ChatDeps } from './tools/chat'
+import { ListenTargets } from './tools/listenTargets'
 import type { ChatProfile } from './tools/appProfiles'
 import type { ListenTarget } from './tools/uiTypes'
 import { RoutineBook } from './routine/routines'
@@ -547,19 +548,22 @@ function start(): void {
   /** The last window in front that is not Haru's own: what "이 창" means. */
   let lastTarget: Target | null = null
   /** The window in front when listening started (F8 or the wake word): where "답장 …" is typed. */
-  let listenTarget: ListenTarget | null = null
+  // Counts only for the listen it was captured for (final review): see tools/listenTargets.ts
+  const listenTargets = new ListenTargets()
   const isHaruWindow = (t: ListenTarget): boolean => t.pid === process.pid || t.pid === host.pid()
-  /** Asked at once and not awaited: listening goes on while the helper answers. Haru's own window keeps the old one. */
+  /**
+   * Asked at once and not awaited: listening goes on while the helper answers. Haru's own window
+   * keeps the previous target only if it is under 2 minutes old; a failed answer leaves none.
+   */
   const captureListenTarget = (): void => {
+    const id = listenTargets.begin()
     host
       .request({ op: 'front' })
-      .then((r) => {
-        if (r.ok && r.front && !isHaruWindow(r.front)) listenTarget = r.front
-      })
-      .catch(() => {})
+      .then((r) => listenTargets.captured(id, r.ok && r.front ? r.front : null, isHaruWindow))
+      .catch(() => listenTargets.captured(id, null, isHaruWindow))
   }
   const typing: TypingDeps = {
-    target: () => listenTarget,
+    target: () => listenTargets.current(),
     front: async () => {
       const r = await host.request({ op: 'front' })
       return r.ok && r.front ? r.front : null
@@ -875,7 +879,11 @@ function start(): void {
   // Pressing a named button with UI Automation (stage 3.5-7)
   const pressing: PressDeps = {
     windowFor: async (name) => {
-      if (name === null) return listenTarget && !isHaruWindow(listenTarget) ? listenTarget : null
+      if (name === null) {
+        // the same target typing uses: only the one captured for this listen
+        const t = typing.target()
+        return t && !isHaruWindow(t) ? t : null
+      }
       const w = await desktop.windowFor(name)
       return w ? { hwnd: w.hwnd, pid: w.pid, exe: w.exe, title: w.title, className: '', elevated: false } : null
     },
