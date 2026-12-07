@@ -312,6 +312,12 @@ test('timers and reminders (stage 3.5-4)', () => {
   expect(matchIntent('서버 켜줘', now)).toEqual({ kind: 'startServer' })
   expect(matchIntent('2번', now)).toEqual({ kind: 'choose', index: 1 })
   expect(matchIntent('리액트 최신 버전 알려줘', now)).toBeNull()
+  // a clock time not followed by 에 is a question's time, not a reminder (final review)
+  expect(matchIntent('서울 3시 날씨 알려줘', now)?.kind).not.toBe('setReminder')
+  expect(matchIntent('오후 3시 일정 알려줘', now)?.kind).not.toBe('setReminder')
+  expect(matchIntent('3시 반에 알려줘', now)).toMatchObject({ kind: 'setReminder', at: at(15, 30) })
+  expect(matchIntent('7시 깨워줘', now)).toMatchObject({ kind: 'setReminder', at: at(7, 0, 8) })
+  expect(matchIntent('30분 뒤로 알람 맞춰줘', now)?.kind).toBe('setReminder')
 })
 
 test('watch (stage 3.5-4)', () => {
@@ -329,7 +335,15 @@ test('watch (stage 3.5-4)', () => {
 test('moving and deleting calendar events (stage 3.5-4)', () => {
   expect(matchIntent('치과 일정 4시로 옮겨줘')).toEqual({ kind: 'moveEvent', words: ['치과'], date: null, time: '16:00' })
   expect(matchIntent('치과 일정 지워줘')).toEqual({ kind: 'deleteEvent', words: ['치과'] })
-  expect(matchIntent('내일 치과 약속 취소해줘')).toEqual({ kind: 'deleteEvent', words: ['치과'] })
+  const now = new Date(2026, 11, 7, 10, 0)
+  // the day said is kept, so another day's event of that name is not picked (final review)
+  expect(matchIntent('내일 치과 약속 취소해줘', now)).toEqual({ kind: 'deleteEvent', words: ['치과'], on: '2026-12-08' })
+  expect(matchIntent('내일 회의 4시로 옮겨줘', now)).toEqual({ kind: 'moveEvent', words: ['회의'], date: null, time: '16:00', on: '2026-12-08' })
+  // "30분 뒤로 미뤄줘" is a shift, not a command for later (final review)
+  expect(matchIntent('회의 30분 뒤로 미뤄줘', now)).toEqual({ kind: 'moveEvent', words: ['회의'], date: null, time: null, shiftMinutes: 30 })
+  expect(matchIntent('치과 약속 한 시간 뒤로 미뤄줘', now)).toEqual({ kind: 'moveEvent', words: ['치과'], date: null, time: null, shiftMinutes: 60 })
+  expect(matchIntent('회의 1시간 앞으로 당겨줘', now)).toEqual({ kind: 'moveEvent', words: ['회의'], date: null, time: null, shiftMinutes: -60 })
+  expect(matchIntent('치과 약속 하루 미뤄줘', now)).toEqual({ kind: 'moveEvent', words: ['치과'], date: null, time: null, shiftMinutes: 1440 })
   // unchanged
   expect(matchIntent('취소')).toEqual({ kind: 'confirm', yes: false })
   expect(matchIntent('아니')).toEqual({ kind: 'confirm', yes: false })

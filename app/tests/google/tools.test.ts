@@ -268,6 +268,24 @@ describe('moving and deleting events (stage 3.5-4)', () => {
     expect(present(await setup('disconnected').tools.deleteEvent(['치과']))).toEqual({ kind: 'bubble', text: NOT_CONNECTED })
   })
 
+  it('a day said picks only the events of that day (final review)', async () => {
+    const nextWeek: CalEvent = { ...dentist, id: 'd2', start: new Date(2026, 11, 14, 15, 0), end: new Date(2026, 11, 14, 16, 0) }
+    const s = setup('connected', [nextWeek], false)
+    expect(present(await s.tools.deleteEvent(['치과'], '2026-12-08'))).toEqual({ kind: 'bubble', text: "12/8(화)에 '치과' 일정이 없어요" })
+    expect(s.calendar.remove).not.toHaveBeenCalled()
+    const both = setup('connected', [dentist, nextWeek])
+    const c = confirmOf(await both.tools.moveEvent(['치과'], null, '17:00', 0, '2026-12-14'))
+    expect(c.prompt).toMatchObject({ rows: [{ label: '', value: '치과 · 12/14(월) 15:00 → 12/14(월) 17:00' }] })
+  })
+
+  it('"응" on the which-event card picks nothing (final review)', async () => {
+    const nextWeek: CalEvent = { ...dentist, id: 'd2', start: new Date(2026, 11, 14, 15, 0), end: new Date(2026, 11, 14, 16, 0) }
+    const s = setup('connected', [dentist, nextWeek], false)
+    const c = confirmOf(await s.tools.deleteEvent(['치과']))
+    expect(await c.run()).toEqual({ kind: 'bubble', text: '몇 번인지 골라 주세요' })
+    expect(s.calendar.remove).not.toHaveBeenCalled()
+  })
+
   it('delete asks, then removes; with safe mode off it removes at once', async () => {
     const s = setup('connected', [dentist])
     const c = confirmOf(await s.tools.deleteEvent(['치과']))

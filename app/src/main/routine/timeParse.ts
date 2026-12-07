@@ -13,7 +13,8 @@ const NATIVE: Record<string, number> = {
   한: 1, 두: 2, 세: 3, 네: 4, 다섯: 5, 여섯: 6, 일곱: 7, 여덟: 8, 아홉: 9, 열: 10, 열한: 11, 열두: 12, 스무: 20, 서른: 30
 }
 const PIECE = `${N}\\s*(시간|분|초)(\\s*반)?`
-const DURATION = new RegExp(`((?:${PIECE}\\s*)+)(뒤|후|있다가)?\\s*(에)?`)
+// "30분 뒤로 미뤄줘" moves something; its 뒤 is not "after 30 minutes"
+const DURATION = new RegExp(`((?:${PIECE}\\s*)+)(뒤|후|있다가)?(?!로)\\s*(에)?`)
 const FILLER = new Set(['좀', '꼭', '다시', '그때', '나한테', '나에게', '저한테', '저에게', '에', '에는'])
 
 const num = (s: string): number | null => NATIVE[s] ?? parseKoreanNumber(s)
@@ -64,6 +65,9 @@ export function parseReminder(
   const timer = /(타이머|알람)/.test(t)
   const rel = takeDuration(t, timer)
   if (rel) return { at: now.getTime() + rel.ms, label: labelOf(rel.rest), inMs: rel.ms }
+  // a clock time is a reminder's when it ends in 에 ("3시에"), or with a wake-up/alarm word:
+  // "서울 3시 날씨 알려줘" asks about the weather at 3
+  if (!/(시|분|반|정각)\s*에(\s|$)/.test(t) && !/(깨워|알람|타이머)/.test(t)) return null
   const today = new Date(now.getFullYear(), now.getMonth(), now.getDate())
   const d = readDate(t, today)
   const tm = readTime(d.rest)
@@ -93,4 +97,12 @@ export function parseNotice(text: string): { label: string } | null {
 export function parseLaterCommand(text: string): boolean {
   const t = normalize(text)
   return !KEYWORD.test(t) && takeDuration(t, false) !== null
+}
+
+/** "1시간 반", "30분" alone → minutes; null when it is not only a duration. */
+export function readDurationMinutes(text: string): number | null {
+  const t = normalize(text)
+  if (!new RegExp(`^(?:${PIECE}\\s*)+$`).test(t)) return null
+  const ms = durationMs(t)
+  return ms === null || ms <= 0 ? null : Math.round(ms / 60_000)
 }

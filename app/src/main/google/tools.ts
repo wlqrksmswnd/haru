@@ -17,8 +17,9 @@ export type GoogleTools = {
   showSchedule(day: 'today' | 'tomorrow'): Promise<ToolOutcome>
   showMail(): Promise<ToolOutcome>
   /** "치과 일정 4시로 옮겨줘": date YYYY-MM-DD and time HH:MM, either may be null (kept). */
-  moveEvent(words: string[], date: string | null, time: string | null, shiftMinutes?: number): Promise<ToolOutcome>
-  deleteEvent(words: string[]): Promise<ToolOutcome>
+  /** on: only events on that day ("YYYY-MM-DD"), when the user said one. */
+  moveEvent(words: string[], date: string | null, time: string | null, shiftMinutes?: number, on?: string): Promise<ToolOutcome>
+  deleteEvent(words: string[], on?: string): Promise<ToolOutcome>
   /** Google Tasks, when the permission was granted. */
   addTask(title: string): Promise<ToolOutcome>
   showTasks(): Promise<ToolOutcome>
@@ -90,7 +91,7 @@ export function createGoogleTools(d: GoogleToolDeps): GoogleTools {
     return say(s === 'expired' ? EXPIRED : NOT_CONNECTED)
   }
   /** The events matching the words within EDIT_DAYS, or what to say instead. */
-  const findEvents = async (words: string[]): Promise<CalEvent[] | ToolOutcome> => {
+  const findEvents = async (words: string[], on?: string): Promise<CalEvent[] | ToolOutcome> => {
     const no = blocked()
     if (no) return no
     const n = d.now()
@@ -101,6 +102,11 @@ export function createGoogleTools(d: GoogleToolDeps): GoogleTools {
       events = matchEvents(await d.calendar.list(from, to), words)
     } catch {
       return say('일정을 읽지 못했어요')
+    }
+    if (on) {
+      const day = dayOf(on).toDateString()
+      events = events.filter((e) => e.start.toDateString() === day)
+      if (events.length === 0) return say(`${when(dayOf(on), true)}에 '${words.join(' ')}' 일정이 없어요`)
     }
     if (events.length === 0) return say(`'${words.join(' ')}' 일정을 못 찾았어요(${EDIT_DAYS}일 안)`)
     return events
@@ -125,7 +131,8 @@ export function createGoogleTools(d: GoogleToolDeps): GoogleTools {
           ],
           actions: [...list.map((_, i) => ({ id: pickId(i), label: `${i + 1}번` })), { id: 'no', label: '취소' }]
         },
-        run: runners[0],
+        // "응" names no event (like the candidate card)
+        run: async () => ({ kind: 'bubble', text: '몇 번인지 골라 주세요' }),
         choices: runners
       }
     })
@@ -231,8 +238,8 @@ export function createGoogleTools(d: GoogleToolDeps): GoogleTools {
       }
     },
 
-    async moveEvent(words, date, time, shiftMinutes = 0) {
-      const found = await findEvents(words)
+    async moveEvent(words, date, time, shiftMinutes = 0, on) {
+      const found = await findEvents(words, on)
       if (!Array.isArray(found)) return found
       return pickThen(found, '옮길', async (e) => {
         if (e.allDay && (time || shiftMinutes % 1440 !== 0)) return say('종일 일정은 날짜로만 옮길 수 있어요')
@@ -271,8 +278,8 @@ export function createGoogleTools(d: GoogleToolDeps): GoogleTools {
       })
     },
 
-    async deleteEvent(words) {
-      const found = await findEvents(words)
+    async deleteEvent(words, on) {
+      const found = await findEvents(words, on)
       if (!Array.isArray(found)) return found
       return pickThen(found, '지울', async (e) => {
         const prompt: Presentation = {

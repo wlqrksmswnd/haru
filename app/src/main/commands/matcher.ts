@@ -219,7 +219,7 @@ export function matchIntent(text: string, now: Date = new Date()): Intent | null
   const move = parseMoveEvent(t, now)
   if (move) return { kind: 'moveEvent', ...move }
   const del = parseDeleteEvent(t, now)
-  if (del) return { kind: 'deleteEvent', words: del.words }
+  if (del) return { kind: 'deleteEvent', ...del }
   const ev = parseAddEvent(t, now)
   if (ev) return 'event' in ev ? { kind: 'addEvent', event: ev.event } : null // null: the AI reads the date
   // Reminders after the calendar ("3시에 회의 잡아줘" is an event), before every command rule

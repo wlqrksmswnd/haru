@@ -92,9 +92,10 @@ export type Intent =
   | { kind: 'watch'; spec: WatchSpec }
   | { kind: 'showWatches' }
   /** "치과 일정 4시로 옮겨줘": title words; date YYYY-MM-DD and time HH:MM, null = kept. */
-  | { kind: 'moveEvent'; words: string[]; date: string | null; time: string | null; shiftMinutes?: number }
+  /** on: the day the event is on, when said ("내일 회의 …"), so another day's is not picked. */
+  | { kind: 'moveEvent'; words: string[]; date: string | null; time: string | null; shiftMinutes?: number; on?: string }
   /** "치과 일정 지워줘" */
-  | { kind: 'deleteEvent'; words: string[] }
+  | { kind: 'deleteEvent'; words: string[]; on?: string }
   /** "할 일에 우유 사기 추가해줘" (Google Tasks) */
   | { kind: 'addTask'; title: string }
   | { kind: 'showTasks' }
