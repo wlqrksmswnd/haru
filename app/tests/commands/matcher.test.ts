@@ -365,3 +365,21 @@ test('"…마다" the rules cannot read as a routine is no question now: the AI 
   expect(matchIntent('메일 온 거 있어?')).toEqual({ kind: 'showMail' })
   expect(matchIntent('오늘 일정 알려줘')).toEqual({ kind: 'showSchedule', day: 'today' })
 })
+
+test.each([
+  ['맡긴 일 어떻게 됐어', { kind: 'agentStatus' }],
+  ['맡긴 거 다 됐어?', { kind: 'agentStatus' }],
+  ['아까 맡긴 일 끝났어?', { kind: 'agentStatus' }],
+  ['맡긴 일 그만해줘', { kind: 'agentCancel' }],
+  ['맡긴 거 취소해', { kind: 'agentCancel' }],
+  ['맡긴 일은 멈춰 줘', { kind: 'agentCancel' }]
+])('agent status and cancel (stage 3.5-5): %s', (t, intent) => {
+  expect(matchIntent(t)).toEqual(intent)
+})
+
+test.each(['서버 어떻게 됐어', '타이머 취소해줘', '취소', '이 사진들 PDF 하나로 묶어줘', '다운로드 폴더 정리해줘'])(
+  'not agent commands: %s',
+  (t) => {
+    expect(String(matchIntent(t)?.kind)).not.toMatch(/^agent/)
+  }
+)

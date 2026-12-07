@@ -156,6 +156,9 @@ function valueOf(intent: ExecIntent): { slot: SlotKind; value: string | number }
     case 'watch':
     case 'showWatches':
     case 'stopWatch':
+    case 'delegate':
+    case 'agentStatus':
+    case 'agentCancel':
       return null
     case 'openFolder':
       return { slot: 'project', value: intent.name }

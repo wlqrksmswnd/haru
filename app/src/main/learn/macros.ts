@@ -19,7 +19,9 @@ export function isConfirmStep(i: ExecIntent): boolean {
     i.kind === 'moveEvent' ||
     i.kind === 'deleteEvent' ||
     i.kind === 'addTask' ||
-    (i.kind === 'docker' && i.op === 'stop')
+    (i.kind === 'docker' && i.op === 'stop') ||
+    // stage 3.5-5: a background agent run is not started unattended by a macro or routine
+    i.kind === 'delegate'
   )
 }
 /** What a confirm step does, for "확인이 필요한 명령(…)은 묶을 수 없어요". */
@@ -29,6 +31,7 @@ export function confirmStepLabel(i: ExecIntent): string {
   if (i.kind === 'moveEvent') return '일정 옮기기'
   if (i.kind === 'deleteEvent') return '일정 지우기'
   if (i.kind === 'addTask') return '할 일 넣기'
+  if (i.kind === 'delegate') return '맡기는 일'
   return '일정 저장'
 }
 /** Words after the name that only say "do it": "집중 모드 켜줘", "집중 모드를 시작해". */
@@ -114,6 +117,12 @@ export function stepLabel(i: ExecIntent): string {
       return '지켜보는 것 보기'
     case 'stopWatch':
       return '지켜보기 그만'
+    case 'delegate':
+      return '맡기기'
+    case 'agentStatus':
+      return '맡긴 일 보기'
+    case 'agentCancel':
+      return '맡긴 일 그만'
     case 'docker':
       return i.op === 'list' ? '컨테이너 보기' : `${i.name} 컨테이너 ${i.op === 'start' ? '켜기' : '끄기'}`
     case 'media':

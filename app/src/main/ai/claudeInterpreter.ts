@@ -140,6 +140,25 @@ export function buildTools(
       tool('showMail', 'Gmail 기본 탭의 안 읽은 메일을 보여 준다.', {}, [])
     )
   }
+  // Stage 3.5-5: open tasks have no fixed words, so this is a base tool (not strict: the strict
+  // limits are taken by the base and bundle tools; toIntent checks the input).
+  tools.push({
+    name: 'delegate',
+    description:
+      '하루의 다른 도구로 한 번에 안 되는 여러 단계 일(파일 만들기·묶기·정리, 여러 웹 페이지를 찾아 비교·요약)만 뒤에서 맡긴다. 바로 답할 질문은 웹 검색으로 답하고, 앱·창·파일 찾기·폴더 열기는 그 도구를 쓴다.',
+    input_schema: {
+      type: 'object',
+      properties: {
+        task: { type: 'string', description: '할 일 한 문장(사용자 말에 가깝게, 한국어)' },
+        folders: {
+          type: 'array',
+          items: { type: 'string' },
+          description: '사용자가 짚은 폴더 이름 그대로(예: 다운로드, 바탕 화면, D 드라이브, 하루시험)'
+        }
+      },
+      required: ['task']
+    }
+  })
   // After the base tools: without bundles the prefix is the same as before
   tools.push(...bundleTools(bundles))
   tools.push(
@@ -165,7 +184,8 @@ export function systemPrompt(): string {
     '9) 메시지 앞에 "(사용자가 기억해 달라고 한 것)"이 있으면 그 내용과 맞게 고른다(예: 별명, 어떤 프로젝트를 말하는지).',
     '10) "하루"는 네 이름이지만, 목록에 같은 소리의 프로젝트·앱(예: Haru)이 있으면 "하루 열어줘"·"하루 서버 켜줘"의 하루는 그 이름이다. 영어 이름을 한글로 읽은 말(예: 패스믹스 → Path Mix)도 같은 이름으로 본다.',
     '11) 창·앱 끄기·볼륨·미디어·사이트·도커·파일·알림·지켜보기·루틴·일정 고치기·할 일 도구는 말과 관련 있을 때만 주어진다. 그 도구의 app·name에는 사용자가 말한 이름을 그대로 넣는다.',
-    '12) 알림·루틴의 시각은 메시지 첫 줄의 지금 시각을 기준으로 한다. "10분 뒤에 서버 켜줘"처럼 나중에 명령을 하라는 말은 하루가 못 하니 모르겠음으로 답한다.'
+    '12) 알림·루틴의 시각은 메시지 첫 줄의 지금 시각을 기준으로 한다. "10분 뒤에 서버 켜줘"처럼 나중에 명령을 하라는 말은 하루가 못 하니 모르겠음으로 답한다.',
+    '13) 파일을 만들거나 묶기·정리하기, 여러 곳을 찾아 비교하기처럼 여러 단계가 필요한 일은 delegate로 맡긴다. 한 번에 답할 질문이나 다른 도구로 되는 일에는 쓰지 않는다.'
   ].join('\n')
 }
 
@@ -220,6 +240,15 @@ function toIntent(block: Anthropic.Messages.ToolUseBlock, ctx: AiContext): AiRes
       return { kind: 'intent', intent: { kind: 'showSchedule', day: input.day } }
     case 'showMail':
       return ctx.google ? { kind: 'intent', intent: { kind: 'showMail' } } : unknown
+    case 'delegate': {
+      const task = typeof input.task === 'string' ? input.task.trim().slice(0, 500) : ''
+      if (task === '') return unknown
+      const folders = (Array.isArray(input.folders) ? input.folders : [])
+        .filter((f): f is string => typeof f === 'string' && f.trim() !== '')
+        .map((f) => f.trim().slice(0, 100))
+        .slice(0, 5)
+      return { kind: 'intent', intent: { kind: 'delegate', task, folders } }
+    }
     default: {
       if (!(PROJECT_TOOLS as readonly string[]).includes(block.name)) return unknown
       const kind = block.name as ProjectTool

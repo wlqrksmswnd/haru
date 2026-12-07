@@ -27,3 +27,9 @@ test('isActionId accepts google:<n> for Google notices', () => {
   expect(isActionId('google:1234567')).toBe(false)
   expect(isActionId('google:x')).toBe(false)
 })
+
+test('isActionId accepts agent:<n> (stage 3.5-5)', () => {
+  expect(isActionId('agent:12')).toBe(true)
+  expect(isActionId('agent:x')).toBe(false)
+  expect(isActionId('agent:1234567')).toBe(false)
+})

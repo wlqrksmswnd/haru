@@ -23,6 +23,10 @@ const CANCEL_TIMER = /^(?:(\S+?)\s*번\s*)?(타이머|알림|알람|리마인더
 /** "지켜보는 거 보여줘", "그만 지켜봐", "2번 지켜보기 그만" (stage 3.5-4). */
 const SHOW_WATCHES = /^(지금\s*)?지켜\s*보는\s*(거|것|게)\s*(뭐|있|보여|확인|알려)/
 const STOP_WATCH = /^(?:(\S+?)\s*번\s*)?(?:(?:그만|이제)\s*지켜\s*봐|지켜\s*보(?:기|는\s*거)?\s*(?:을|를)?\s*(?:그만|멈춰|취소|꺼))/
+/** "맡긴 일 어떻게 됐어?", "맡긴 거 그만해줘" (stage 3.5-5). */
+const AGENT_JOB = /^(?:아까\s*)?맡긴\s*(?:일|거|것|게)\s*(?:은|는|이|가|을|를)?\s*/
+const AGENT_STATUS = /^(?:어떻게\s*(?:됐|되)|다\s*(?:됐|했|끝났)|끝났|뭐\s*하|진행|어디까지|얼마나)/
+const AGENT_CANCEL = /^(?:그만|취소|멈춰|중단|꺼)/
 /** "루틴 보여줘", "1번 루틴 지워줘" (stage 3.5-4). */
 const SHOW_ROUTINES = /^루틴\s*(목록)?\s*(뭐|있|보여|확인|알려)/
 const FORGET_ROUTINE = /^(\S+?)\s*번\s*루틴\s*(을|를)?\s*(지워|삭제|없애|취소|그만)/
@@ -191,6 +195,13 @@ export function matchIntent(text: string, now: Date = new Date()): Intent | null
   if (cancelTimer) {
     const n = cancelTimer[1] ? parseKoreanNumber(cancelTimer[1]) : null
     return { kind: 'cancelTimer', index: n !== null && n > 0 ? n : null }
+  }
+
+  const agentJob = t.match(AGENT_JOB)
+  if (agentJob) {
+    const rest = t.slice(agentJob[0].length)
+    if (AGENT_STATUS.test(rest)) return { kind: 'agentStatus' }
+    if (AGENT_CANCEL.test(rest)) return { kind: 'agentCancel' }
   }
 
   if (SHOW_WATCHES.test(t)) return { kind: 'showWatches' }

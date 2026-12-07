@@ -105,6 +105,12 @@ export type Intent =
   | { kind: 'defineRoutine'; days: number[]; time: string; steps: string[] }
   | { kind: 'showRoutines' }
   | { kind: 'forgetRoutine'; index: number }
+  /** "이 사진들 PDF 하나로 묶어줘" (stage 3.5-5): an open task for the background agent (only the AI picks it). */
+  | { kind: 'delegate'; task: string; folders: string[] }
+  /** "맡긴 일 어떻게 됐어?" */
+  | { kind: 'agentStatus' }
+  /** "맡긴 일 그만해줘" */
+  | { kind: 'agentCancel' }
 export type CardRow = { label: string; value: string }
 /**
  * Card buttons: yes/no, `pick:<i>` for the i-th (0-based) choice, and on an AI answer card
@@ -126,6 +132,8 @@ export type ActionId =
   | `google:${number}`
   /** A watch notice (a finished download): what it reveals is kept in watch/watchers.ts. */
   | `watch:${number}`
+  /** A delegated task's result card: open, folder or "모두 해줘", kept in agent/agentService.ts. */
+  | `agent:${number}`
 export const pickId = (i: number): ActionId => `pick:${i}`
 export function isActionId(v: unknown): v is ActionId {
   return (
@@ -134,7 +142,7 @@ export function isActionId(v: unknown): v is ActionId {
     v === 'copy' ||
     v === 'showClaude' ||
     v === 'forget' ||
-    (typeof v === 'string' && (/^pick:\d{1,2}$/.test(v) || /^open:\d$/.test(v) || /^reveal:\d$/.test(v) || /^google:\d{1,6}$/.test(v) || /^watch:\d{1,6}$/.test(v)))
+    (typeof v === 'string' && (/^pick:\d{1,2}$/.test(v) || /^open:\d$/.test(v) || /^reveal:\d$/.test(v) || /^google:\d{1,6}$/.test(v) || /^watch:\d{1,6}$/.test(v) || /^agent:\d{1,6}$/.test(v)))
   )
 }
 export type Presentation =

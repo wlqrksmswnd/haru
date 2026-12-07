@@ -31,6 +31,7 @@ import type { Routine, RoutineBook } from './routine/routines'
 import { routineLabel } from './routine/routineParse'
 import { parseNotice } from './routine/timeParse'
 import type { Target, Watchers } from './watch/watchers'
+import type { AgentTools } from './agent/agentService'
 
 export type HaruState = 'idle' | 'listening' | 'working'
 export type AliasKind = 'app' | 'project'
@@ -123,7 +124,9 @@ export type Deps = {
   tasksRunning?: () => boolean
   /** Whether the Claude Code notices are on. */
   claudeNotifyOn?: () => boolean
-  present: (p: Presentation) => void
+  /** The background agent (stage 3.5-5); without it those sentences say they can't. */
+  agent?: AgentTools
+  present:(p: Presentation) => void
   setState: (s: HaruState) => void
   now?: () => number
   /** Timer for deferred notices; setTimeout by default. */
@@ -267,6 +270,7 @@ const MISSED_MAX_MS = 24 * 3_600_000
 /** Shown this much late (Haru was off or asleep), a reminder is "missed". */
 const LATE_MS = 60_000
 const NO_WATCH = '지켜보기를 쓸 수 없어요'
+const NO_AGENT = '맡기는 일을 쓸 수 없어요'
 const NOT_CONNECTED = "Google에 연결되지 않았어요. 트레이에서 'Google 연결'을 눌러 주세요"
 /** Commands that do not run on a project. */
 const NO_PROJECT = new Set<string>([
@@ -296,7 +300,10 @@ const NO_PROJECT = new Set<string>([
   'laterCommand',
   'watch',
   'showWatches',
-  'stopWatch'
+  'stopWatch',
+  'delegate',
+  'agentStatus',
+  'agentCancel'
 ])
 /** Google commands carry a title and a date: no one-slot phrase template fits them, and the
  * history keeps no sentence for them. */
@@ -326,7 +333,11 @@ const NOT_LEARNED = new Set<string>([
   // a watched text may say what is awaited
   'watch',
   'showWatches',
-  'stopWatch'
+  'stopWatch',
+  // the task may name files, people or what is bought: kept out like a question
+  'delegate',
+  'agentStatus',
+  'agentCancel'
 ])
 
 /** A miss of these says what was looked for: other commands as candidates would only hide it. */
@@ -639,6 +650,7 @@ export class Orchestrator {
     if (id.startsWith('open:')) return this.openSource(Number(id.slice(5)))
     if (id.startsWith('google:')) return this.googleAction(Number(id.slice(7)))
     if (id.startsWith('watch:')) return void this.safely(() => this.deps.watchers?.act(Number(id.slice(6))))
+    if (id.startsWith('agent:')) return this.agentAction(Number(id.slice(6)))
     if (id === 'forget') return this.forgetLast('hotkey')
     if (id.startsWith('reveal:')) return this.revealPick(Number(id.slice(7)))
     if (id.startsWith('pick:')) await this.choose(Number(id.slice(5)))
@@ -650,6 +662,16 @@ export class Orchestrator {
     if (!g) return this.notify(bubble(NOT_CONNECTED))
     await this.guarded(async () => {
       const o = await g.action(n)
+      if (o) this.show(o)
+    })
+  }
+
+  /** A delegated task's result card button: open, folder, or the "모두 해줘" confirm card. */
+  private async agentAction(n: number): Promise<void> {
+    const a = this.deps.agent
+    if (!a) return
+    await this.guarded(async () => {
+      const o = await a.act(n)
       if (o) this.show(o)
     })
   }
@@ -1716,6 +1738,12 @@ export class Orchestrator {
       case 'showWatches':
       case 'stopWatch':
         return this.watch(intent)
+      case 'delegate':
+        return d.agent ? d.agent.delegate(intent.task, intent.folders) : { present: bubble(NO_AGENT) }
+      case 'agentStatus':
+        return d.agent ? d.agent.status() : { present: bubble(NO_AGENT) }
+      case 'agentCancel':
+        return d.agent ? d.agent.cancel() : { present: bubble(NO_AGENT) }
       case 'openSite':
         if (!isWebUrl(intent.url)) return { present: bubble('열 수 없는 주소예요') }
         d.openUrl(intent.url)

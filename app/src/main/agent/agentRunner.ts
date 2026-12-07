@@ -258,14 +258,20 @@ export class AgentRunner {
     if (!claude) return 'none'
     job.resumes += 1
     job.startedAt = this.opts.now()
-    const allowed = job.lastSkipped.filter((s) => approvedKeys.includes(s.key)).map((s) => s.detail)
+    // only calls the last run was refused: a key from anywhere else allows nothing
+    const allowed = job.lastSkipped.filter((s) => approvedKeys.includes(s.key))
     const prompt = [
       '사용자가 하루의 결과 카드에서 다음 일을 허락했어요:',
-      ...allowed.map((d) => `- ${d}`),
+      ...allowed.map((s) => `- ${s.detail}`),
       '그 일만 정확히 같은 명령으로 마저 하고, 끝나면 3줄 이내 한국어로 요약하세요.'
     ].join('\n')
-    this.launch(claude, prompt, approvedKeys)
+    this.launch(claude, prompt, allowed.map((s) => s.key))
     return 'started'
+  }
+
+  /** The session the last run belonged to ("모두 해줘" on an older card must not resume this one). */
+  sessionId(): string | undefined {
+    return this.job?.sessionId
   }
 
   status(): { task: string; startedAt: Date; doing: string } | null {

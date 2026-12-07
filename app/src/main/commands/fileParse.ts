@@ -81,6 +81,12 @@ export function parseOpenFolder(t: string): { folder: KnownFolder | null; name: 
   return m[2] && !known ? { folder: null, name } : null
 }
 
+/** "바탕 화면 폴더" → 'desktop' (stage 3.5-5, the folders a delegated task names). */
+export function knownFolderOf(name: string): KnownFolder | null {
+  const key = name.replace(/\s+/g, '').replace(/폴더$/, '')
+  return KNOWN.find((k) => k.names.includes(key))?.folder ?? null
+}
+
 export function isRecentFiles(t: string): boolean {
   return /최근(?:에)?\s*(?:(?:연|열었던|열어본|쓴|본|작업한|받은|저장한)\s*)?(?:파일|문서)/.test(t)
 }
