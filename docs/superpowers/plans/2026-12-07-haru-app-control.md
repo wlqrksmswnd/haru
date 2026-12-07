@@ -231,3 +231,22 @@ it('log에 이름·메시지가 없다', …)
 ## 기록
 
 (구현하면서 채운다: Task 1의 입력 방식 결정과 IME 결과, 앱별 UIA 이름, 평가 점수, 개발 앱 확인 결과, 계획과 다르게 한 것.)
+
+### Task 1 PC 시험 (2026-12-07, Claude가 띄운 시험 창만)
+
+시험 창은 `app/scripts/input-test-window.ps1`(WinForms, 글을 파일에 씀)과 `msedge --user-data-dir=<임시> --app=file:///…/input-test.html`(값을 `document.title`에 비춤) 두 개다. 도우미는 실제 `realHostSpawner`로 띄웠다. 시험 창의 IME는 `ImmGetDefaultIMEWnd` + `WM_IME_CONTROL`로 한글 상태로 맞췄고(프로그램으로 바꿀 수 있었다), 조합 중 상태는 그 창이 앞에 있을 때 `SendInput`으로 `R`·`K` 키를 보내 "가"를 조합 중으로 만들어 흉내 냈다.
+
+- **입력 방식은 가(`SendInput` 유니코드)로 정함.** 조합이 없을 때는 "좋아, 7시에 봐 — Hello 123"이 두 창 모두에서 한글 상태·영어 상태 둘 다 정확히 들어갔다. Enter는 한 번도 눌리지 않았다(WinForms 로그 ENTER 없음, 페이지 `enter=0`).
+- **조합 중이던 글자는 섞였다**: "가"를 조합하던 중에 넣으면 "|좋아 Hi가"처럼 조합하던 글자가 넣은 글 **뒤로** 갔다. 계획의 `ImmGetContext`/`ImmNotifyIME`는 다른 프로세스 창에서 `ImmGetContext`가 0을 돌려줘서 쓸 수 없었다. 그래서 `TypeText`는 넣기 전에 대상 창의 IME가 열려 있고 한글(native) 상태일 때만, `WM_IME_CONTROL`로 IME를 닫았다가 30ms 뒤에 다시 연다(열림을 확인하고, 안 열렸으면 최대 5번 다시 시도). 이렇게 하면 조합하던 글자가 제자리에서 확정되고 한글 상태도 그대로 남는다. 이 처리를 넣은 뒤 WinForms 3번, Edge 2번 모두 "가|…" 순서가 정확했고, 넣은 뒤에 `R`·`K`를 다시 보내도 "가"가 되었다(한글 상태 유지). 영어 상태에서는 아무것도 하지 않고 영어 상태로 남는다. 넣기 한 번에 약 70ms가 더 든다.
+  - 버린 방법 둘: ① 변환 모드를 영어로 바꿨다가 되돌리기. 조합은 확정되지만 그 뒤로 IME가 상태를 틀리게 알려 주고(conv 0인데 한글 조합) 다음 확정이 빠졌다. ② 닫고 바로 열기(사이 대기 없음). IME가 닫힌 채(영어)로 남았다.
+  - 클립보드 방식(나)은 쓰지 않았다.
+- **`not front`**: 다른 시험 창이 앞에 있을 때 `typeText`와 `chord enter`가 모두 `not front`로 거절되고 아무것도 들어가지 않았다.
+- **`focusInfo`**: TextBox·`<input>`은 `edit`, 비밀번호 칸(WinForms `UseSystemPasswordChar`, `<input type=password>`)은 `password`, 버튼은 `other`였다. `topHwnd`는 창 hwnd와 같았다. Chromium 칸의 `className`은 빈 값이다.
+- **`uiaList`·`uiaPress`**: Edge 페이지의 `<button aria-pressed>`는 `ToggleButton`과 `toggle`, `<button>`은 `Button`으로 나왔다. 이 Edge는 **첫 요청부터** 트리를 다 줬다(첫 `focusInfo` 106ms, 그 뒤 8ms, `uiaList` 35~74ms). 두 번째 요청을 기다릴 필요는 없었다. `uiaPress on`은 셔플을 켰고, 이미 켜져 있으면 누르지 않았다. `off`는 껐고, `press`는 "다음"을 눌렀다. 마우스 좌표는 전후가 같았다(1157,590). 없는 id는 `gone`.
+  - **주의: 누르면 대상 창이 앞으로 온다.** Edge(Chromium)에서 Invoke·Toggle을 하면 그 버튼에 포커스가 가고 Edge 창이 앞 창이 됐다. WinForms 버튼 Invoke도 그 창이 앞으로 왔고, 이때 `GetForegroundWindow`는 버튼의 자식 hwnd였다. 마우스는 안 움직이지만 포커스는 옮겨지므로, 스펙 3.4의 "포커스는 움직이지 않는다"는 지켜지지 않는다. Task 4에서 누른 뒤 원래 앞 창을 `show front`로 되돌릴지 정한다.
+  - WinForms 창은 제목 표시줄 버튼이 두 번 나와서 `uiaList`가 id로 중복을 뺀다.
+  - 시험 Edge(새 프로필)에는 Edge의 개인정보 안내 말풍선(링크·"확인" 버튼 등)도 목록에 섞여 나왔다. 누르지 않았다.
+- **`uiaDump`**: `npm run uia:dump -- --hwnd <시험 창>`이 ControlType·Name·ClassName 들여쓰기 트리를 찍었다(`--exe`가 맞는 창이 없으면 "No window found."). `--exe`는 프로세스마다 메인 창 하나만 찍어서, 카카오톡 채팅 창처럼 두 번째 창은 `--front`(5초 뒤 앞 창)로 찍는다. 스크립트는 Node 24의 `--experimental-transform-types`로 돈다.
+- **`elevated`**: 관리자 권한 창이 없어서 시험하지 못했다. 시험 창은 모두 `elevated:false`. 하루가 관리자가 아닐 때 `typeText`·`chord`는 대상이 관리자 권한이면 `elevated`로 거절한다(두 번째 겹).
+- **사용자 앱 이름 뽑기(Step 6)는 하지 않았다**(컨트롤러 결정). 카카오톡·Discord·Spotify의 UIA 이름은 사용자 확인으로 남고, Task 5는 기본값으로 간다.
+- 계획과 다르게 한 것: `uiaPress`의 요소 id는 요청 줄에서 `element`로 보낸다(`id`는 요청 번호와 겹친다). TS 타입은 계획대로 `id`다.

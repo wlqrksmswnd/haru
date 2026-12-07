@@ -1,0 +1,60 @@
+<!doctype html>
+<!--
+  Test page for stage 3.5-7 (typing and pressing buttons in apps). Open it only in an Edge with
+  its own profile:  msedge --user-data-dir=<new temp dir> --no-first-run --app=file:///.../input-test.html
+  The title mirrors the state so the helper's `front` can read it:
+    HARU-TEST-PAGE|<focused>|<text box value>|shuffle=<on|off>|next=<clicks>|send=<clicks>|enter=<n>
+  Ctrl+F focuses the text box, Ctrl+K the password box, Esc the shuffle button (the chord keys).
+-->
+<html lang="ko">
+  <head>
+    <meta charset="utf-8" />
+    <title>HARU-TEST-PAGE</title>
+    <style>
+      body { font: 16px sans-serif; margin: 16px; }
+      input, button { display: block; margin: 8px 0; font: inherit; }
+      input { width: 420px; }
+    </style>
+  </head>
+  <body>
+    <input id="message" aria-label="메시지" autocomplete="off" />
+    <input id="password" type="password" aria-label="비밀번호" autocomplete="off" />
+    <button id="shuffle" aria-pressed="false">셔플</button>
+    <button id="next">다음</button>
+    <button id="send">보내기</button>
+    <script>
+      const $ = (id) => document.getElementById(id)
+      const state = { next: 0, send: 0, enter: 0 }
+      const show = () => {
+        const focused = document.activeElement && document.activeElement.id ? document.activeElement.id : 'none'
+        document.title = [
+          'HARU-TEST-PAGE',
+          focused,
+          $('message').value,
+          'shuffle=' + ($('shuffle').getAttribute('aria-pressed') === 'true' ? 'on' : 'off'),
+          'next=' + state.next,
+          'send=' + state.send,
+          'enter=' + state.enter
+        ].join('|')
+      }
+      $('message').addEventListener('input', show)
+      $('shuffle').addEventListener('click', () => {
+        const on = $('shuffle').getAttribute('aria-pressed') === 'true'
+        $('shuffle').setAttribute('aria-pressed', on ? 'false' : 'true')
+        show()
+      })
+      $('next').addEventListener('click', () => { state.next++; show() })
+      $('send').addEventListener('click', () => { state.send++; show() })
+      document.addEventListener('focusin', show)
+      document.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter') { state.enter++; e.preventDefault() }
+        else if (e.ctrlKey && e.key.toLowerCase() === 'f') { $('message').focus(); e.preventDefault() }
+        else if (e.ctrlKey && e.key.toLowerCase() === 'k') { $('password').focus(); e.preventDefault() }
+        else if (e.key === 'Escape') { $('shuffle').focus(); e.preventDefault() }
+        show()
+      })
+      $('message').focus()
+      show()
+    </script>
+  </body>
+</html>

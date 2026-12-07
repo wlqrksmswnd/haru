@@ -1,4 +1,5 @@
 import type { HostRows } from './fileSearch'
+import type { FocusInfo, ListenTarget, UiControl } from './uiTypes'
 import { spawn } from 'node:child_process'
 import readline from 'node:readline'
 
@@ -22,10 +23,50 @@ export type HostRequest =
   | { op: 'lnkTarget'; path: string }
   /** Windows Search SQL, built by tools/fileSearch.ts searchSql */
   | { op: 'search'; sql: string }
+  /** Stage 3.5-7. The foreground window (reply `front`). */
+  | { op: 'front' }
+  /** The focused element (reply `focus`). */
+  | { op: 'focusInfo'; hwnd: number }
+  /**
+   * Types the text as Unicode key input, never Enter. Errors: newline (checked here too),
+   * not front (another window is in front, also checked between chunks), elevated, gone.
+   */
+  | { op: 'typeText'; hwnd: number; text: string }
+  /** One of four fixed keys, only into the front window (errors: not front, elevated, gone). */
+  | { op: 'chord'; hwnd: number; keys: 'ctrl+f' | 'ctrl+k' | 'escape' | 'enter' }
+  /** Buttons, menu items, checks, toggles, tabs, list items and links by name (reply `controls`). */
+  | { op: 'uiaList'; hwnd: number }
+  /** Presses a control from uiaList without the mouse (reply `toggle`; errors: gone, no pattern). */
+  | { op: 'uiaPress'; hwnd: number; id: string; action: 'press' | 'on' | 'off' }
+  /**
+   * ControlType, Name and ClassName as an indented tree, for app profiles (reply `dump`). Can take
+   * up to 20 s: only for scripts/uia-dump.ts, whose DesktopHost waits 30 s.
+   */
+  | { op: 'uiaDump'; hwnd: number; depth: number }
 
 export type HostReply =
-  | { ok: true; level?: number; muted?: boolean; target?: string; rows?: HostRows; exists?: boolean; text?: string }
+  | {
+      ok: true
+      level?: number
+      muted?: boolean
+      /** lnkTarget's path */
+      target?: string
+      rows?: HostRows
+      exists?: boolean
+      text?: string
+      front?: ListenTarget
+      focus?: FocusInfo
+      controls?: UiControl[]
+      toggle?: 'on' | 'off'
+      dump?: string
+    }
   | { ok: false; error: string }
+
+/** The line written to the helper. uiaPress's element id goes as `element`: `id` is the request's. */
+const wireLine = (id: number, r: HostRequest): string =>
+  JSON.stringify(
+    r.op === 'uiaPress' ? { id, op: r.op, hwnd: r.hwnd, element: r.id, action: r.action } : { id, ...r }
+  )
 
 /** A child with stdin: the dev-server Spawner has none (it only reads output). */
 export type HostChild = {
@@ -116,6 +157,8 @@ export class DesktopHost {
 
   request(r: HostRequest): Promise<HostReply> {
     if (this.disposed) return Promise.resolve({ ok: false, error: 'disposed' })
+    // A line break in a chat app is Enter = send. The helper refuses it too (two layers).
+    if (r.op === 'typeText' && /[\r\n]/.test(r.text)) return Promise.resolve({ ok: false, error: 'newline' })
     this.start()
     const child = this.child
     if (!child) return Promise.resolve({ ok: false, error: 'exited' }) // died while starting
@@ -131,7 +174,7 @@ export class DesktopHost {
         }
       }, this.timeoutMs)
       this.waiting.set(id, { resolve, timer, child })
-      child.write(JSON.stringify({ id, ...r }))
+      child.write(wireLine(id, r))
     })
   }
 

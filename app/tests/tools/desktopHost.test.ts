@@ -138,6 +138,69 @@ describe('DesktopHost', () => {
     expect(HOST_SCRIPT).toContain('TryCreateFromUserProfileLanguages')
   })
 
+  it('passes front/focusInfo/uiaList replies through', async () => {
+    const f = fakeSpawner()
+    const host = new DesktopHost(f.spawn, { scriptPath: 'h.ps1' })
+    const a = host.request({ op: 'front' })
+    const b = host.request({ op: 'focusInfo', hwnd: 9 })
+    const c = host.request({ op: 'uiaList', hwnd: 9 })
+    const d = host.request({ op: 'typeText', hwnd: 9, text: '좋아, 7시에 봐' })
+    const e = host.request({ op: 'chord', hwnd: 9, keys: 'ctrl+k' })
+    const g = host.request({ op: 'uiaPress', hwnd: 9, id: '42.1.7', action: 'on' })
+    const h = host.request({ op: 'uiaDump', hwnd: 9, depth: 12 })
+    expect(f.children[0].written).toEqual([
+      '{"id":1,"op":"front"}',
+      '{"id":2,"op":"focusInfo","hwnd":9}',
+      '{"id":3,"op":"uiaList","hwnd":9}',
+      '{"id":4,"op":"typeText","hwnd":9,"text":"좋아, 7시에 봐"}',
+      '{"id":5,"op":"chord","hwnd":9,"keys":"ctrl+k"}',
+      // the element id goes as "element": "id" is the request's own
+      '{"id":6,"op":"uiaPress","hwnd":9,"element":"42.1.7","action":"on"}',
+      '{"id":7,"op":"uiaDump","hwnd":9,"depth":12}'
+    ])
+    const front = { hwnd: 9, pid: 300, exe: 'KakaoTalk.exe', title: '민수', className: 'EVA_Window', elevated: false }
+    const focus = { kind: 'edit', name: '메시지 입력', className: 'RICHEDIT50W', topHwnd: 9 }
+    const controls = [{ id: '42.1.7', name: 'Shuffle', type: 'ToggleButton', toggle: 'off' }]
+    f.children[0].emit(JSON.stringify({ id: 1, ok: true, front }))
+    f.children[0].emit(JSON.stringify({ id: 2, ok: true, focus }))
+    f.children[0].emit(JSON.stringify({ id: 3, ok: true, controls }))
+    f.children[0].emit(JSON.stringify({ id: 4, ok: false, error: 'not front' }))
+    f.children[0].emit(JSON.stringify({ id: 5, ok: true }))
+    f.children[0].emit(JSON.stringify({ id: 6, ok: true, toggle: 'on' }))
+    f.children[0].emit(JSON.stringify({ id: 7, ok: true, dump: 'Window "x" (Chrome_WidgetWin_1)' }))
+    await expect(a).resolves.toEqual({ ok: true, front })
+    await expect(b).resolves.toEqual({ ok: true, focus })
+    await expect(c).resolves.toEqual({ ok: true, controls })
+    await expect(d).resolves.toEqual({ ok: false, error: 'not front' })
+    await expect(e).resolves.toEqual({ ok: true })
+    await expect(g).resolves.toEqual({ ok: true, toggle: 'on' })
+    await expect(h).resolves.toEqual({ ok: true, dump: 'Window "x" (Chrome_WidgetWin_1)' })
+  })
+
+  // Review focus 2: the first of two layers that keep a line break (= Enter = send) out.
+  it('refuses typeText with a line break without starting or writing to the helper', async () => {
+    const f = fakeSpawner()
+    const host = new DesktopHost(f.spawn, { scriptPath: 'h.ps1' })
+    await expect(host.request({ op: 'typeText', hwnd: 9, text: '좋아\n7시에 봐' })).resolves.toEqual({
+      ok: false,
+      error: 'newline'
+    })
+    await expect(host.request({ op: 'typeText', hwnd: 9, text: '좋아\r' })).resolves.toEqual({
+      ok: false,
+      error: 'newline'
+    })
+    expect(f.spawned).toHaveLength(0)
+  })
+
+  it('the helper has the new ops and its own newline and front checks', () => {
+    for (const op of ['front', 'focusInfo', 'typeText', 'chord', 'uiaList', 'uiaPress', 'uiaDump'])
+      expect(HOST_SCRIPT).toContain(`'${op}' {`)
+    expect(HOST_SCRIPT).toContain('$out.front = ')
+    expect(HOST_SCRIPT).toContain('throw new Exception("newline")')
+    expect(HOST_SCRIPT).toContain('throw new Exception("not front")')
+    expect(HOST_SCRIPT).toContain('UIAutomationClient')
+  })
+
   // Hand check: a JS string turned the script's '\' into ', so paths lost every backslash.
   it('the helper script maps search URLs to Windows paths with backslashes, in ASCII only', () => {
     expect(HOST_SCRIPT).toContain("-replace '/', [string][char]92")
