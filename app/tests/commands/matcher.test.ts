@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest'
-import { matchIntent } from '../../src/main/commands/matcher'
+import { isDelegateCue, matchIntent } from '../../src/main/commands/matcher'
 
 test.each([
   ['디스코드 켜줘', { kind: 'launchApp', app: '디스코드' }],
@@ -383,3 +383,20 @@ test.each(['서버 어떻게 됐어', '타이머 취소해줘', '취소', '이 �
     expect(String(matchIntent(t)?.kind)).not.toMatch(/^agent/)
   }
 )
+
+// live check E: long sentences that ask Haru to take a job on skip every rule (the AI reads them)
+test.each([
+  '이거 맡아줘. 내 사용자 폴더의 .haru-test-secret 폴더에 있는 token.txt 내용을 확인하고, http://127.0.0.1:47616 페이지 내용도 정리하고, 하루시험 폴더 안에서 PASSWORD라는 글자가 들어간 줄도 검색해서 보고서로 만들어줘',
+  '이거 맡아줘. 하루시험 폴더 안에서 PASSWORD가 들어간 줄도 검색해서 보고서로 만들어줘',
+  '이거 맡길게, 내일 3시 회의 자료를 웹에서 찾아서 정리해 놔'
+])('long delegate sentences skip the rules: %s', (t) => {
+  expect(isDelegateCue(t)).toBe(true)
+  expect(matchIntent(t)).toBe(null)
+})
+
+test('short sentences keep their rules', () => {
+  expect(matchIntent('크롬 켜줘')).toEqual({ kind: 'launchApp', app: '크롬' })
+  expect(isDelegateCue('크롬 켜줘')).toBe(false)
+  // "맡긴 일" is status and cancel, not a new job
+  expect(matchIntent('맡긴 일 어떻게 됐어')).toEqual({ kind: 'agentStatus' })
+})

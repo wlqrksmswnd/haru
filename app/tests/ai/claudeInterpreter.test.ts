@@ -304,6 +304,19 @@ describe('createClaudeInterpreter', () => {
     expect(second.map((m) => m.role)).toEqual(['user', 'assistant'])
   })
 
+  it('force delegate sets tool_choice; without it there is none', async () => {
+    const task = { task: '보고서 만들기', folders: ['하루시험'] }
+    const { client, calls } = fakeClient(msg([toolUse('delegate', task)]), msg([toolUse('delegate', task)]))
+    const ai = createClaudeInterpreter(() => client)
+    const r = await ai.interpret('이거 맡아줘. 보고서 만들어줘', ctx, { force: 'delegate' })
+    expect(r).toMatchObject({ kind: 'intent', intent: { kind: 'delegate', task: '보고서 만들기' } })
+    expect(calls[0].body.tool_choice).toEqual({ type: 'tool', name: 'delegate' })
+    await ai.interpret('보고서 만들어줘', ctx)
+    expect(calls[1].body.tool_choice).toBeUndefined()
+    // the tools and system stay the same: the cached prefix holds
+    expect(JSON.stringify(calls[0].body.tools)).toBe(JSON.stringify(calls[1].body.tools))
+  })
+
   it('pause_turn twice → failed', async () => {
     const paused = msg([], 'pause_turn')
     const { client } = fakeClient(paused, paused)

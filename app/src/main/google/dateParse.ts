@@ -150,7 +150,10 @@ export function parseAddEvent(
   text: string,
   now: Date
 ): { event: NewEvent } | { needsAi: true } | null {
+  // a web address or an IP is no date or time ("127.0.0.1:47616" is not 1:47, live check E)
   const t = normalize(text)
+    .replace(/https?:\/\/\S+/gi, ' ')
+    .replace(/\d{1,3}(?:\.\d{1,3}){3}(?::\d+)?/g, ' ')
   if (!ADD_VERB.test(t)) return null
   const today = new Date(now.getFullYear(), now.getMonth(), now.getDate())
   const d = takeDate(t, today)

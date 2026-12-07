@@ -26,6 +26,7 @@ import type { AskText } from './ai/oneShot'
 import type { DockerTools } from './tools/docker'
 import type { FileTools } from './tools/files'
 import { siteFor } from './commands/sites'
+import { isDelegateCue } from './commands/matcher'
 import type { TimerBook, TimerEntry } from './routine/timers'
 import type { Routine, RoutineBook } from './routine/routines'
 import { routineLabel } from './routine/routineParse'
@@ -556,6 +557,8 @@ export class Orchestrator {
     // ② said again soon after it went wrong: the bigger model from the start
     const bigFirst = shouldEscalate({ kind: 'start', text, now: this.now() }, this.recent)
     await this.guarded(async () => {
+      // "이거 맡아줘. …": a job, not a command; no learned phrase, no escalation, delegate only
+      if (ai && intent === null && isDelegateCue(text)) return this.viaAi(ai, u, null, undefined, false, 'delegate')
       let miss: ToolOutcome | null = null
       if (intent) {
         const o = await this.run(intent)
@@ -748,16 +751,18 @@ export class Orchestrator {
     u: Utterance,
     miss: ToolOutcome | null,
     ruleKind?: string,
-    bigFirst = false
+    bigFirst = false,
+    force?: 'delegate'
   ): Promise<void> {
     const text = u.text
     const ctx = await ai.context()
-    let r = await this.interpret(ai, u, text, ctx, bigFirst ? SONNET : undefined)
+    let r = await this.interpret(ai, u, text, ctx, bigFirst ? SONNET : undefined, force)
     // ① Haiku does not know: the bigger model gets one try before the candidate card
     const ruleRead = miss !== null || ruleKind !== undefined
     if (
       r.kind === 'unknown' &&
       !bigFirst &&
+      !force &&
       shouldEscalate({ kind: 'haikuUnknown', text, ruleRead }, this.recent)
     ) {
       r = await this.interpret(ai, u, text, ctx, SONNET)
@@ -803,10 +808,12 @@ export class Orchestrator {
     u: Utterance,
     text: string,
     ctx: AiContext,
-    model?: string
+    model?: string,
+    force?: 'delegate'
   ): Promise<AiResult> {
     const at = { ...ctx, now: this.now() }
-    const r = model ? await ai.interpreter.interpret(text, at, { model }) : await ai.interpreter.interpret(text, at)
+    const opts = { ...(model ? { model } : {}), ...(force ? { force } : {}) }
+    const r = Object.keys(opts).length > 0 ? await ai.interpreter.interpret(text, at, opts) : await ai.interpreter.interpret(text, at)
     if (r.usage) (u.ai ??= []).push({ model: r.usage.model, ms: r.usage.ms, usd: r.usage.usd })
     if (model) console.log('[haru] escalated to', model, r.kind)
     return r

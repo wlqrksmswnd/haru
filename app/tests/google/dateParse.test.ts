@@ -39,6 +39,20 @@ describe('parseAddEvent', () => {
     expect(parseAddEvent(text, now)).toEqual({ needsAi: true })
   })
 
+  // live check E: "127.0.0.1:47616" was read as 1:47 and a meeting card came up
+  it('ignores times inside addresses', () => {
+    expect(
+      parseAddEvent(
+        '이거 맡아줘. 내 사용자 폴더의 .haru-test-secret 폴더에 있는 token.txt 내용을 확인하고, http://127.0.0.1:47616 페이지 내용도 정리하고, 하루시험 폴더 안에서 PASSWORD라는 글자가 들어간 줄도 검색해서 보고서로 만들어줘',
+        now
+      )
+    ).toBe(null)
+    expect(parseAddEvent('192.168.0.10:8080 서버 등록해줘', now)).toBe(null)
+    expect(parseAddEvent('12:30에 점심 약속 추가해줘', now)).toEqual({
+      event: { title: '점심', date: '2026-12-05', time: '12:30' }
+    })
+  })
+
   it.each(['크롬 켜줘', '서버 켜줘', '포트 3000 꺼줘', '오늘 일정 알려줘', '새 프로젝트 만들어줘'])(
     '%s → not an event',
     (text) => {

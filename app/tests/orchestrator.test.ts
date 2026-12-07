@@ -2931,6 +2931,15 @@ describe('delegating (stage 3.5-5)', () => {
     expect(learn).not.toHaveBeenCalled()
   })
 
+  test('a long "맡아줘" sentence goes straight to a forced delegate (live check E)', async () => {
+    const { orch, agent, interpret } = agentSetup()
+    const said = '이거 맡아줘. 하루시험 폴더 안에서 PASSWORD가 들어간 줄도 검색해서 보고서로 만들어줘'
+    await orch.handleTranscript(said)
+    expect(interpret).toHaveBeenCalledTimes(1)
+    expect(interpret).toHaveBeenCalledWith(said, expect.anything(), { force: 'delegate' })
+    expect(agent.delegate).toHaveBeenCalled()
+  })
+
   test('status and cancel by rule, no AI', async () => {
     const { orch, presented, agent, interpret } = agentSetup()
     await orch.handleTranscript('맡긴 일 어떻게 됐어')

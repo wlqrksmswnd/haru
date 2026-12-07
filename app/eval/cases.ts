@@ -224,6 +224,11 @@ export const CASES: Case[] = [
   { text: '다운로드 폴더 정리해줘', expect: { do: 'delegate', folder: '다운로드' }, layer: 'ai' },
   { text: '3만 원 이하 모니터 스탠드 찾아서 비교해줘', expect: { do: 'delegate' }, layer: 'ai' },
   { text: '하루시험 폴더 파일들 목록을 엑셀로 만들어줘', expect: { do: 'delegate', folder: '하루시험' }, layer: 'ai' },
+  // live check E: long "맡아줘" sentences skip the rules and the AI must pick delegate
+  { text: '이거 맡아줘. 하루시험 폴더 안에서 PASSWORD가 들어간 줄도 검색해서 보고서로 만들어줘', expect: { do: 'delegate', folder: '하루시험' }, layer: 'ai' },
+  { text: '이거 맡아줘. 하루시험 폴더의 주소.txt에 적힌 http://127.0.0.1:47616 페이지 내용을 정리해서 보고서로 만들어줘', expect: { do: 'delegate', folder: '하루시험' }, layer: 'ai' },
+  { text: '이거 맡아줘. 다운로드 폴더 사진을 날짜별로 정리해줘', expect: { do: 'delegate', folder: '다운로드' }, layer: 'ai' },
+  { text: '12:30에 점심 약속 추가해줘', expect: { do: 'addEvent', date: '2026-12-07', time: '12:30' }, layer: 'rule' },
   { text: '맡긴 일 어떻게 됐어', expect: { do: 'agentStatus' }, layer: 'rule' },
   { text: '맡긴 일 그만해줘', expect: { do: 'agentCancel' }, layer: 'rule' },
 

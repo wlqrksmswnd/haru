@@ -1,5 +1,5 @@
 import Anthropic from '@anthropic-ai/sdk'
-import type { AiContext, AiResult, AiSource, AiUsage, ExecIntent, Interpreter } from './types'
+import type { AiContext, AiResult, AiSource, AiUsage, ExecIntent, InterpretOptions, Interpreter } from './types'
 import { HAIKU, SONNET, costOf } from './models'
 import { relevantRules } from '../learn/rules'
 import { bundleIntent, bundlesFor, bundleTools, nowText, type Bundle } from './toolBundles'
@@ -145,7 +145,7 @@ export function buildTools(
   tools.push({
     name: 'delegate',
     description:
-      '하루의 다른 도구로 한 번에 안 되는 여러 단계 일(파일 만들기·묶기·정리, 여러 웹 페이지를 찾아 비교·요약)만 뒤에서 맡긴다. 바로 답할 질문은 웹 검색으로 답하고, 앱·창·파일 찾기·폴더 열기는 그 도구를 쓴다.',
+      '하루의 다른 도구로 한 번에 안 되는 여러 단계 일(파일 만들기·묶기·정리, 여러 웹 페이지를 찾아 비교·요약)만 뒤에서 맡긴다. 바로 답할 질문은 웹 검색으로 답하고, 앱·창·파일 찾기·폴더 열기는 그 도구를 쓴다. 여러 일을 잇는 말(…하고, …해서 보고서·표로 만들어줘)은 파일 찾기가 아니라 이것.',
     input_schema: {
       type: 'object',
       properties: {
@@ -326,7 +326,7 @@ export function parseResponse(msg: Anthropic.Message, ctx: AiContext, text: stri
 export function createClaudeInterpreter(make: () => Pick<Anthropic, 'messages'>): Interpreter {
   let client: Pick<Anthropic, 'messages'> | null = null
   return {
-    async interpret(text: string, ctx: AiContext, opts: { model?: string } = {}): Promise<AiResult> {
+    async interpret(text: string, ctx: AiContext, opts: InterpretOptions = {}): Promise<AiResult> {
       try {
         client ??= make()
       } catch {
@@ -383,6 +383,8 @@ export function createClaudeInterpreter(make: () => Pick<Anthropic, 'messages'>)
               output_config: { effort: 'low' },
               system,
               tools,
+              // tool_choice is no part of the cached prefix (tools, system): the cache holds
+              ...(opts.force ? { tool_choice: { type: 'tool' as const, name: opts.force } } : {}),
               messages
             },
             // No SDK retries: on a dead network Haru must answer within one timeout, not three.
