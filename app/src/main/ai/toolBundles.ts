@@ -2,6 +2,7 @@ import type Anthropic from '@anthropic-ai/sdk'
 import type { MediaOp, Place, Placement, ScreenWord, VolumeOp } from '../commands/types'
 import type { KnownFolder } from '../commands/fileParse'
 import type { FileKind } from '../tools/fileSearch'
+import { isReportedSpeech } from '../commands/appInputParse'
 import type { AiResult } from './types'
 
 /**
@@ -9,7 +10,7 @@ import type { AiResult } from './types'
  * sentence has a word that may need them, so the usual request stays the size it was. Tools are
  * part of the cached prefix: each combination of bundles has its own cache entry.
  */
-export type Bundle = 'window' | 'media' | 'web' | 'docker' | 'file' | 'watch' | 'gcal' | 'screen'
+export type Bundle = 'window' | 'media' | 'web' | 'docker' | 'file' | 'watch' | 'gcal' | 'screen' | 'ui'
 
 const WORDS: [Bundle, RegExp][] = [
   ['window', /창|화면|모니터|왼쪽|오른쪽|위쪽|아래쪽|최대|최소|앞으로|꺼|닫아|종료/],
@@ -22,7 +23,9 @@ const WORDS: [Bundle, RegExp][] = [
   ['gcal', /일정|약속|회의|미팅|캘린더|스케줄|할\s*일|투두/],
   // stage 3.5-6: a question about what is on the screen
   // "저 빨간 아이콘": a thing on screen named with a word between (eval 2026-12-07)
-  ['screen', /이거|이게|이건|저거|저게|저기|여기|보이는|이\s*(?:코드|에러|오류|화면|창|버튼|아이콘|글|메시지)|아이콘|버튼|어디서|어디\s*눌러|뭐라고\s*써/]
+  ['screen', /이거|이게|이건|저거|저게|저기|여기|보이는|이\s*(?:코드|에러|오류|화면|창|버튼|아이콘|글|메시지)|아이콘|버튼|어디서|어디\s*눌러|뭐라고\s*써/],
+  // stage 3.5-7: typing into the window in front, pressing a named control, a chat message
+  ['ui', /입력|써|쳐|적어|답장|눌러|클릭|버튼|셔플|반복|카톡|카카오톡|디스코드|디코|보내|받아써|받아\s*적/]
 ]
 
 /** gcal only when Google is connected (its tools would only say "not connected"). */
@@ -45,6 +48,10 @@ const MAX_EVENT_WORDS = 5
 const MAX_TEXT = 60
 /** A move by at most 30 days. */
 const MAX_SHIFT_MINUTES = 30 * 24 * 60
+
+const CHAT_APPS = ['kakao', 'discord'] as const
+const PRESS_ACTIONS = ['press', 'on', 'off'] as const
+const MAX_TYPE = 2000
 
 const NAME_TEXT = '사용자가 말한 이름 그대로(예: "크롬", "슬랙").'
 
@@ -174,10 +181,26 @@ const BUNDLE_TOOLS: Record<Bundle, () => Anthropic.Messages.Tool[]> = {
       question: { type: 'string', description: '사용자가 한 질문 그대로' },
       where: { type: 'boolean', description: '어디서 켜·어디 눌러처럼 화면 위 자리를 묻는가' }
     })
+  ],
+  ui: () => [
+    tool('typeText', '지금 앞에 있는 창의 입력칸에 글을 넣는다(보내지는 않는다). "○○ 쳐 줘·써 줘"처럼 글을 넣으라는 말에만 쓴다.', {
+      text: { type: 'string', description: '넣을 글만(쳐 줘·써 줘 같은 말은 뺌)' }
+    }),
+    tool('dictate', '받아쓰기를 시작한다. 이어서 말하는 글을 입력칸에 넣는다.', {}),
+    tool('pressControl', '앱의 버튼·토글을 이름으로 누르거나 켜고 끈다.', {
+      app: { type: 'string', description: "앱 이름 그대로, 말하지 않았으면 ''" },
+      control: { type: 'string', description: '버튼·토글 이름(예: 셔플, 반복, 저장)' },
+      action: { type: 'string', enum: [...PRESS_ACTIONS], description: 'press: 누름, on: 켬, off: 끔' }
+    }),
+    tool('chatMessage', '카카오톡·디스코드 대화방을 열어 메시지를 쓴다(보내지는 않는다). 보내는 법을 묻는 말에는 쓰지 않는다.', {
+      app: { type: 'string', enum: [...CHAT_APPS], description: 'kakao: 카카오톡·카톡, discord: 디스코드·디코' },
+      to: { type: 'string', description: '받는 사람이나 방 이름 그대로' },
+      message: { type: 'string', description: '보낼 말(사용자가 한 말 그대로)' }
+    })
   ]
 }
 
-const ORDER: Bundle[] = ['window', 'media', 'web', 'docker', 'file', 'watch', 'gcal', 'screen']
+const ORDER: Bundle[] = ['window', 'media', 'web', 'docker', 'file', 'watch', 'gcal', 'screen', 'ui']
 
 /** The tools of the given bundles, always in the same order (a stable cached prefix). */
 export function bundleTools(bundles: Bundle[]): Anthropic.Messages.Tool[] {
@@ -336,6 +359,23 @@ export function bundleIntent(name: string, input: Record<string, unknown>, now: 
     case 'askScreen': {
       const q = typeof input.question === 'string' ? input.question.trim() : ''
       return q ? { kind: 'intent', intent: { kind: 'askScreen', question: q.slice(0, 200), where: input.where === true } } : null
+    }
+    case 'typeText': {
+      const text = typeof input.text === 'string' ? input.text.trim() : ''
+      return text && text.length <= MAX_TYPE ? { kind: 'intent', intent: { kind: 'typeText', text } } : unknown
+    }
+    case 'dictate':
+      return { kind: 'intent', intent: { kind: 'dictate' } }
+    case 'pressControl': {
+      const control = nameOf(input.control)
+      if (!control || !oneOf(PRESS_ACTIONS, input.action)) return unknown
+      return { kind: 'intent', intent: { kind: 'pressControl', app: nameOf(input.app), control, action: input.action } }
+    }
+    case 'chatMessage': {
+      const to = nameOf(input.to)
+      const message = typeof input.message === 'string' ? input.message.trim() : ''
+      if (!to || !message || message.length > MAX_TYPE || !oneOf(CHAT_APPS, input.app)) return unknown
+      return { kind: 'intent', intent: { kind: 'chatMessage', app: input.app, to, message, indirect: isReportedSpeech(message) } }
     }
     default:
       return null

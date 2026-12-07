@@ -246,6 +246,19 @@ export const CASES: Case[] = [
   { text: '저 빨간 아이콘은 뭘 하는 거야', expect: { do: 'askScreen', where: false }, layer: 'ai' },
   { text: '여기 보이는 숫자 무슨 뜻이야', expect: { do: 'askScreen', where: false }, layer: 'ai' },
 
+  // ── 앱 안 조작 (3.5단계 7번): 글 넣기·받아쓰기·이름으로 누르기·카톡/디스코드 메시지. 글쓰기 말이 아닌 것은 새면 안 됨
+  { text: '답장 좋아 7시에 봐', expect: { do: 'typeText', text: '좋아 7시에 봐' }, layer: 'rule' },
+  { text: '받아써줘', expect: { do: 'dictate' }, layer: 'rule' },
+  { text: '스포티파이에서 셔플 켜', expect: { do: 'pressControl', app: '스포티파이', control: '셔플', action: 'on' }, layer: 'rule' },
+  { text: '저장 버튼 눌러줘', expect: { do: 'pressControl', app: null, control: '저장', action: 'press' }, layer: 'rule' },
+  { text: '디스코드로 민수한테 10분 늦는다고 보내줘', expect: { do: 'chatMessage', app: 'discord', to: '민수', message: '10분 늦는다' }, layer: 'rule' },
+  { text: '카톡 엄마한테 곧 도착이라고 남겨줘', expect: { do: 'chatMessage', app: 'kakao', to: '엄마', message: '곧 도착' }, layer: 'rule' },
+  { text: '지금 창에 고마워요 쳐 줘', expect: { do: 'typeText', text: '고마워요' }, layer: 'ai' },
+  { text: '스포티파이 반복 재생 좀 꺼봐', expect: { do: 'pressControl', app: 'Spotify', control: '반복', action: 'off' }, layer: 'ai', note: 'AI가 앱 목록의 이름(Spotify)으로 적음: 같은 앱' },
+  { text: '엄마한테 카톡으로 곧 도착한다고 보내줘', expect: { do: 'chatMessage', app: 'kakao', to: '엄마' }, layer: 'ai' },
+  { text: '편지 써줘', expect: { do: 'nothing' }, layer: 'ai', note: '넣을 글이 없음: typeText가 아님' },
+  { text: '메시지 보내는 법 알려줘', expect: { do: 'nothing' }, layer: 'ai', note: '묻는 말: chatMessage가 아님' },
+
   // ── 배운 표현: 앞 문장을 AI가 알아들어 배운 뒤 (키 없이도 맞아야 함)
   { text: '5173 날려', expect: { do: 'killPort', port: 5173 }, layer: 'learned', learned: [KILL_8081] },
   { text: '3000번 날려', expect: { do: 'killPort', port: 3000 }, layer: 'learned', learned: [KILL_8081], note: "포트 빈칸 뒤 '번'(D ㉡)" },

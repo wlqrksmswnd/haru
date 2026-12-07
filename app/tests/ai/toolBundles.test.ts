@@ -262,3 +262,50 @@ describe('screen bundle (stage 3.5-6)', () => {
     expect(bundleIntent('askScreen', { question: 3 })).toBeNull()
   })
 })
+
+describe('ui bundle (stage 3.5-7)', () => {
+  test.each(['스포티파이에서 셔플 좀 켜 줄래', '지금 창에 고마워요 쳐 줘', '카톡 엄마한테 곧 도착이라고 남겨줘', '디코 민수한테 보내줘', '받아 적어줘'])('%s → ui', (t) => {
+    expect(bundlesFor(t)).toContain('ui')
+  })
+  test('a plain command gets no ui tool', () => {
+    expect(bundlesFor('크롬 켜줘')).not.toContain('ui')
+  })
+  test('typeText and dictate', () => {
+    expect(bundleIntent('typeText', { text: ' 고마워요 ' })).toEqual({ kind: 'intent', intent: { kind: 'typeText', text: '고마워요' } })
+    expect(bundleIntent('typeText', { text: ' ' })).toEqual({ kind: 'unknown' })
+    expect(bundleIntent('dictate', {})).toEqual({ kind: 'intent', intent: { kind: 'dictate' } })
+  })
+  test('pressControl → the intent, app optional', () => {
+    expect(bundleIntent('pressControl', { app: '스포티파이', control: '반복', action: 'off' })).toEqual({
+      kind: 'intent',
+      intent: { kind: 'pressControl', app: '스포티파이', control: '반복', action: 'off' }
+    })
+    expect(bundleIntent('pressControl', { app: '', control: '저장', action: 'press' })).toEqual({
+      kind: 'intent',
+      intent: { kind: 'pressControl', app: null, control: '저장', action: 'press' }
+    })
+    expect(bundleIntent('pressControl', { app: '', control: '', action: 'press' })).toEqual({ kind: 'unknown' })
+    expect(bundleIntent('pressControl', { app: '', control: '저장', action: 'toggle' })).toEqual({ kind: 'unknown' })
+  })
+  test('chatMessage → the intent; indirect by the ending; empty "to" is dropped', () => {
+    expect(bundleIntent('chatMessage', { app: 'kakao', to: '엄마', message: '곧 도착이라고' })).toEqual({
+      kind: 'intent',
+      intent: { kind: 'chatMessage', app: 'kakao', to: '엄마', message: '곧 도착이라고', indirect: true }
+    })
+    expect(bundleIntent('chatMessage', { app: 'discord', to: '민수', message: '10분 늦어' })).toEqual({
+      kind: 'intent',
+      intent: { kind: 'chatMessage', app: 'discord', to: '민수', message: '10분 늦어', indirect: false }
+    })
+    expect(bundleIntent('chatMessage', { app: 'kakao', to: ' ', message: '안녕' })).toEqual({ kind: 'unknown' })
+    expect(bundleIntent('chatMessage', { app: 'line', to: '엄마', message: '안녕' })).toEqual({ kind: 'unknown' })
+    expect(bundleIntent('chatMessage', { app: 'kakao', to: '엄마', message: '' })).toEqual({ kind: 'unknown' })
+  })
+  test('through parseResponse: pressControl is an intent, an empty "to" is unknown', () => {
+    const ctx: AiContext = { apps: [], projects: [] }
+    expect(parseResponse(use('pressControl', { app: '스포티파이', control: '셔플', action: 'on' }), ctx, 'x')).toEqual({
+      kind: 'intent',
+      intent: { kind: 'pressControl', app: '스포티파이', control: '셔플', action: 'on' }
+    })
+    expect(parseResponse(use('chatMessage', { app: 'kakao', to: '', message: '안녕' }), ctx, 'x')).toEqual({ kind: 'unknown' })
+  })
+})

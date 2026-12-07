@@ -91,6 +91,13 @@ export type Action =
   | { do: 'agentCancel' }
   /** Stage 3.5-6: a question about the screen (one photo to the AI); where: points at a place. */
   | { do: 'askScreen'; where: boolean }
+  /** Stage 3.5-7: typed into the window in front (never sent); the text is checked exactly. */
+  | { do: 'typeText'; text: string }
+  | { do: 'dictate' }
+  /** control: an expected control matches when the pressed one contains it. app: null when none was said. */
+  | { do: 'pressControl'; app: string | null; control: string; action: string }
+  /** message: checked only when given (the AI words it itself). */
+  | { do: 'chatMessage'; app: string; to: string; message?: string }
   /** A macro saved ("'집중 모드'라고 하면 …"): its name and step labels, joined by ", ". */
   | { do: 'saveMacro'; name: string; steps: string }
   /** An AI answer card or bubble, and no tool run. */
@@ -258,6 +265,12 @@ function same(a: Action, b: Action): boolean {
     // the task sentence is the AI's own wording: only that it was delegated, and a named folder
     return a.folder === undefined || (b.folders ?? '').split('|').some((f) => f.includes(a.folder!))
   }
+  if (a.do === 'pressControl' && b.do === 'pressControl') {
+    return a.app === b.app && a.action === b.action && b.control.includes(a.control)
+  }
+  if (a.do === 'chatMessage' && b.do === 'chatMessage') {
+    return a.app === b.app && a.to === b.to && (a.message === undefined || a.message === b.message)
+  }
   if (a.do === 'addEvent' && b.do === 'addEvent') {
     return a.date === b.date && (a.time === undefined || b.time === undefined || a.time === b.time)
   }
@@ -383,6 +396,23 @@ export async function runCase(
     askScreen: async (q) => {
       actions.push({ do: 'askScreen', where: q.where })
       return { kind: 'answer', text: '시험', usage: { model: 'fake', ms: 0, usd: 0, inputTokens: 0, outputTokens: 0, cacheWrite: 0, cacheRead: 0, searches: 0 } }
+    },
+    // stage 3.5-7: typing, pressing and chat messages are only written down (nothing is typed or sent)
+    typeText: async (text) => {
+      actions.push({ do: 'typeText', text })
+      return { ok: true, exe: 'notepad' }
+    },
+    dictate: () => {
+      actions.push({ do: 'dictate' })
+      return true
+    },
+    pressControl: async (i) => {
+      actions.push({ do: 'pressControl', app: i.app, control: i.control, action: i.action })
+      return { ...say(`${i.control} ${i.action}`), ok: true }
+    },
+    chatMessage: async (i) => {
+      actions.push({ do: 'chatMessage', app: i.app, to: i.to, message: i.message })
+      return { kind: 'bubble', text: `${i.to}에게 썼어요` }
     },
     agent: {
       delegate: async (_task, folders) => {

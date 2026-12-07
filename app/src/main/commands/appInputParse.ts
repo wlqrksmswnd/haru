@@ -93,6 +93,9 @@ const QUOTED_MESSAGE = /^['"‘“「『](.+?)['"’”」』]\s*(?:이?라고|�
  * words (`indirect` false); "…다고/냐고/자고" is reported speech that the AI turns into direct speech
  * (without the AI the words before "고" are used). Nothing without app, person and a send verb.
  */
+/** "…다고/냐고/자고": reported speech (the same test parseChat uses); "라고" is added for the AI path. */
+export const isReportedSpeech = (message: string): boolean => /^.*[다냐자라]고$/.test(message.trim())
+
 export function parseChat(t: string): ChatParse | null {
   const m = t.trim().replace(/[.!?~]+$/, '').trim().match(CHAT)
   if (!m) return null
