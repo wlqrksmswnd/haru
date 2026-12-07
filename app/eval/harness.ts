@@ -85,6 +85,10 @@ export type Action =
   | { do: 'deleteEvent'; id: string }
   | { do: 'addTask'; title: string }
   | { do: 'showTasks' }
+  /** Stage 3.5-5: a task handed to the background agent. folder: one of the folders it named, when given. */
+  | { do: 'delegate'; folder?: string; folders?: string }
+  | { do: 'agentStatus' }
+  | { do: 'agentCancel' }
   /** A macro saved ("'집중 모드'라고 하면 …"): its name and step labels, joined by ", ". */
   | { do: 'saveMacro'; name: string; steps: string }
   /** An AI answer card or bubble, and no tool run. */
@@ -248,6 +252,10 @@ function same(a: Action, b: Action): boolean {
   if (a.do === 'defineRoutine' && b.do === 'defineRoutine') {
     return a.days === b.days && (a.time === undefined || a.time === b.time) && (a.steps === undefined || a.steps === b.steps)
   }
+  if (a.do === 'delegate' && b.do === 'delegate') {
+    // the task sentence is the AI's own wording: only that it was delegated, and a named folder
+    return a.folder === undefined || (b.folders ?? '').split('|').some((f) => f.includes(a.folder!))
+  }
   if (a.do === 'addEvent' && b.do === 'addEvent') {
     return a.date === b.date && (a.time === undefined || b.time === undefined || a.time === b.time)
   }
@@ -356,6 +364,21 @@ export async function runCase(
       list: () => [],
       stop: () => 0,
       act: () => {}
+    },
+    agent: {
+      delegate: async (_task, folders) => {
+        actions.push({ do: 'delegate', folders: folders.join('|') })
+        return say('맡았어요')
+      },
+      status: () => {
+        actions.push({ do: 'agentStatus' })
+        return say('맡긴 일이 없어요')
+      },
+      cancel: () => {
+        actions.push({ do: 'agentCancel' })
+        return say('맡긴 일이 없어요')
+      },
+      act: async () => null
     },
     watchTarget: () => ({ hwnd: 1, title: 'Google - Chrome', pid: 1 }),
     tasksRunning: () => true,
