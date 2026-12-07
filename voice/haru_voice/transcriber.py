@@ -51,10 +51,11 @@ class Transcriber:
     def set_hints(self, words: list[str]) -> None:
         self._hints = list(words)
 
-    def transcribe(self, audio: np.ndarray) -> str:
+    def transcribe(self, audio: np.ndarray, use_hints: bool = True) -> str:
+        """use_hints=False(받아쓰기): 긴 글에서 힌트 단어가 끌려 들어오지 않게 힌트 없이 받아쓴다."""
         if audio.size == 0:
             return ""
-        hotwords = " ".join(self._hints) or None
+        hotwords = (" ".join(self._hints) or None) if use_hints else None
         text = self._run(audio, hotwords)
         if hotwords and only_hint_words(text, self._hints):
             # 받아쓰기 비교 ⑤: 짧은 "응"이 힌트 단어("Addictionary")로 끌려간다. 힌트 없이 한 번 더.

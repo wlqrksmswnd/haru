@@ -36,6 +36,7 @@ import { routineLabel } from './routine/routineParse'
 import { parseNotice } from './routine/timeParse'
 import type { Target, Watchers } from './watch/watchers'
 import type { AgentTools } from './agent/agentService'
+import { polishDictation } from './ai/polish'
 import { typeResultPresentation, type TypeResult } from './tools/typing'
 
 export type HaruState = 'idle' | 'listening' | 'working'
@@ -114,6 +115,8 @@ export type Deps = {
   askScreen?: ScreenAsk
   /** Types into the window listening started in, never sending (stage 3.5-7); without it "답장 …" says it can't. */
   typeText?: (text: string) => Promise<TypeResult>
+  /** Starts the long dictation listen (VoiceClient.dictate); false when voice is busy or not ready. */
+  dictate?: () => boolean
   /** Whether the last AI call found no key (to say so instead of "AI가 답하지 못했어요"). */
   noAiKey?: () => boolean
   /** Gmail and Calendar; without it those commands say how to connect. */
@@ -275,6 +278,8 @@ const said = (text: string): string =>
 
 const NO_DESKTOP = '창을 다룰 수 없어요'
 const NO_TYPING = '글을 넣을 수 없어요'
+const NO_DICTATION = '받아쓰기를 할 수 없어요'
+const DICTATING = '받아쓰는 중이에요. 말을 멈추면 넣어요'
 const NO_FILES = '파일을 다룰 수 없어요'
 const NO_TIMERS = '알림을 맞출 수 없어요'
 /** A reminder missed while Haru was off longer than this ago is dropped, not shown. */
@@ -360,7 +365,8 @@ const NOT_LEARNED = new Set<string>([
   // the question may say what is on the screen; the screenshot itself is never kept
   'askScreen',
   // the typed words are the user's own message: never kept in the history
-  'typeText'
+  'typeText',
+  'dictate'
 ])
 
 /** A miss of these says what was looked for: other commands as candidates would only hide it. */
@@ -500,6 +506,30 @@ export class Orchestrator {
     this.deferred = null
     this.deferredPriority = false
     this.notify(p)
+  }
+
+  /**
+   * The words of a dictation recording ("받아써줘"): polished by the AI when there is one, then
+   * typed into the window listening started in. The words are never kept (history says only
+   * the kind), and never read as a command.
+   */
+  async dictated(text: string): Promise<void> {
+    const d = this.deps
+    if (text.trim() === '') {
+      this.notify(bubble('받아쓴 말이 없어요'))
+      return
+    }
+    if (!d.typeText) {
+      this.notify(bubble(NO_TYPING))
+      return
+    }
+    await this.guarded(async () => {
+      const polished = await polishDictation(d.askText ?? null, text)
+      const r = await d.typeText!(polished)
+      const present = typeResultPresentation(r)
+      if (!r.ok && r.typed !== undefined) this.lastAnswer = { copyText: r.typed, urls: [], shown: present }
+      this.notify(present)
+    })
   }
 
   private schedule(fn: () => void, ms: number): void {
@@ -1887,6 +1917,9 @@ export class Orchestrator {
         if (!r.ok && r.typed !== undefined) this.lastAnswer = { copyText: r.typed, urls: [], shown: present }
         return { present }
       }
+      case 'dictate':
+        if (!d.dictate || !d.typeText) return { present: bubble(NO_DICTATION) }
+        return d.dictate() ? { present: bubble(DICTATING), ok: true } : { present: bubble('듣고 있어요') }
       case 'askScreen':
         // asked by voice it goes to screen() before run(); nothing else runs it (no macro, no routine)
         return { present: bubble(SCREEN_SHOT_FAILED) }

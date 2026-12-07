@@ -161,6 +161,7 @@ function valueOf(intent: ExecIntent): { slot: SlotKind; value: string | number }
     case 'agentCancel':
     case 'askScreen':
     case 'typeText':
+    case 'dictate':
       return null
     case 'openFolder':
       return { slot: 'project', value: intent.name }

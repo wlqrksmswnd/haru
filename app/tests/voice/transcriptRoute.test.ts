@@ -191,3 +191,12 @@ test('without a wake word, typing a reply is dropped (video speech must not type
   expect(routeTranscript('하루야 답장 좋아', 'wake')).toMatchObject({ kind: 'handle', text: '답장 좋아' })
   expect(routeTranscript('답장 좋아', 'followup', () => false, true)).toMatchObject({ kind: 'ignore' })
 })
+
+test('dictation text is typed whatever it says, even a command', () => {
+  expect(routeTranscript('크롬 켜줘', 'dictation')).toEqual({ kind: 'dictation', text: '크롬 켜줘' })
+})
+
+test('"받아써줘" without a wake word is ignored (a video could start a dictation)', () => {
+  expect(routeTranscript('받아써줘', 'wake').kind).toBe('ignore')
+  expect(routeTranscript('하루야 받아써줘', 'wake')).toMatchObject({ kind: 'handle', text: '받아써줘' })
+})

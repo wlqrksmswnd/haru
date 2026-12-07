@@ -115,6 +115,8 @@ export type Intent =
   | { kind: 'askScreen'; question: string; where: boolean }
   /** "답장 좋아 7시에 봐" (stage 3.5-7): typed into the window listening started in, never sent. */
   | { kind: 'typeText'; text: string }
+  /** "받아써줘" (stage 3.5-7): one long listen, polished and typed into the window listening started in. */
+  | { kind: 'dictate' }
 export type CardRow = { label: string; value: string }
 /**
  * Card buttons: yes/no, `pick:<i>` for the i-th (0-based) choice, and on an AI answer card

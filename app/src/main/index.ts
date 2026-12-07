@@ -977,6 +977,7 @@ function start(): void {
     }),
     askScreen: createScreenAsk(() => new Anthropic()),
     typeText: (text) => typeInto(typing, text),
+    dictate: () => voice?.dictate() ?? false,
     games: {
       mark: markGame,
       mode: (on) => {
@@ -1054,6 +1055,11 @@ function start(): void {
         )
         // Before the result, so the line is there when the bubble or card shows
         showHeard(route.kind === 'ignore')
+        if (route.kind === 'dictation') {
+          // typed into the window listening started in; the recording itself took no new target
+          orch.dictated(route.text).catch((err) => console.error('[haru]', err))
+          return
+        }
         if (route.kind === 'ignore') {
           console.log(`[haru] ${e.source} ignored: ${route.reason} ${e.text}`)
           return
@@ -1062,7 +1068,7 @@ function start(): void {
           .handleTranscript(route.text, {
             ai: route.ai,
             aiOnNameMiss: route.aiOnNameMiss,
-            source: e.source
+            source: e.source === 'dictation' ? 'hotkey' : e.source // dictation went to dictated() above
           })
           .catch((err) => console.error('[haru]', err))
           .finally(() => {

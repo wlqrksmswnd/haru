@@ -10,6 +10,8 @@ import type { TranscriptSource } from './voiceClient'
  */
 export type Route =
   | { kind: 'handle'; text: string; ai: boolean; aiOnNameMiss?: true }
+  /** The words of a "받아써줘" recording: typed in whatever they say, never read as a command. */
+  | { kind: 'dictation'; text: string }
   | { kind: 'ignore'; reason: string }
 
 /**
@@ -26,6 +28,7 @@ export function routeTranscript(
   cardWaiting = false
 ): Route {
   if (source === 'hotkey') return { kind: 'handle', text, ai: true }
+  if (source === 'dictation') return { kind: 'dictation', text }
   // Separate reason so an empty wake recording is not mistaken for a missed wake word in logs
   if (text.trim() === '') return { kind: 'ignore', reason: 'empty transcript' }
   const { heard, rest } = splitWakeWord(text)
@@ -83,7 +86,9 @@ export function routeTranscript(
       // a video saying "이거 뭐야" would send the screen to the AI
       intent.kind === 'askScreen' ||
       // a video saying "답장 좋아" must not type into the window in front
-      intent.kind === 'typeText'
+      intent.kind === 'typeText' ||
+      // a video saying "받아써줘" would start a long listen that types into the window in front
+      intent.kind === 'dictate'
     if (isAnswer && !(intent === null && learned(text))) {
       return { kind: 'ignore', reason: 'no wake word, not a command' }
     }

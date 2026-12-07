@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest'
-import { parseTypeText } from '../../src/main/commands/appInputParse'
+import { parseDictate, parseTypeText } from '../../src/main/commands/appInputParse'
 
 test.each([
   ['답장 좋아 7시에 봐', '좋아 7시에 봐'],
@@ -21,3 +21,16 @@ test.each(['편지 써줘', '코드 써줘', '일기 써', '크롬 켜줘', '메
     expect(parseTypeText(said)).toBeNull()
   }
 )
+
+test.each([
+  ['받아써줘', true],
+  ['받아쓰기', true],
+  ['받아 적어줘', true],
+  ['받아쓰기 해줘', true],
+  ['받아써 줘.', true],
+  ['받아쓰기 시험 봤어', false],
+  ['받아써줘 안녕', false],
+  ['답장 받아써줘', false]
+])('parseDictate %s → %s', (said, yes) => {
+  expect(parseDictate(said)).toBe(yes)
+})

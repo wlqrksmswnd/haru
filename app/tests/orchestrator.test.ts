@@ -3267,3 +3267,52 @@ describe('typeText', () => {
     expect(presented).toEqual([bubble('글을 넣을 수 없어요')])
   })
 })
+
+// stage 3.5-7: "받아써줘" starts one long listen; its words are polished and typed
+describe('dictation', () => {
+  test('"받아써줘" shows the hint and starts one dictation listen', async () => {
+    const dictate = vi.fn(() => true)
+    const typeText = vi.fn(async () => ({ ok: true as const, exe: 'notepad' }))
+    const { presented, orch } = setup({ match: matchIntentReal, dictate, typeText })
+    await orch.handleTranscript('받아써줘')
+    expect(dictate).toHaveBeenCalledTimes(1)
+    expect(presented).toEqual([bubble('받아쓰는 중이에요. 말을 멈추면 넣어요')])
+    expect(typeText).not.toHaveBeenCalled()
+  })
+
+  test('busy voice says so; without the tools it says it cannot', async () => {
+    const typeText = vi.fn(async () => ({ ok: true as const, exe: 'notepad' }))
+    const a = setup({ match: matchIntentReal, dictate: () => false, typeText })
+    await a.orch.handleTranscript('받아써줘')
+    expect(a.presented).toEqual([bubble('듣고 있어요')])
+    const b = setup({ match: matchIntentReal })
+    await b.orch.handleTranscript('받아써줘')
+    expect(b.presented).toEqual([bubble('받아쓰기를 할 수 없어요')])
+  })
+
+  test('dictated() types the polished words and the history keeps no text', async () => {
+    const typeText = vi.fn(async () => ({ ok: true as const, exe: 'notepad' }))
+    const askText = vi.fn(async () => '내일 봐요.')
+    const { presented, orch } = setup({ match: matchIntentReal, typeText, askText })
+    await orch.dictated('음 그러니까 내일 봐요')
+    expect(askText).toHaveBeenCalledTimes(1)
+    expect(typeText).toHaveBeenCalledWith('내일 봐요.')
+    expect(presented).toEqual([bubble('입력했어요. 보내기는 직접 해 주세요')])
+  })
+
+  test('dictated() without an AI types the words as heard', async () => {
+    const typeText = vi.fn(async () => ({ ok: true as const, exe: 'notepad' }))
+    const { orch } = setup({ match: matchIntentReal, typeText })
+    await orch.dictated('내일 봐요')
+    expect(typeText).toHaveBeenCalledWith('내일 봐요')
+  })
+
+  test('empty words say nothing was heard; a failed typing shows the refusal', async () => {
+    const typeText = vi.fn(async () => ({ ok: false as const, reason: 'noWindow' as const, text: '입력할 창이 없어요' }))
+    const { presented, orch } = setup({ match: matchIntentReal, typeText })
+    await orch.dictated('  ')
+    expect(presented).toEqual([bubble('받아쓴 말이 없어요')])
+    await orch.dictated('안녕')
+    expect(presented.at(-1)).toEqual(bubble('입력할 창이 없어요'))
+  })
+})

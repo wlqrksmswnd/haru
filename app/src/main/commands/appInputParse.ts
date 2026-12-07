@@ -25,6 +25,13 @@ function dropCopula(body: string): string {
   return body.length >= 2 && body.endsWith('이') && hasFinalConsonant(body[body.length - 2]) ? body.slice(0, -1) : body
 }
 
+/** "받아써줘", "받아쓰기", "받아 적어줘", "받아쓰기 해줘": one long listen whose words are typed in. */
+const DICTATE = /^받아\s*(?:쓰기|써|쓰|적어|적기)(?:\s*(?:해|좀))*(?:\s*(?:줘|주세요|줄래|줄래요|봐))?$/
+
+export function parseDictate(t: string): boolean {
+  return DICTATE.test(t.trim().replace(/[.!?~]+$/, '').trim())
+}
+
 export function parseTypeText(t: string): string | null {
   const s = t.trim()
   let body: string | undefined

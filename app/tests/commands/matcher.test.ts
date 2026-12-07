@@ -435,3 +435,7 @@ test('typing sentences read as typeText', () => {
   expect(matchIntent('편지 써줘')).toBeNull()
   expect(matchIntent('메모 찾아줘')?.kind).toBe('findFiles')
 })
+
+test('"받아써줘" reads as dictate', () => {
+  expect(matchIntent('받아써줘')).toEqual({ kind: 'dictate' })
+})

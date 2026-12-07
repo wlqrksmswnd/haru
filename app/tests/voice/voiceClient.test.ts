@@ -433,3 +433,16 @@ test('partial does not change busy: listen() still works after a stray partial',
   p.emit('{"type":"transcript","text":"하루 서버 켜줘"}')
   expect(client.listen()).toBe(true)
 })
+
+// --- 받아쓰기 ---
+
+test('dictate() writes listen with dictation, is refused while recording, and passes the source on', () => {
+  const { procs, client, events } = readyClient()
+  expect(client.dictate()).toBe(true)
+  expect(client.dictate()).toBe(false)
+  expect(client.listen()).toBe(false)
+  expect(procs[0].written.map((l) => JSON.parse(l))).toEqual([{ cmd: 'listen', dictation: true }])
+  procs[0].emit('{"type":"transcript","text":"음 내일 봐요","source":"dictation"}')
+  expect(events.at(-1)).toEqual({ type: 'transcript', text: '음 내일 봐요', source: 'dictation' })
+  expect(client.dictate()).toBe(true)
+})
