@@ -2982,3 +2982,221 @@ describe('delegating (stage 3.5-5)', () => {
     expect(presented.length).toBe(n)
   })
 })
+
+describe('screen questions (stage 3.5-6)', () => {
+  const shot = {
+    image: 'IMG',
+    mediaType: 'image/jpeg' as const,
+    width: 200,
+    height: 100,
+    mouse: { x: 10, y: 20 },
+    display: { x: 0, y: 0, width: 1920, height: 1080 }
+  }
+  const usage = (model = 'claude-haiku-5-5', usd = 0.002) => ({
+    model,
+    ms: 900,
+    usd,
+    inputTokens: 1500,
+    outputTokens: 40,
+    cacheWrite: 0,
+    cacheRead: 0,
+    searches: 0
+  })
+  type Reply = Awaited<ReturnType<NonNullable<Deps['askScreen']>>>
+  function screenSetup(replies: Reply[] = [], over: Partial<Deps> = {}, now = { t: 0 }) {
+    const tools = {
+      capture: vi.fn(async () => shot as typeof shot | null),
+      point: vi.fn(),
+      clearPoint: vi.fn()
+    }
+    const askScreen = vi.fn(
+      async (): Promise<Reply> => replies.shift() ?? { kind: 'answer', text: '설정 앱이에요', usage: usage() }
+    )
+    const record = vi.fn()
+    const learning = {
+      match: () => [],
+      learn: () => null,
+      used: vi.fn(),
+      forget: vi.fn(),
+      candidates: async () => [],
+      record,
+      stats: () => ({ phrases: 0, noAiRate: null })
+    }
+    const s = setup({ match: matchIntentReal, screen: tools, askScreen, learning, now: () => now.t, ...over })
+    return { ...s, tools, askScreen, record, now }
+  }
+
+  test('"이거 뭐야": one photo, one question, a card without markdown, nothing but the kind in the history', async () => {
+    const { presented, orch, tools, askScreen, record } = screenSetup([
+      { kind: 'answer', text: '**설정** 앱', usage: usage() }
+    ])
+    await orch.handleTranscript('이거 뭐야')
+    expect(tools.capture).toHaveBeenCalledTimes(1)
+    expect(askScreen).toHaveBeenCalledTimes(1)
+    expect(askScreen.mock.calls[0][0]).toMatchObject({
+      question: '이거 뭐야',
+      where: false,
+      mouse: shot.mouse,
+      image: 'IMG',
+      mediaType: 'image/jpeg',
+      width: 200,
+      height: 100
+    })
+    expect(presented).toEqual([
+      {
+        kind: 'card',
+        title: '화면',
+        rows: [{ label: '', value: '설정 앱' }],
+        actions: [{ id: 'copy', label: '복사' }],
+        holdMs: 30_000,
+        dismiss: true
+      }
+    ])
+    expect(record).toHaveBeenCalledTimes(1)
+    expect(record).toHaveBeenCalledWith({
+      text: null,
+      source: 'hotkey',
+      by: 'rule',
+      kind: 'askScreen',
+      result: 'ok',
+      ai: [{ model: 'claude-haiku-5-5', ms: 900, usd: 0.002 }]
+    })
+  })
+
+  test('a where question points after the card; the next thing shown clears the ring', async () => {
+    const point = { x: 50, y: 40, label: '나이트 라이트' }
+    const { orch, tools, askScreen } = screenSetup([
+      { kind: 'answer', text: '여기예요', point, usage: usage('claude-sonnet-5-5', 0.008) }
+    ])
+    await orch.handleTranscript('나이트 라이트 어디서 켜')
+    expect(askScreen.mock.calls[0][0]).toMatchObject({ where: true })
+    expect(tools.point).toHaveBeenCalledTimes(1)
+    expect(tools.point).toHaveBeenCalledWith(shot, point)
+    expect(tools.clearPoint.mock.invocationCallOrder.every((n) => n < tools.point.mock.invocationCallOrder[0])).toBe(true)
+    orch.notify(bubble('다른 것'))
+    expect(tools.clearPoint.mock.invocationCallOrder.some((n) => n > tools.point.mock.invocationCallOrder[0])).toBe(true)
+  })
+
+  test('speech without the wake word: no photo', async () => {
+    const { presented, orch, tools } = screenSetup()
+    await orch.handleTranscript('이거 뭐야', { ai: false, source: 'wake' })
+    expect(tools.capture).not.toHaveBeenCalled()
+    expect(presented).toEqual([bubble('이 말은 "하루야"라고 부르고 말해 주세요')])
+  })
+
+  test('no photo → "화면을 못 찍었어요" and no AI call', async () => {
+    const { presented, orch, tools, askScreen } = screenSetup()
+    tools.capture.mockResolvedValueOnce(null)
+    await orch.handleTranscript('이거 뭐야')
+    expect(askScreen).not.toHaveBeenCalled()
+    expect(presented).toEqual([bubble('화면을 못 찍었어요')])
+  })
+
+  test('a capture that throws → "화면을 못 찍었어요"', async () => {
+    const { presented, orch, tools } = screenSetup()
+    tools.capture.mockRejectedValueOnce(new Error('boom'))
+    await orch.handleTranscript('이거 뭐야')
+    expect(presented).toEqual([bubble('화면을 못 찍었어요')])
+  })
+
+  test('no screen tools → "화면을 못 찍었어요"', async () => {
+    const { presented, orch, askScreen } = screenSetup([], { screen: undefined })
+    await orch.handleTranscript('이거 뭐야')
+    expect(askScreen).not.toHaveBeenCalled()
+    expect(presented).toEqual([bubble('화면을 못 찍었어요')])
+  })
+
+  test.each([
+    ['noKey', '화면을 보려면 AI 키가 있어야 해요'],
+    ['failed', '화면을 못 읽었어요']
+  ] as const)('AI error %s → %s', async (reason, said) => {
+    const { presented, orch } = screenSetup([{ kind: 'error', reason }])
+    await orch.handleTranscript('이거 뭐야')
+    expect(presented).toEqual([bubble(said)])
+  })
+
+  test('a follow-up within 2 minutes carries the question and answer before, with a new photo', async () => {
+    const { orch, tools, askScreen, now } = screenSetup()
+    await orch.handleTranscript('이거 뭐야')
+    now.t = 60_000
+    await orch.handleTranscript('그럼 이건?')
+    expect(tools.capture).toHaveBeenCalledTimes(2)
+    expect(askScreen.mock.calls[1][0]).toMatchObject({
+      question: '그럼 이건?',
+      where: false,
+      previous: { question: '이거 뭐야', answer: '설정 앱이에요' }
+    })
+  })
+
+  test('the follow-up asks for a place when it says 어디', async () => {
+    const { orch, askScreen, now } = screenSetup()
+    await orch.handleTranscript('이거 뭐야')
+    now.t = 10_000
+    await orch.handleTranscript('그건 어디서 꺼')
+    expect(askScreen.mock.calls[1][0]).toMatchObject({ where: true })
+  })
+
+  test('after 2 minutes a short sentence is no screen question', async () => {
+    const { orch, tools, now } = screenSetup()
+    await orch.handleTranscript('이거 뭐야')
+    now.t = 121_000
+    await orch.handleTranscript('그럼 이건?')
+    expect(tools.capture).toHaveBeenCalledTimes(1)
+  })
+
+  test('another command in between ends the follow-up', async () => {
+    const { orch, tools, now } = screenSetup()
+    await orch.handleTranscript('이거 뭐야')
+    now.t = 10_000
+    await orch.handleTranscript('크롬 켜줘')
+    now.t = 20_000
+    await orch.handleTranscript('그럼 이건?')
+    expect(tools.capture).toHaveBeenCalledTimes(1)
+  })
+
+  test('a sentence over 20 characters is no follow-up', async () => {
+    const { orch, tools, now } = screenSetup()
+    await orch.handleTranscript('이거 뭐야')
+    now.t = 10_000
+    await orch.handleTranscript('오늘 저녁 메뉴로 뭐가 좋을지 생각해 봐')
+    expect(tools.capture).toHaveBeenCalledTimes(1)
+  })
+
+  test('without the wake word a short sentence is no follow-up', async () => {
+    const { orch, tools, now } = screenSetup()
+    await orch.handleTranscript('이거 뭐야')
+    now.t = 10_000
+    await orch.handleTranscript('그럼 이건?', { ai: false, source: 'wake' })
+    expect(tools.capture).toHaveBeenCalledTimes(1)
+  })
+
+  test('the AI picks askScreen: one photo, the history has both AI calls by ai', async () => {
+    const interpret = vi.fn(async (): Promise<AiResult> => ({
+      kind: 'intent',
+      intent: { kind: 'askScreen', question: '저 빨간 아이콘은 뭘 하는 거야', where: false },
+      usage: usage('claude-haiku-5-5', 0.001)
+    }))
+    const { orch, tools, record } = screenSetup([], {
+      ai: { interpreter: { interpret }, context: async () => ({ apps: [], projects: [] }) }
+    })
+    await orch.handleTranscript('저 빨간 아이콘은 뭘 하는 거야')
+    expect(tools.capture).toHaveBeenCalledTimes(1)
+    expect(record).toHaveBeenCalledTimes(1)
+    expect(record.mock.calls[0][0]).toMatchObject({ text: null, by: 'ai', kind: 'askScreen', result: 'ok' })
+    expect(record.mock.calls[0][0].ai).toHaveLength(2)
+  })
+
+  test('a macro step that asks about the screen is turned down', async () => {
+    const { presented, orch, tools } = screenSetup([], {
+      macros: {
+        find: () => null,
+        save: vi.fn(),
+        list: () => [],
+        forget: vi.fn()
+      } as unknown as Deps['macros']
+    })
+    await orch.handleTranscript("'집중 모드'라고 하면 크롬 켜고 이거 뭐야")
+    expect(tools.capture).not.toHaveBeenCalled()
+    expect(JSON.stringify(presented)).toContain('화면 보기')
+  })
+})
