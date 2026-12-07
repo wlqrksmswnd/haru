@@ -81,7 +81,9 @@ export function routeTranscript(
       intent.kind === 'agentStatus' ||
       intent.kind === 'agentCancel' ||
       // a video saying "이거 뭐야" would send the screen to the AI
-      intent.kind === 'askScreen'
+      intent.kind === 'askScreen' ||
+      // a video saying "답장 좋아" must not type into the window in front
+      intent.kind === 'typeText'
     if (isAnswer && !(intent === null && learned(text))) {
       return { kind: 'ignore', reason: 'no wake word, not a command' }
     }

@@ -3217,3 +3217,53 @@ describe('screen questions (stage 3.5-6)', () => {
     expect(JSON.stringify(presented)).toContain('화면 보기')
   })
 })
+
+// stage 3.5-7: "답장 …" types into the window listening started in
+describe('typeText', () => {
+  const learning = () => {
+    const record = vi.fn()
+    return {
+      record,
+      learning: {
+        match: () => [],
+        learn: () => null,
+        used: vi.fn(),
+        forget: vi.fn(),
+        candidates: async () => [],
+        record,
+        stats: () => ({ phrases: 0, noAiRate: null })
+      }
+    }
+  }
+
+  test('types the text and says it was not sent; the history keeps no text', async () => {
+    const typeText = vi.fn(async () => ({ ok: true as const, exe: 'notepad' }))
+    const l = learning()
+    const { presented, orch } = setup({ match: matchIntentReal, typeText, learning: l.learning })
+    await orch.handleTranscript('답장 좋아 7시에 봐')
+    expect(typeText).toHaveBeenCalledWith('좋아 7시에 봐')
+    expect(presented).toEqual([bubble('입력했어요. 보내기는 직접 해 주세요')])
+    expect(JSON.stringify(l.record.mock.calls)).not.toContain('좋아')
+    expect(l.record).toHaveBeenCalledWith(expect.objectContaining({ text: null, kind: 'typeText' }))
+  })
+
+  test('a moved window shows the text on a card whose copy button copies it', async () => {
+    const typeText = vi.fn(async () => ({
+      ok: false as const,
+      reason: 'moved' as const,
+      text: '창이 바뀌어서 넣지 않았어요',
+      typed: '좋아 7시에 봐'
+    }))
+    const { presented, deps, orch } = setup({ match: matchIntentReal, typeText })
+    await orch.handleTranscript('답장 좋아 7시에 봐')
+    expect(presented[0]).toMatchObject({ kind: 'card', rows: [{ label: '글', value: '좋아 7시에 봐' }] })
+    await orch.handleAction('copy')
+    expect(deps.copy).toHaveBeenCalledWith('좋아 7시에 봐')
+  })
+
+  test('without the tool it says it cannot', async () => {
+    const { presented, orch } = setup({ match: matchIntentReal })
+    await orch.handleTranscript('답장 좋아')
+    expect(presented).toEqual([bubble('글을 넣을 수 없어요')])
+  })
+})

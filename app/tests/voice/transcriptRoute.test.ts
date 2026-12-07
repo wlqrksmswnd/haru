@@ -184,3 +184,10 @@ test('wake without wake word: a screen question is not taken (no screenshot for 
   expect(routeTranscript('이거 뭐야', 'wake')).toEqual({ kind: 'ignore', reason: 'no wake word, not a command' })
   expect(routeTranscript('나이트 라이트 어디서 켜', 'wake')).toEqual({ kind: 'ignore', reason: 'no wake word, not a command' })
 })
+
+test('without a wake word, typing a reply is dropped (video speech must not type)', () => {
+  expect(routeTranscript('답장 좋아', 'wake')).toEqual({ kind: 'ignore', reason: 'no wake word, not a command' })
+  expect(routeTranscript('안녕이라고 입력해줘', 'wake')).toMatchObject({ kind: 'ignore' })
+  expect(routeTranscript('하루야 답장 좋아', 'wake')).toMatchObject({ kind: 'handle', text: '답장 좋아' })
+  expect(routeTranscript('답장 좋아', 'followup', () => false, true)).toMatchObject({ kind: 'ignore' })
+})

@@ -113,6 +113,8 @@ export type Intent =
   | { kind: 'agentCancel' }
   /** "이거 뭐야", "나이트 라이트 어디서 켜" (stage 3.5-6): one screenshot to the AI; where: point at a place. */
   | { kind: 'askScreen'; question: string; where: boolean }
+  /** "답장 좋아 7시에 봐" (stage 3.5-7): typed into the window listening started in, never sent. */
+  | { kind: 'typeText'; text: string }
 export type CardRow = { label: string; value: string }
 /**
  * Card buttons: yes/no, `pick:<i>` for the i-th (0-based) choice, and on an AI answer card

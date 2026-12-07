@@ -36,6 +36,7 @@ import { routineLabel } from './routine/routineParse'
 import { parseNotice } from './routine/timeParse'
 import type { Target, Watchers } from './watch/watchers'
 import type { AgentTools } from './agent/agentService'
+import { typeResultPresentation, type TypeResult } from './tools/typing'
 
 export type HaruState = 'idle' | 'listening' | 'working'
 export type AliasKind = 'app' | 'project'
@@ -111,6 +112,8 @@ export type Deps = {
   screen?: ScreenTools
   /** The one AI call with that photo. */
   askScreen?: ScreenAsk
+  /** Types into the window listening started in, never sending (stage 3.5-7); without it "답장 …" says it can't. */
+  typeText?: (text: string) => Promise<TypeResult>
   /** Whether the last AI call found no key (to say so instead of "AI가 답하지 못했어요"). */
   noAiKey?: () => boolean
   /** Gmail and Calendar; without it those commands say how to connect. */
@@ -271,6 +274,7 @@ const said = (text: string): string =>
     .trim()
 
 const NO_DESKTOP = '창을 다룰 수 없어요'
+const NO_TYPING = '글을 넣을 수 없어요'
 const NO_FILES = '파일을 다룰 수 없어요'
 const NO_TIMERS = '알림을 맞출 수 없어요'
 /** A reminder missed while Haru was off longer than this ago is dropped, not shown. */
@@ -354,7 +358,9 @@ const NOT_LEARNED = new Set<string>([
   'agentStatus',
   'agentCancel',
   // the question may say what is on the screen; the screenshot itself is never kept
-  'askScreen'
+  'askScreen',
+  // the typed words are the user's own message: never kept in the history
+  'typeText'
 ])
 
 /** A miss of these says what was looked for: other commands as candidates would only hide it. */
@@ -1873,6 +1879,14 @@ export class Orchestrator {
         return d.agent ? d.agent.status() : { present: bubble(NO_AGENT) }
       case 'agentCancel':
         return d.agent ? d.agent.cancel() : { present: bubble(NO_AGENT) }
+      case 'typeText': {
+        if (!d.typeText) return { present: bubble(NO_TYPING) }
+        const r = await d.typeText(intent.text)
+        const present = typeResultPresentation(r)
+        // the card's copy button copies the text that was not typed
+        if (!r.ok && r.typed !== undefined) this.lastAnswer = { copyText: r.typed, urls: [], shown: present }
+        return { present }
+      }
       case 'askScreen':
         // asked by voice it goes to screen() before run(); nothing else runs it (no macro, no routine)
         return { present: bubble(SCREEN_SHOT_FAILED) }

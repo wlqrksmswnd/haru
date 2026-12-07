@@ -96,3 +96,9 @@ test('a screen question cannot be a macro or routine step (stage 3.5-6)', () => 
   expect(isConfirmStep(s)).toBe(true)
   expect(confirmStepLabel(s)).toBe('화면 보기')
 })
+
+test('typing a reply cannot be a macro or routine step (stage 3.5-7)', () => {
+  const t = { kind: 'typeText' as const, text: 'a' }
+  expect(isConfirmStep(t)).toBe(true)
+  expect(confirmStepLabel(t)).toBe('입력하기')
+})

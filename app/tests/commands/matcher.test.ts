@@ -425,3 +425,13 @@ test('window, file, watch and game sentences do not leak into screen questions',
   expect(matchIntent('이 창 닫히면 알려줘')?.kind).toBe('watch')
   expect(matchIntent('이거 게임이야')?.kind).toBe('markGame')
 })
+
+// stage 3.5-7: typing a reply into the window listening started in
+test('typing sentences read as typeText', () => {
+  expect(matchIntent('답장 좋아 7시에 봐')).toEqual({ kind: 'typeText', text: '좋아 7시에 봐' })
+  expect(matchIntent('안녕하세요라고 입력해줘.')).toEqual({ kind: 'typeText', text: '안녕하세요' })
+  // an app or a search is no typing
+  expect(matchIntent('크롬 켜줘')?.kind).toBe('launchApp')
+  expect(matchIntent('편지 써줘')).toBeNull()
+  expect(matchIntent('메모 찾아줘')?.kind).toBe('findFiles')
+})

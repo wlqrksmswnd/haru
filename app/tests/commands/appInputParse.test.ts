@@ -1,0 +1,23 @@
+import { expect, test } from 'vitest'
+import { parseTypeText } from '../../src/main/commands/appInputParse'
+
+test.each([
+  ['답장 좋아 7시에 봐', '좋아 7시에 봐'],
+  ['답장: 좋아, 7시에 봐', '좋아, 7시에 봐'],
+  ['좋아 7시에 봐라고 써줘', '좋아 7시에 봐'],
+  ['여기에 고마워 라고 적어줘', '고마워'],
+  ['안녕하세요라고 입력해줘', '안녕하세요'],
+  ['여기에 곧 갈게 써줘', '곧 갈게'],
+  ["'좋아'라고 써줘", '좋아'],
+  ['책이라고 써줘', '책'],
+  ['사이라고 써줘', '사이']
+])('parseTypeText %s → %s', (said, text) => {
+  expect(parseTypeText(said)).toBe(text)
+})
+
+test.each(['편지 써줘', '코드 써줘', '일기 써', '크롬 켜줘', '메모 찾아줘', '답장 왔어?', '답장 왔어', '답장', '라고 써줘'])(
+  'parseTypeText %s → null (nothing to type)',
+  (said) => {
+    expect(parseTypeText(said)).toBeNull()
+  }
+)

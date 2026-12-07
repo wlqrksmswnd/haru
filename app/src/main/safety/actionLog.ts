@@ -14,6 +14,10 @@ export type ActionEntry = {
   class: CommandClass
   result: 'ok' | 'fail' | 'blocked'
   code?: number
+  /** Typing (stage 3.5-7): the kind, the program and the length only, never the text. */
+  op?: string
+  exe?: string
+  chars?: number
 }
 
 export const ACTION_LOG_MAX = 2000

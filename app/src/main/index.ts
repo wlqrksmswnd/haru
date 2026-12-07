@@ -59,6 +59,8 @@ import { Orchestrator, type HaruState } from './orchestrator'
 import { TimerBook } from './routine/timers'
 import { Scheduler } from './routine/scheduler'
 import { Watchers, type Target } from './watch/watchers'
+import { typeInto, type TypingDeps } from './tools/typing'
+import type { ListenTarget } from './tools/uiTypes'
 import { RoutineBook } from './routine/routines'
 import type { Look } from './overlay'
 import { createOverlayWindow, initialLayout, OverlayMover } from './overlayWindow'
@@ -540,6 +542,46 @@ function start(): void {
   let lastFront: FrontProgram | null = null
   /** The last window in front that is not Haru's own: what "이 창" means. */
   let lastTarget: Target | null = null
+  /** The window in front when listening started (F8 or the wake word): where "답장 …" is typed. */
+  let listenTarget: ListenTarget | null = null
+  const isHaruWindow = (t: ListenTarget): boolean => t.pid === process.pid || t.pid === host.pid()
+  /** Asked at once and not awaited: listening goes on while the helper answers. Haru's own window keeps the old one. */
+  const captureListenTarget = (): void => {
+    host
+      .request({ op: 'front' })
+      .then((r) => {
+        if (r.ok && r.front && !isHaruWindow(r.front)) listenTarget = r.front
+      })
+      .catch(() => {})
+  }
+  const typing: TypingDeps = {
+    target: () => listenTarget,
+    front: async () => {
+      const r = await host.request({ op: 'front' })
+      return r.ok && r.front ? r.front : null
+    },
+    // Not knowing the focus is no refusal: the helper still types only into the front window
+    focus: async (hwnd) => {
+      const r = await host.request({ op: 'focusInfo', hwnd })
+      return r.ok && r.focus ? r.focus : { kind: 'unknown', name: '', className: '', topHwnd: 0 }
+    },
+    bringFront: async (hwnd) => {
+      await host.request({ op: 'show', hwnd, state: 'front' })
+    },
+    type: async (hwnd, text) => {
+      const r = await host.request({ op: 'typeText', hwnd, text })
+      return r.ok ? { ok: true } : { ok: false, error: r.error }
+    },
+    isHaru: isHaruWindow,
+    // kind, program and length only
+    log: (e) => {
+      try {
+        actionLog.record({ by: 'haru', command: `${e.op} ${e.exe}`, class: 'ask', result: 'ok', ...e })
+      } catch (err) {
+        console.warn('[haru] action log', err)
+      }
+    }
+  }
   const gameSeen = (p: FrontProgram | null): GameSeen | null => {
     if (!p) return null
     // get-windows gives screen pixels; Electron's displays are in DIP (scaled monitors).
@@ -934,6 +976,7 @@ function start(): void {
       marker
     }),
     askScreen: createScreenAsk(() => new Anthropic()),
+    typeText: (text) => typeInto(typing, text),
     games: {
       mark: markGame,
       mode: (on) => {
@@ -997,6 +1040,7 @@ function start(): void {
       case 'listening':
         return setState('listening')
       case 'wake':
+        captureListenTarget()
         return setState('listening')
       case 'partial':
         return showHeard()
@@ -1071,6 +1115,7 @@ function start(): void {
     if (voice?.hasGivenUp) return notify(bubble(VOICE_GAVE_UP))
     if (!voice?.isReady) return notify(bubble('준비 중이에요'))
     if (!voice.listen()) return notify(bubble('듣고 있어요'))
+    captureListenTarget() // not awaited; the front window is still the one the user was in
     setState('listening')
   })
   if (!listenOk) failed.push(`듣기 ${hotkey}`)
