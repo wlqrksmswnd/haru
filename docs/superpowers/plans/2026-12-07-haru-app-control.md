@@ -242,7 +242,8 @@ it('log에 이름·메시지가 없다', …)
   - 클립보드 방식(나)은 쓰지 않았다.
 - **`not front`**: 다른 시험 창이 앞에 있을 때 `typeText`와 `chord enter`가 모두 `not front`로 거절되고 아무것도 들어가지 않았다.
 - **`focusInfo`**: TextBox·`<input>`은 `edit`, 비밀번호 칸(WinForms `UseSystemPasswordChar`, `<input type=password>`)은 `password`, 버튼은 `other`였다. `topHwnd`는 창 hwnd와 같았다. Chromium 칸의 `className`은 빈 값이다.
-- **`uiaList`·`uiaPress`**: Edge 페이지의 `<button aria-pressed>`는 `ToggleButton`과 `toggle`, `<button>`은 `Button`으로 나왔다. 이 Edge는 **첫 요청부터** 트리를 다 줬다(첫 `focusInfo` 106ms, 그 뒤 8ms, `uiaList` 35~74ms). 두 번째 요청을 기다릴 필요는 없었다. `uiaPress on`은 셔플을 켰고, 이미 켜져 있으면 누르지 않았다. `off`는 껐고, `press`는 "다음"을 눌렀다. 마우스 좌표는 전후가 같았다(1157,590). 없는 id는 `gone`.
+- **`uiaList`·`uiaPress`**: Edge 페이지의 `<button aria-pressed>`는 `ToggleButton`과 `toggle`, `<button>`은 `Button`으로 나왔다. 이 시험에서는 Edge를 앞으로 가져온 뒤 첫 요청이 `focusInfo`였고, 그때부터 트리가 다 나왔다(첫 `focusInfo` 106ms, 그 뒤 8ms, `uiaList` 35~74ms).
+  - **새로 띄운 Edge가 뒤에 있는 채로 `uiaList`를 먼저 부르면 페이지 버튼이 안 나온다.** 새 프로필 Edge 두 번에서 확인했다. 창 테두리 버튼(최소화·최대화·닫기)과 Edge 안내 말풍선만 나왔다(이름 6개). 바로 다시 불러도, 1초나 3초 뒤에 불러도, 그 사이 `focusInfo`를 불러도(포커스는 다른 창에 있었음) 같았다. 그 창을 `show front`로 앞에 한 번 가져오자 다음 `uiaList`부터 셔플·다음·보내기가 나왔다(이름 9개). 그 뒤로는 계속 나왔다. 그래서 Chromium·CEF 앱(Spotify·Discord)이 뒤에 있으면 처음엔 버튼을 못 찾을 수 있다. Task 4에서 "못 찾음"이면 그 창을 앞으로 한 번 가져와 다시 찾을지 정한다(어차피 누르면 앞으로 온다, 아래 주의). `uiaPress on`은 셔플을 켰고, 이미 켜져 있으면 누르지 않았다. `off`는 껐고, `press`는 "다음"을 눌렀다. 마우스 좌표는 전후가 같았다(1157,590). 없는 id는 `gone`.
   - **주의: 누르면 대상 창이 앞으로 온다.** Edge(Chromium)에서 Invoke·Toggle을 하면 그 버튼에 포커스가 가고 Edge 창이 앞 창이 됐다. WinForms 버튼 Invoke도 그 창이 앞으로 왔고, 이때 `GetForegroundWindow`는 버튼의 자식 hwnd였다. 마우스는 안 움직이지만 포커스는 옮겨지므로, 스펙 3.4의 "포커스는 움직이지 않는다"는 지켜지지 않는다. Task 4에서 누른 뒤 원래 앞 창을 `show front`로 되돌릴지 정한다.
   - WinForms 창은 제목 표시줄 버튼이 두 번 나와서 `uiaList`가 id로 중복을 뺀다.
   - 시험 Edge(새 프로필)에는 Edge의 개인정보 안내 말풍선(링크·"확인" 버튼 등)도 목록에 섞여 나왔다. 누르지 않았다.

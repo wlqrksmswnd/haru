@@ -307,10 +307,9 @@ public static class HaruNative {
     while (i < text.Length) {
       int end = Math.Min(text.Length, i + 50);
       if (end < text.Length && char.IsHighSurrogate(text[end - 1])) end++;
-      if (i > 0) {
-        Thread.Sleep(10);
-        if (GetForegroundWindow() != h) throw new Exception("not front");
-      }
+      if (i > 0) Thread.Sleep(10);
+      // Also before the first chunk: committing the IME above can take up to 300 ms.
+      if (GetForegroundWindow() != h) throw new Exception("not front");
       List<INPUT> list = new List<INPUT>();
       for (int k = i; k < end; k++) {
         list.Add(KeyInput(0, text[k], KEYEVENTF_UNICODE));
