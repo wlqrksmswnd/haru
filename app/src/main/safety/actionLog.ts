@@ -18,6 +18,8 @@ export type ActionEntry = {
   op?: string
   exe?: string
   chars?: number
+  /** Pressing a button (stage 3.5-7): the name of the control. */
+  control?: string
 }
 
 export const ACTION_LOG_MAX = 2000

@@ -115,6 +115,8 @@ export type Intent =
   | { kind: 'askScreen'; question: string; where: boolean }
   /** "답장 좋아 7시에 봐" (stage 3.5-7): typed into the window listening started in, never sent. */
   | { kind: 'typeText'; text: string }
+  /** "스포티파이에서 셔플 켜", "저장 버튼 눌러줘" (stage 3.5-7): a named control pressed with UI Automation. */
+  | { kind: 'pressControl'; app: string | null; control: string; action: 'press' | 'on' | 'off' }
   /** "받아써줘" (stage 3.5-7): one long listen, polished and typed into the window listening started in. */
   | { kind: 'dictate' }
 export type CardRow = { label: string; value: string }

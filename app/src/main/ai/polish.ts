@@ -50,3 +50,25 @@ export async function directSpeech(ask: AskText | null, message: string): Promis
   if (out === '' || m < n * MIN_RATIO || m > Math.max(n * DIRECT_MAX_RATIO, n + DIRECT_MAX_EXTRA)) return plain
   return out
 }
+
+const PICK_SYSTEM = [
+  '사용자가 앱의 버튼을 눌러 달라고 말했어요. 아래 번호 붙은 버튼 이름 중 말한 버튼과 같은 것의 번호 하나만 답하세요.',
+  '이름은 영어일 수도 있어요(셔플은 shuffle, 반복은 repeat). 맞는 것이 없으면 0이라고만 답하세요.',
+  '번호 외의 말은 쓰지 마세요.'
+].join('\n')
+/** Only this many names go to the AI, cut to this many characters each. */
+const PICK_MAX_NAMES = 80
+const PICK_NAME_CHARS = 40
+
+/**
+ * The 0-based index of the button the words mean, or null: the AI sees the spoken words and the
+ * names only (at most 80, 40 characters each), nothing else of the screen.
+ */
+export async function pickControl(ask: AskText | null, spoken: string, names: string[]): Promise<number | null> {
+  const shown = names.slice(0, PICK_MAX_NAMES).map((n) => [...n.replace(/\s+/g, ' ').trim()].slice(0, PICK_NAME_CHARS).join(''))
+  if (!ask || shown.length === 0) return null
+  const user = `말: ${spoken}\n${shown.map((n, i) => `${i + 1}. ${n}`).join('\n')}`
+  const answer = await ask(PICK_SYSTEM, user, 16)
+  const n = Number(answer?.match(/\d+/)?.[0])
+  return Number.isInteger(n) && n >= 1 && n <= shown.length ? n - 1 : null
+}

@@ -47,3 +47,33 @@ export function parseTypeText(t: string): string | null {
   const text = body?.replace(QUOTES, '').trim()
   return text ? text : null
 }
+
+export type PressParse = { app: string | null; control: string; action: 'press' | 'on' | 'off' }
+
+/** The verb that ends the sentence: 켜 → on, 꺼 → off, 눌러·클릭 → press. */
+const PRESS_VERB = /^(.+?)\s*(켜|꺼|눌러|누르|클릭해?)(?:\s*(?:줘|주세요|줄래|줄래요|봐|봐줘))?$/
+const CONTROL_KIND = /\s*(?:버튼|토글|스위치|체크\s*박스)$/
+
+/**
+ * "스포티파이에서 셔플 켜줘", "저장 버튼 눌러줘", "반복 꺼줘": a control named in an app. It needs
+ * "○○에서" or the word 버튼/눌러/클릭, or "크롬 켜줘" would be a control called 크롬.
+ */
+export function parsePress(t: string): PressParse | null {
+  const s = t.trim().replace(/[.!?~]+$/, '').trim()
+  const m = s.match(PRESS_VERB)
+  if (!m) return null
+  const action = m[2] === '켜' ? 'on' : m[2] === '꺼' ? 'off' : 'press'
+  let rest = m[1].trim()
+  let app: string | null = null
+  const inApp = rest.match(/^(.+?)에서\s+(.+)$/)
+  if (inApp) {
+    app = inApp[1].trim()
+    rest = inApp[2].trim()
+  }
+  const kind = CONTROL_KIND.test(rest)
+  if (!app && !kind && action !== 'press') return null
+  let control = rest.replace(CONTROL_KIND, '').trim()
+  if (control.length > 2) control = control.replace(/[을를]$/, '').trim()
+  if (!control || control.length > 40) return null
+  return { app, control, action }
+}

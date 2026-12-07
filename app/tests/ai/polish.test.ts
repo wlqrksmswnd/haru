@@ -1,5 +1,5 @@
 import { expect, test, vi } from 'vitest'
-import { directSpeech, polishDictation } from '../../src/main/ai/polish'
+import { directSpeech, pickControl, polishDictation } from '../../src/main/ai/polish'
 
 test('the polished answer is one line', async () => {
   const ask = vi.fn(async () => '내일 봐요.\n좋아요')
@@ -46,4 +46,24 @@ test('directSpeech may grow a short message but not past max(2x, +10)', async ()
   expect(await directSpeech(async () => '10분 늦을 것 같아', '10분 늦는다')).toBe('10분 늦을 것 같아')
   const raw = '곧 간다고'
   expect(await directSpeech(async () => '곧 갈게요. 그리고 오늘 일정은 아래와 같습니다. 확인해 주세요', raw)).toBe(raw)
+})
+
+test('pickControl sends at most 80 names of 40 characters and returns the 0-based index', async () => {
+  const names = Array.from({ length: 100 }, (_, i) => `버튼 ${i + 1} ${'가'.repeat(60)}`)
+  const ask = vi.fn(async () => '3')
+  expect(await pickControl(ask, '셔플', names)).toBe(2)
+  const user = ask.mock.calls[0][1] as string
+  expect(user).toContain('셔플')
+  expect(user).toContain('80.')
+  expect(user).not.toContain('81.')
+  expect(user).not.toContain('가'.repeat(41))
+})
+
+test('pickControl says null for 0, no number, a number out of range or no AI', async () => {
+  expect(await pickControl(async () => '0', '셔플', ['a', 'b'])).toBeNull()
+  expect(await pickControl(async () => '없음', '셔플', ['a', 'b'])).toBeNull()
+  expect(await pickControl(async () => '3', '셔플', ['a', 'b'])).toBeNull()
+  expect(await pickControl(async () => null, '셔플', ['a', 'b'])).toBeNull()
+  expect(await pickControl(null, '셔플', ['a', 'b'])).toBeNull()
+  expect(await pickControl(async () => '2', '셔플', [])).toBeNull()
 })

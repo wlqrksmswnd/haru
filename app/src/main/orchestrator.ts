@@ -38,6 +38,7 @@ import type { Target, Watchers } from './watch/watchers'
 import type { AgentTools } from './agent/agentService'
 import { polishDictation } from './ai/polish'
 import { typeResultPresentation, type TypeResult } from './tools/typing'
+import type { PressIntent } from './tools/uiControl'
 
 export type HaruState = 'idle' | 'listening' | 'working'
 export type AliasKind = 'app' | 'project'
@@ -115,6 +116,8 @@ export type Deps = {
   askScreen?: ScreenAsk
   /** Types into the window listening started in, never sending (stage 3.5-7); without it "답장 …" says it can't. */
   typeText?: (text: string) => Promise<TypeResult>
+  /** Presses a named button or toggle with UI Automation (stage 3.5-7). */
+  pressControl?: (i: PressIntent) => Promise<ToolOutcome>
   /** Starts the long dictation listen (VoiceClient.dictate); false when voice is busy or not ready. */
   dictate?: () => boolean
   /** Whether the last AI call found no key (to say so instead of "AI가 답하지 못했어요"). */
@@ -278,6 +281,7 @@ const said = (text: string): string =>
 
 const NO_DESKTOP = '창을 다룰 수 없어요'
 const NO_TYPING = '글을 넣을 수 없어요'
+const NO_PRESSING = '버튼을 누를 수 없어요'
 const NO_DICTATION = '받아쓰기를 할 수 없어요'
 const DICTATING = '받아쓰는 중이에요. 말을 멈추면 넣어요'
 const NO_FILES = '파일을 다룰 수 없어요'
@@ -366,7 +370,9 @@ const NOT_LEARNED = new Set<string>([
   'askScreen',
   // the typed words are the user's own message: never kept in the history
   'typeText',
-  'dictate'
+  'dictate',
+  // the names are of a screen: only the kind is kept
+  'pressControl'
 ])
 
 /** A miss of these says what was looked for: other commands as candidates would only hide it. */
@@ -1917,6 +1923,8 @@ export class Orchestrator {
         if (!r.ok && r.typed !== undefined) this.lastAnswer = { copyText: r.typed, urls: [], shown: present }
         return { present }
       }
+      case 'pressControl':
+        return d.pressControl ? d.pressControl(intent) : { present: bubble(NO_PRESSING) }
       case 'dictate':
         if (!d.dictate || !d.typeText) return { present: bubble(NO_DICTATION) }
         return d.dictate() ? { present: bubble(DICTATING), ok: true } : { present: bubble('듣고 있어요') }

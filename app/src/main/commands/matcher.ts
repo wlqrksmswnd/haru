@@ -14,7 +14,7 @@ import { parseWatch } from '../watch/watchParse'
 import { parseDeleteEvent, parseMoveEvent } from '../google/eventEdit'
 import { isTaskQuery, parseAddTask } from '../google/tasks'
 import { parseScreenQuestion } from './screenParse'
-import { parseDictate, parseTypeText } from './appInputParse'
+import { parseDictate, parsePress, parseTypeText } from './appInputParse'
 
 // "음": Whisper often writes a short "응" that way (PC test 2026-12-05)
 const YES = /^(응|음|어|네|예|넵|그래|좋아|맞아|웅)(\s*(그래|좋아|해|해줘))?$/
@@ -318,6 +318,9 @@ export function matchIntent(text: string, now: Date = new Date()): Intent | null
   if (parseDictate(t)) return { kind: 'dictate' }
   const typed = parseTypeText(t)
   if (typed) return { kind: 'typeText', text: typed }
+  // "스포티파이에서 셔플 켜", "저장 버튼 눌러줘": before the app rules, which read "켜" as a launch
+  const press = parsePress(t)
+  if (press) return { kind: 'pressControl', ...press }
 
   // Volume and media keys, before windows: "소리 꺼줘" is no app (stage 3.5-2)
   const volume = parseVolume(t)

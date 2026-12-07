@@ -439,3 +439,10 @@ test('typing sentences read as typeText', () => {
 test('"받아써줘" reads as dictate', () => {
   expect(matchIntent('받아써줘')).toEqual({ kind: 'dictate' })
 })
+
+test('pressing a named control reads as pressControl, before the app rules', () => {
+  expect(matchIntent('스포티파이에서 셔플 켜')).toEqual({ kind: 'pressControl', app: '스포티파이', control: '셔플', action: 'on' })
+  expect(matchIntent('저장 버튼 눌러줘')).toEqual({ kind: 'pressControl', app: null, control: '저장', action: 'press' })
+  expect(matchIntent('반복 꺼줘')).not.toMatchObject({ kind: 'pressControl' })
+  expect(matchIntent('크롬 켜줘')).toEqual({ kind: 'launchApp', app: '크롬' })
+})

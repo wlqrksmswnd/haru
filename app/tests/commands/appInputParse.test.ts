@@ -1,5 +1,5 @@
-import { expect, test } from 'vitest'
-import { parseDictate, parseTypeText } from '../../src/main/commands/appInputParse'
+import { describe, expect, test } from 'vitest'
+import { parsePress, parseDictate, parseTypeText } from '../../src/main/commands/appInputParse'
 
 test.each([
   ['답장 좋아 7시에 봐', '좋아 7시에 봐'],
@@ -33,4 +33,24 @@ test.each([
   ['답장 받아써줘', false]
 ])('parseDictate %s → %s', (said, yes) => {
   expect(parseDictate(said)).toBe(yes)
+})
+
+describe('parsePress', () => {
+  test.each([
+    ['스포티파이에서 셔플 켜', { app: '스포티파이', control: '셔플', action: 'on' }],
+    ['스포티파이에서 셔플 켜줘.', { app: '스포티파이', control: '셔플', action: 'on' }],
+    ['저장 버튼 눌러줘', { app: null, control: '저장', action: 'press' }],
+    ['스포티파이에서 반복 꺼줘', { app: '스포티파이', control: '반복', action: 'off' }],
+    ['VS 코드에서 저장을 눌러줘', { app: 'VS 코드', control: '저장', action: 'press' }],
+    ['셔플 버튼 켜줘', { app: null, control: '셔플', action: 'on' }],
+    ['설정 클릭해줘', { app: null, control: '설정', action: 'press' }]
+  ])('%s', (said, want) => {
+    expect(parsePress(said)).toEqual(want)
+  })
+  test.each(['셔플 켜줘', '크롬 켜줘', '소리 꺼줘', '버튼 눌러줘', '크롬에서 켜줘', '스포티파이에서 셔플 찾아줘'])(
+    '%s → null',
+    (said) => {
+      expect(parsePress(said)).toBeNull()
+    }
+  )
 })

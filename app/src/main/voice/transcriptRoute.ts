@@ -87,6 +87,8 @@ export function routeTranscript(
       intent.kind === 'askScreen' ||
       // a video saying "답장 좋아" must not type into the window in front
       intent.kind === 'typeText' ||
+      // a video saying "저장 버튼 눌러줘" must not press anything
+      intent.kind === 'pressControl' ||
       // a video saying "받아써줘" would start a long listen that types into the window in front
       intent.kind === 'dictate'
     if (isAnswer && !(intent === null && learned(text))) {

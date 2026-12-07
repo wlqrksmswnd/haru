@@ -200,3 +200,9 @@ test('"받아써줘" without a wake word is ignored (a video could start a dicta
   expect(routeTranscript('받아써줘', 'wake').kind).toBe('ignore')
   expect(routeTranscript('하루야 받아써줘', 'wake')).toMatchObject({ kind: 'handle', text: '받아써줘' })
 })
+
+test('without a wake word, pressing a control is dropped (a video must not press buttons)', () => {
+  expect(routeTranscript('스포티파이에서 셔플 켜', 'wake')).toEqual({ kind: 'ignore', reason: 'no wake word, not a command' })
+  expect(routeTranscript('저장 버튼 눌러줘', 'followup', () => false, true)).toMatchObject({ kind: 'ignore' })
+  expect(routeTranscript('하루야 저장 버튼 눌러줘', 'wake')).toMatchObject({ kind: 'handle', text: '저장 버튼 눌러줘' })
+})

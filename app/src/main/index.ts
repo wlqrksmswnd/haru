@@ -60,6 +60,8 @@ import { TimerBook } from './routine/timers'
 import { Scheduler } from './routine/scheduler'
 import { Watchers, type Target } from './watch/watchers'
 import { typeInto, type TypingDeps } from './tools/typing'
+import { pressFor, type PressDeps } from './tools/uiControl'
+import { pickControl } from './ai/polish'
 import type { ListenTarget } from './tools/uiTypes'
 import { RoutineBook } from './routine/routines'
 import type { Look } from './overlay'
@@ -868,6 +870,34 @@ function start(): void {
       ...devServers.ownedPids().keys()
     ]
   })
+  // Pressing a named button with UI Automation (stage 3.5-7)
+  const pressing: PressDeps = {
+    windowFor: async (name) => {
+      if (name === null) return listenTarget && !isHaruWindow(listenTarget) ? listenTarget : null
+      const w = await desktop.windowFor(name)
+      return w ? { hwnd: w.hwnd, pid: w.pid, exe: w.exe, title: w.title, className: '', elevated: false } : null
+    },
+    list: async (hwnd) => {
+      const r = await host.request({ op: 'uiaList', hwnd })
+      return r.ok && r.controls ? r.controls : []
+    },
+    press: async (hwnd, id, action) => {
+      const r = await host.request({ op: 'uiaPress', hwnd, id, action })
+      return r.ok ? { ok: true } : { ok: false, error: r.error }
+    },
+    pick: (spoken, names) => pickControl(askText, spoken, names),
+    safeMode: () => config.get().safeMode,
+    // kind, program and button name only
+    log: (e) => {
+      try {
+        actionLog.record({ by: 'haru', command: `${e.op} ${e.exe}`, class: 'ask', result: 'ok', ...e })
+      } catch (err) {
+        console.warn('[haru] action log', err)
+      }
+    },
+    front: typing.front,
+    bringFront: typing.bringFront
+  }
   const orch = new Orchestrator({
     match: matchIntent,
     launchApp: (name) =>
@@ -977,6 +1007,7 @@ function start(): void {
     }),
     askScreen: createScreenAsk(() => new Anthropic()),
     typeText: (text) => typeInto(typing, text),
+    pressControl: (i) => pressFor(pressing, i),
     dictate: () => voice?.dictate() ?? false,
     games: {
       mark: markGame,

@@ -3330,3 +3330,30 @@ describe('dictation', () => {
     expect(presented.at(-1)).toEqual(bubble('입력할 창이 없어요'))
   })
 })
+
+describe('pressControl', () => {
+  test('calls the press tool; the history keeps the kind only', async () => {
+    const record = vi.fn()
+    const pressControl = vi.fn(async () => ({ present: bubble("'Enable shuffle' 켰어요"), ok: true as const }))
+    const learning = {
+      match: () => [],
+      learn: () => null,
+      used: vi.fn(),
+      forget: vi.fn(),
+      candidates: async () => [],
+      record,
+      stats: () => ({ phrases: 0, noAiRate: null })
+    }
+    const { presented, orch } = setup({ match: matchIntentReal, pressControl, learning })
+    await orch.handleTranscript('스포티파이에서 셔플 켜')
+    expect(pressControl).toHaveBeenCalledWith({ kind: 'pressControl', app: '스포티파이', control: '셔플', action: 'on' })
+    expect(presented).toEqual([bubble("'Enable shuffle' 켰어요")])
+    expect(record).toHaveBeenCalledWith(expect.objectContaining({ text: null, kind: 'pressControl' }))
+  })
+
+  test('without the tool it says it cannot', async () => {
+    const { presented, orch } = setup({ match: matchIntentReal })
+    await orch.handleTranscript('저장 버튼 눌러줘')
+    expect(presented).toEqual([bubble('버튼을 누를 수 없어요')])
+  })
+})
