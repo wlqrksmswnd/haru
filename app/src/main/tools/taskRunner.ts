@@ -55,6 +55,11 @@ type Run = { kind: TaskKind; current: ChildLike | null; currentExited: boolean; 
 
 export class TaskRunner {
   private running = new Map<string, Run>()
+
+  /** A build or test Haru started is running (its result is shown when it ends). */
+  busy(): boolean {
+    return this.running.size > 0
+  }
   private logBuffers = new Map<string, { kind: TaskKind; lines: string[] }>()
 
   constructor(

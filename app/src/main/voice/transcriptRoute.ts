@@ -64,6 +64,11 @@ export function routeTranscript(
       intent.kind === 'defineMacro' ||
       intent.kind === 'showMacros' ||
       intent.kind === 'forgetMacro' ||
+      // a routine runs unattended later; an event edit changes the calendar
+      intent.kind === 'defineRoutine' ||
+      intent.kind === 'forgetRoutine' ||
+      intent.kind === 'moveEvent' ||
+      intent.kind === 'deleteEvent' ||
       intent.kind === 'markGame' ||
       intent.kind === 'gameMode' ||
       // closing an app cannot be undone, and Whisper writes "켜줘" as "꺼줘" now and then

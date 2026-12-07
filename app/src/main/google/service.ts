@@ -23,6 +23,7 @@ import {
 import { localDate } from './reminders'
 import { TokenStore, type Crypt, type FileIo } from './tokenStore'
 import { createGoogleTools, EXPIRED, type GoogleTools } from './tools'
+import { createTasks, TASKS_SCOPE } from './tasks'
 
 export type GoogleMemory = NonNullable<Memory['google']>
 
@@ -46,6 +47,8 @@ export type ServiceDeps = {
   showItemInFolder(file: string): void
   downloads(): string
   tz: string
+  /** Safe mode: moving and deleting events ask first (true when left out). */
+  safeMode?: () => boolean
   /** Connection state changed: rebuild the tray menu. */
   onChange(): void
 }
@@ -134,6 +137,9 @@ export class GoogleService {
           write: d.io.write
         }),
       reveal: d.showItemInFolder,
+      safeMode: () => d.safeMode?.() ?? true,
+      tasks: createTasks(this.client),
+      tasksGranted: () => (d.memory.get()?.scopes ?? []).includes(TASKS_SCOPE),
       afterInsert: () => {
         this.lastRefresh = -Infinity // read again at the next calendar tick
       }
@@ -205,7 +211,7 @@ export class GoogleService {
       }
       const stored = this.client.connected(tokens)
       const email = await this.gmail.profile()
-      this.d.memory.set({ email, ...FRESH })
+      this.d.memory.set({ email, ...FRESH, ...(tokens.scope ? { scopes: granted } : {}) })
       this.stop()
       this.startWatchers()
       this.d.notify(

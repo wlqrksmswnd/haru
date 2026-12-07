@@ -1,6 +1,9 @@
 import path from 'node:path'
-import type { CardRow, Presentation, ToolOutcome } from '../commands/types'
-import { CALENDAR_URL, classifyEvent, type Calendar, type NewEvent } from './calendar'
+import { pickId, type CardRow, type Presentation, type ToolOutcome } from '../commands/types'
+import { CALENDAR_URL, classifyEvent, type CalEvent, type Calendar, type NewEvent } from './calendar'
+import { matchEvents } from './eventEdit'
+import { askOrRun } from '../safety/policy'
+import type { Tasks } from './tasks'
 import type { GoogleState } from './client'
 import { PRIMARY_QUERY, type Gmail } from './gmail'
 import { GMAIL_INBOX, type Notices } from './notices'
@@ -13,6 +16,13 @@ export type GoogleTools = {
   addEvent(e: NewEvent): Promise<ToolOutcome>
   showSchedule(day: 'today' | 'tomorrow'): Promise<ToolOutcome>
   showMail(): Promise<ToolOutcome>
+  /** "치과 일정 4시로 옮겨줘": date YYYY-MM-DD and time HH:MM, either may be null (kept). */
+  /** on: only events on that day ("YYYY-MM-DD"), when the user said one. */
+  moveEvent(words: string[], date: string | null, time: string | null, shiftMinutes?: number, on?: string): Promise<ToolOutcome>
+  deleteEvent(words: string[], on?: string): Promise<ToolOutcome>
+  /** Google Tasks, when the permission was granted. */
+  addTask(title: string): Promise<ToolOutcome>
+  showTasks(): Promise<ToolOutcome>
   /** A `google:<n>` click; null when there is nothing to show (a link was opened). */
   action(n: number): Promise<ToolOutcome | null>
 }
@@ -31,9 +41,20 @@ export type GoogleToolDeps = {
   reveal(file: string): void
   /** An event was saved: read the calendar again. */
   afterInsert(): void
+  /** Safe mode (config): moving and deleting ask first while it is on. */
+  safeMode: () => boolean
+  tasks: Tasks
+  /** The Tasks permission was granted at sign-in. */
+  tasksGranted: () => boolean
 }
 
 const say = (text: string): ToolOutcome => ({ present: { kind: 'bubble', text } })
+/** Events looked for when moving or deleting: from today, this many days. */
+const EDIT_DAYS = 30
+const EDIT_CHOICES_MAX = 5
+export const NO_TASKS = "할 일 권한이 없어요. 트레이에서 Google을 다시 연결하고 '할 일' 항목도 체크해 주세요"
+/** A 403: the permission was not granted (the connection itself is fine). */
+const isForbidden = (e: unknown): boolean => e instanceof Error && e.message.includes('403')
 const DAYS = '일월화수목금토'
 const KIND_NAME = { meeting: '회의', deadline: '마감', todo: '할 일' } as const
 const pad = (n: number): string => String(n).padStart(2, '0')
@@ -56,12 +77,65 @@ function spokenClock(h: number, m: number): string {
   return `${ampm} ${h12}시${m ? ` ${m}분` : ''}`
 }
 
+/** "12/8(화) 15:00", or "12/9(수)" for an all-day event. */
+function when(t: Date, allDay: boolean): string {
+  const day = `${t.getMonth() + 1}/${t.getDate()}(${DAYS[t.getDay()]})`
+  return allDay ? day : `${day} ${pad(t.getHours())}:${pad(t.getMinutes())}`
+}
+
 export function createGoogleTools(d: GoogleToolDeps): GoogleTools {
   /** The reason Google cannot be used now, or null when connected. */
   const blocked = (): ToolOutcome | null => {
     const s = d.state()
     if (s === 'connected') return null
     return say(s === 'expired' ? EXPIRED : NOT_CONNECTED)
+  }
+  /** The events matching the words within EDIT_DAYS, or what to say instead. */
+  const findEvents = async (words: string[], on?: string): Promise<CalEvent[] | ToolOutcome> => {
+    const no = blocked()
+    if (no) return no
+    const n = d.now()
+    const from = new Date(n.getFullYear(), n.getMonth(), n.getDate())
+    const to = new Date(n.getFullYear(), n.getMonth(), n.getDate() + EDIT_DAYS)
+    let events: CalEvent[]
+    try {
+      events = matchEvents(await d.calendar.list(from, to), words)
+    } catch {
+      return say('일정을 읽지 못했어요')
+    }
+    if (on) {
+      const day = dayOf(on).toDateString()
+      events = events.filter((e) => e.start.toDateString() === day)
+      if (events.length === 0) return say(`${when(dayOf(on), true)}에 '${words.join(' ')}' 일정이 없어요`)
+    }
+    if (events.length === 0) return say(`'${words.join(' ')}' 일정을 못 찾았어요(${EDIT_DAYS}일 안)`)
+    return events
+  }
+  /** One event: its card; several: pick one first. */
+  const pickThen = (
+    events: CalEvent[],
+    verb: string,
+    one: (e: CalEvent) => Promise<ToolOutcome>
+  ): Promise<ToolOutcome> => {
+    if (events.length === 1) return one(events[0])
+    const list = events.slice(0, EDIT_CHOICES_MAX)
+    const runners = list.map((e) => () => one(e))
+    return Promise.resolve({
+      confirm: {
+        prompt: {
+          kind: 'card',
+          title: `어느 일정을 ${verb}까요?`,
+          rows: [
+            ...list.map((e, i) => ({ label: `${i + 1}. ${e.title}`, value: when(e.start, e.allDay) })),
+            { label: '', value: "'1번'처럼 말해도 돼요" }
+          ],
+          actions: [...list.map((_, i) => ({ id: pickId(i), label: `${i + 1}번` })), { id: 'no', label: '취소' }]
+        },
+        // "응" names no event (like the candidate card)
+        run: async () => ({ kind: 'bubble', text: '몇 번인지 골라 주세요' }),
+        choices: runners
+      }
+    })
   }
   const openButton = (label: string, url: string) => ({
     id: d.notices.add({ kind: 'open', url }),
@@ -159,6 +233,126 @@ export function createGoogleTools(d: GoogleToolDeps): GoogleTools {
           title: '안 읽은 메일',
           rows,
           actions: [openButton('Gmail 열기', GMAIL_INBOX)],
+          dismiss: true
+        }
+      }
+    },
+
+    async moveEvent(words, date, time, shiftMinutes = 0, on) {
+      const found = await findEvents(words, on)
+      if (!Array.isArray(found)) return found
+      return pickThen(found, '옮길', async (e) => {
+        if (e.allDay && (time || shiftMinutes % 1440 !== 0)) return say('종일 일정은 날짜로만 옮길 수 있어요')
+        const day = date ? dayOf(date) : e.start
+        const [h, m] = time ? time.split(':').map(Number) : [e.start.getHours(), e.start.getMinutes()]
+        const start = shiftMinutes
+          ? e.allDay
+            ? new Date(e.start.getFullYear(), e.start.getMonth(), e.start.getDate() + shiftMinutes / 1440)
+            : new Date(e.start.getTime() + shiftMinutes * 60_000)
+          : e.allDay
+            ? new Date(day.getFullYear(), day.getMonth(), day.getDate())
+            : new Date(day.getFullYear(), day.getMonth(), day.getDate(), h, m)
+        const end = new Date(start.getTime() + (e.end.getTime() - e.start.getTime()))
+        const prompt: Presentation = {
+          kind: 'card',
+          title: '일정을 옮길까요?',
+          rows: [
+            { label: '', value: `${e.title} · ${when(e.start, e.allDay)} → ${when(start, e.allDay)}` },
+            ...(e.recurring ? [{ label: '', value: '반복 일정 중 이번 것만' }] : [])
+          ],
+          actions: [
+            { id: 'yes', label: '옮기기' },
+            { id: 'no', label: '취소' }
+          ]
+        }
+        return askOrRun('fileChange', d.safeMode(), prompt, async () => {
+          try {
+            await d.calendar.move(e.id, start, end, e.allDay, d.tz)
+          } catch (err) {
+            console.error('[haru] calendar move failed:', err instanceof Error ? err.message : err)
+            return say('일정을 옮기지 못했어요')
+          }
+          d.afterInsert()
+          return say(`${e.title} 일정을 옮겼어요`)
+        })
+      })
+    },
+
+    async deleteEvent(words, on) {
+      const found = await findEvents(words, on)
+      if (!Array.isArray(found)) return found
+      return pickThen(found, '지울', async (e) => {
+        const prompt: Presentation = {
+          kind: 'card',
+          title: '일정을 지울까요?',
+          rows: [
+            { label: '', value: `${e.title} · ${when(e.start, e.allDay)}` },
+            ...(e.recurring ? [{ label: '', value: '반복 일정 중 이번 것만' }] : [])
+          ],
+          actions: [
+            { id: 'yes', label: '지우기' },
+            { id: 'no', label: '취소' }
+          ]
+        }
+        return askOrRun('delete', d.safeMode(), prompt, async () => {
+          try {
+            await d.calendar.remove(e.id)
+          } catch (err) {
+            console.error('[haru] calendar delete failed:', err instanceof Error ? err.message : err)
+            return say('일정을 지우지 못했어요')
+          }
+          d.afterInsert()
+          return say(`${e.title} 일정을 지웠어요`)
+        })
+      })
+    },
+
+    async addTask(title) {
+      const no = blocked()
+      if (no) return no
+      if (!d.tasksGranted()) return say(NO_TASKS)
+      const prompt: Presentation = {
+        kind: 'card',
+        title: '할 일에 넣을까요?',
+        rows: [{ label: '', value: title }],
+        actions: [
+          { id: 'yes', label: '넣기' },
+          { id: 'no', label: '취소' }
+        ]
+      }
+      const run = async (): Promise<ToolOutcome> => {
+        try {
+          await d.tasks.add(title)
+        } catch (err) {
+          if (isForbidden(err)) return say(NO_TASKS)
+          console.error('[haru] tasks add failed:', err instanceof Error ? err.message : err)
+          return say('할 일에 넣지 못했어요')
+        }
+        return say('할 일에 넣었어요')
+      }
+      return { confirm: { prompt, run } }
+    },
+
+    async showTasks() {
+      const no = blocked()
+      if (no) return no
+      if (!d.tasksGranted()) return say(NO_TASKS)
+      let items
+      try {
+        items = await d.tasks.list()
+      } catch (err) {
+        if (isForbidden(err)) return say(NO_TASKS)
+        return say('할 일을 읽지 못했어요')
+      }
+      if (items.length === 0) return say('남은 할 일이 없어요')
+      return {
+        present: {
+          kind: 'card',
+          title: `할 일 ${items.length}개`,
+          rows: items.map((t) => {
+            const [, m, day] = t.due ? t.due.split('-').map(Number) : []
+            return { label: t.due ? `${m}/${day}` : '', value: t.title }
+          }),
           dismiss: true
         }
       }

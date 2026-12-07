@@ -13,8 +13,8 @@ describe('eval set without AI', () => {
   for (const c of CASES.filter((c) => c.layer === 'rule' && !c.known)) {
     test(`rule: ${name(c)}`, async () => {
       const r = await runCase(c)
-      // Making a macro is no command run, so it leaves no history line
-      const anyone = c.expect.do === 'nothing' || c.expect.do === 'saveMacro'
+      // Making a macro or a routine is no command run, so it leaves no history line
+      const anyone = c.expect.do === 'nothing' || c.expect.do === 'saveMacro' || c.expect.do === 'defineRoutine'
       expect({ actual: r.actions.map(show), handledBy: r.handledBy }).toEqual({
         actual: c.expectAll ? c.expectAll.map(show) : c.expect.do === 'nothing' ? [] : [show(c.expect)],
         handledBy: anyone ? r.handledBy : 'rule'

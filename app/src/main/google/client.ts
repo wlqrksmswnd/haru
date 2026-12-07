@@ -72,6 +72,18 @@ export class GoogleClient {
     })
   }
 
+  patch<T>(url: string, body: unknown): Promise<T> {
+    return this.call<T>(url, {
+      method: 'PATCH',
+      body: JSON.stringify(body),
+      headers: { 'content-type': 'application/json' }
+    })
+  }
+
+  delete(url: string): Promise<unknown> {
+    return this.call<unknown>(url, { method: 'DELETE' })
+  }
+
   private async token(force: boolean): Promise<string> {
     if (this.expired || !this.refresh) throw new NotConnectedError()
     const a = this.access

@@ -13,11 +13,23 @@ export type Macro = { name: string; steps: ExecIntent[]; at: number }
 export const MAX_MACROS = 30
 /** Commands that ask first (a card in the middle of a macro would stall it): never in a macro. */
 export function isConfirmStep(i: ExecIntent): boolean {
-  return i.kind === 'killPort' || i.kind === 'addEvent' || (i.kind === 'docker' && i.op === 'stop')
+  return (
+    i.kind === 'killPort' ||
+    i.kind === 'addEvent' ||
+    i.kind === 'moveEvent' ||
+    i.kind === 'deleteEvent' ||
+    i.kind === 'addTask' ||
+    (i.kind === 'docker' && i.op === 'stop')
+  )
 }
 /** What a confirm step does, for "확인이 필요한 명령(…)은 묶을 수 없어요". */
 export function confirmStepLabel(i: ExecIntent): string {
-  return i.kind === 'killPort' ? '포트 끄기' : i.kind === 'docker' ? '컨테이너 끄기' : '일정 저장'
+  if (i.kind === 'killPort') return '포트 끄기'
+  if (i.kind === 'docker') return '컨테이너 끄기'
+  if (i.kind === 'moveEvent') return '일정 옮기기'
+  if (i.kind === 'deleteEvent') return '일정 지우기'
+  if (i.kind === 'addTask') return '할 일 넣기'
+  return '일정 저장'
 }
 /** Words after the name that only say "do it": "집중 모드 켜줘", "집중 모드를 시작해". */
 const DO_IT = /(?:\s+(?:켜|켜기|시작|시작해|실행|실행해|해|돌려|on))+$/i
@@ -62,10 +74,18 @@ export function stepLabel(i: ExecIntent): string {
       return 'Claude 창 보기'
     case 'showMail':
       return '메일 보기'
+    case 'addTask':
+      return `할 일 넣기: ${i.title}`
+    case 'showTasks':
+      return '할 일 보기'
     case 'showSchedule':
       return i.day === 'today' ? '오늘 일정 보기' : '내일 일정 보기'
     case 'addEvent':
       return `일정 저장: ${i.event.title}`
+    case 'moveEvent':
+      return `일정 옮기기: ${i.words.join(' ')}`
+    case 'deleteEvent':
+      return `일정 지우기: ${i.words.join(' ')}`
     case 'closeApp':
       return `${i.app} 끄기`
     case 'volume':
@@ -80,6 +100,20 @@ export function stepLabel(i: ExecIntent): string {
       return `${i.name} 폴더 열기`
     case 'recentFiles':
       return '최근 파일 보기'
+    case 'setReminder':
+      return i.label ? `'${i.label}' 알림 맞추기` : '알림 맞추기'
+    case 'showTimers':
+      return '알림 보기'
+    case 'cancelTimer':
+      return '알림 취소'
+    case 'laterCommand':
+      return '나중에 할 명령'
+    case 'watch':
+      return '지켜보기'
+    case 'showWatches':
+      return '지켜보는 것 보기'
+    case 'stopWatch':
+      return '지켜보기 그만'
     case 'docker':
       return i.op === 'list' ? '컨테이너 보기' : `${i.name} 컨테이너 ${i.op === 'start' ? '켜기' : '끄기'}`
     case 'media':

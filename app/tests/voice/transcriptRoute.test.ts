@@ -162,3 +162,14 @@ test('wake without wake word: the clipboard is not sent anywhere', () => {
   expect(routeTranscript('복사한 거 영어로', 'wake').kind).toBe('ignore')
   expect(routeTranscript('복사한 거 보여줘', 'wake').kind).toBe('ignore')
 })
+
+test('a reminder without the wake word is still set (stage 3.5-4)', () => {
+  expect(routeTranscript('10분 뒤에 알려줘', 'wake')).toMatchObject({ kind: 'handle' })
+  expect(routeTranscript('타이머 취소해줘', 'wake')).toMatchObject({ kind: 'handle' })
+})
+
+test('wake without wake word: routines and event edits are not taken (video speech)', () => {
+  for (const t of ['1번 루틴 지워줘', '평일 8시마다 일정 요약해줘', '치과 일정 지워줘', '치과 일정 4시로 옮겨줘'])
+    expect(routeTranscript(t, 'wake').kind, t).toBe('ignore')
+  expect(routeTranscript('하루야 1번 루틴 지워줘', 'wake')).toEqual({ kind: 'handle', text: '1번 루틴 지워줘', ai: true })
+})

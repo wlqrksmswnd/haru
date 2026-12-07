@@ -1,3 +1,4 @@
+import type { WatchSpec } from '../watch/watchParse'
 import type { NewEvent } from '../google/calendar'
 import type { FileQuery } from '../tools/fileSearch'
 import type { KnownFolder } from './fileParse'
@@ -79,6 +80,31 @@ export type Intent =
   | { kind: 'openFolder'; folder: KnownFolder | null; name: string }
   /** "최근 파일 보여줘": the files Windows lists as recently used */
   | { kind: 'recentFiles' }
+  /** "10분 뒤에 라면 알려줘" (stage 3.5-4). tooFar: more than a week away (at is 0). */
+  /** inMs: counted from when it runs ("10분 뒤에"), so a macro or routine step stays relative. */
+  | { kind: 'setReminder'; at: number; label: string; tooFar?: true; inMs?: number }
+  | { kind: 'showTimers' }
+  /** null: the newest one made; a number: the Nth by time. */
+  | { kind: 'cancelTimer'; index: number | null }
+  /** "10분 뒤에 서버 켜줘": a command for later, which Haru does not run (now or later). */
+  | { kind: 'laterCommand' }
+  /** "다운로드 끝나면 알려줘", "'배송 완료' 뜨면 알려줘" (stage 3.5-4): watched without the AI. */
+  | { kind: 'watch'; spec: WatchSpec }
+  | { kind: 'showWatches' }
+  /** "치과 일정 4시로 옮겨줘": title words; date YYYY-MM-DD and time HH:MM, null = kept. */
+  /** on: the day the event is on, when said ("내일 회의 …"), so another day's is not picked. */
+  | { kind: 'moveEvent'; words: string[]; date: string | null; time: string | null; shiftMinutes?: number; on?: string }
+  /** "치과 일정 지워줘" */
+  | { kind: 'deleteEvent'; words: string[]; on?: string }
+  /** "할 일에 우유 사기 추가해줘" (Google Tasks) */
+  | { kind: 'addTask'; title: string }
+  | { kind: 'showTasks' }
+  /** null: all; a number: the Nth. */
+  | { kind: 'stopWatch'; index: number | null }
+  /** "평일 8시마다 일정 요약해줘": days 0 (Sunday)…6, time HH:MM, step sentences. */
+  | { kind: 'defineRoutine'; days: number[]; time: string; steps: string[] }
+  | { kind: 'showRoutines' }
+  | { kind: 'forgetRoutine'; index: number }
 export type CardRow = { label: string; value: string }
 /**
  * Card buttons: yes/no, `pick:<i>` for the i-th (0-based) choice, and on an AI answer card
@@ -98,6 +124,8 @@ export type ActionId =
   | `reveal:${number}`
   /** A Google notice or card button: what it does is kept in google/notices.ts under this number. */
   | `google:${number}`
+  /** A watch notice (a finished download): what it reveals is kept in watch/watchers.ts. */
+  | `watch:${number}`
 export const pickId = (i: number): ActionId => `pick:${i}`
 export function isActionId(v: unknown): v is ActionId {
   return (
@@ -106,7 +134,7 @@ export function isActionId(v: unknown): v is ActionId {
     v === 'copy' ||
     v === 'showClaude' ||
     v === 'forget' ||
-    (typeof v === 'string' && (/^pick:\d{1,2}$/.test(v) || /^open:\d$/.test(v) || /^reveal:\d$/.test(v) || /^google:\d{1,6}$/.test(v)))
+    (typeof v === 'string' && (/^pick:\d{1,2}$/.test(v) || /^open:\d$/.test(v) || /^reveal:\d$/.test(v) || /^google:\d{1,6}$/.test(v) || /^watch:\d{1,6}$/.test(v)))
   )
 }
 export type Presentation =

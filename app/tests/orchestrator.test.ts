@@ -3,6 +3,9 @@ import { matchIntent as matchIntentReal } from '../src/main/commands/matcher'
 import { Orchestrator, type Deps, type HaruState } from '../src/main/orchestrator'
 import type { Intent, Presentation, ToolOutcome } from '../src/main/commands/types'
 import type { Project } from '../src/main/context/projects'
+import { TimerBook, type TimerEntry } from '../src/main/routine/timers'
+import { RoutineBook } from '../src/main/routine/routines'
+import { HOLD_MS } from '../src/main/commands/types'
 
 const bubble = (text: string): Presentation => ({ kind: 'bubble', text })
 const proj: Project = { name: 'blog', path: 'C:\\p\\blog' }
@@ -402,9 +405,11 @@ test('unknown rule goes to AI and runs its intent', async () => {
     { killPort }
   )
   await orch.handleTranscript('8081에 있는 거 꺼줘')
+  // now: reminders made by the AI count from when the sentence was said (stage 3.5-4)
   expect(interpret).toHaveBeenCalledWith('8081에 있는 거 꺼줘', {
     apps: ['Discord', 'Google Chrome'],
-    projects: ['blog']
+    projects: ['blog'],
+    now: 0
   })
   expect(context).toHaveBeenCalled()
   expect(killPort).toHaveBeenCalledWith(8081)
@@ -2595,4 +2600,292 @@ test('a missed file search keeps no sentence in the history', async () => {
     expect(l.record).toHaveBeenCalled()
     for (const c of l.record.mock.calls) expect((c[0] as { text: unknown }).text).toBeNull()
   }
+})
+
+describe('timers (stage 3.5-4)', () => {
+  function timerSetup(start = new Date(2026, 11, 7, 10, 0).getTime()) {
+    const clock = { t: start }
+    let saved: TimerEntry[] = []
+    const timers = new TimerBook({ get: () => saved, set: (t) => (saved = t) }, () => clock.t)
+    const interpret = vi.fn()
+    const record = vi.fn()
+    const s = setup({
+      match: (t) => matchIntentReal(t, new Date(clock.t)),
+      now: () => clock.t,
+      timers,
+      ai: { interpreter: { interpret }, context: async () => ({ apps: [], projects: [] }) },
+      learning: {
+        match: () => [],
+        learn: () => null,
+        used: vi.fn(),
+        forget: vi.fn(),
+        candidates: async () => [],
+        record,
+        stats: () => ({ phrases: 0, noAiRate: null })
+      }
+    })
+    return { ...s, clock, timers, interpret, record }
+  }
+
+  test('setting one: a bubble, no AI, the history keeps only the kind', async () => {
+    const { orch, presented, interpret, record } = timerSetup()
+    await orch.handleTranscript('10분 뒤에 라면 알려줘')
+    expect(presented).toEqual([bubble('10:10에 알려 드릴게요: 라면')])
+    expect(interpret).not.toHaveBeenCalled()
+    expect(record).toHaveBeenCalledWith(expect.objectContaining({ text: null, kind: 'setReminder', by: 'rule' }))
+  })
+
+  test('when the time comes: a held priority notice; a label-less timer says how long', async () => {
+    const { orch, presented, clock } = timerSetup()
+    await orch.handleTranscript('10분 뒤에 라면 알려줘')
+    await orch.handleTranscript('30초 타이머')
+    const spy = vi.spyOn(orch, 'notifyWhenFree')
+    clock.t += 30_000
+    orch.checkTimers()
+    expect(spy).toHaveBeenLastCalledWith({ kind: 'bubble', text: '30초 됐어요', holdMs: HOLD_MS }, { priority: true })
+    clock.t += 10 * 60_000
+    orch.checkTimers()
+    expect(presented.at(-1)).toEqual({ kind: 'bubble', text: '알림: 라면 (10:00에 맞춤)', holdMs: HOLD_MS })
+    orch.checkTimers()
+    expect(spy).toHaveBeenCalledTimes(2)
+  })
+
+  test('missed while Haru was off: one bubble for all of them, a day-old one dropped', async () => {
+    const { orch, presented, clock, timers } = timerSetup()
+    timers.add(new Date(2026, 11, 7, 10, 10).getTime(), '라면')
+    timers.add(new Date(2026, 11, 7, 15, 0).getTime(), '회의')
+    timers.add(new Date(2026, 11, 6, 9, 0).getTime(), '어제 것')
+    clock.t = new Date(2026, 11, 7, 16, 0).getTime()
+    orch.checkTimers()
+    expect(presented).toEqual([{ kind: 'bubble', text: '놓친 알림: 라면(10:10), 회의(15:00)', holdMs: HOLD_MS }])
+    expect(timers.list()).toEqual([])
+  })
+
+  test('show, cancel, too far, and a command for later', async () => {
+    const { orch, presented, deps } = timerSetup()
+    await orch.handleTranscript('타이머 보여줘')
+    expect(presented.at(-1)).toEqual(bubble('맞춰 둔 알림이 없어요'))
+    await orch.handleTranscript('10분 뒤에 라면 알려줘')
+    await orch.handleTranscript('3시에 회의 알려줘')
+    await orch.handleTranscript('타이머 보여줘')
+    expect(presented.at(-1)).toMatchObject({
+      kind: 'card',
+      title: '알림 2개',
+      rows: [
+        { label: '1번', value: '10:10 라면 · 10분 남음' },
+        { label: '2번', value: '15:00 회의 · 5시간 남음' }
+      ]
+    })
+    await orch.handleTranscript('타이머 취소해줘')
+    expect(presented.at(-1)).toEqual(bubble('15:00 회의 알림을 취소했어요'))
+    await orch.handleTranscript('1번 타이머 취소해줘')
+    expect(presented.at(-1)).toEqual(bubble('10:10 라면 알림을 취소했어요'))
+    await orch.handleTranscript('타이머 취소해줘')
+    expect(presented.at(-1)).toEqual(bubble('취소할 알림이 없어요'))
+    await orch.handleTranscript('다음 달 1일 9시에 알려줘')
+    expect(presented.at(-1)).toEqual(bubble('일주일 안의 알림만 맞출 수 있어요. 더 먼 것은 일정으로 넣어 주세요'))
+    await orch.handleTranscript('10분 뒤에 서버 켜줘')
+    expect(presented.at(-1)).toEqual(bubble("나중에 하는 명령은 아직 못 해요. '10분 뒤에 알려줘'는 돼요"))
+    expect(deps.servers.start).not.toHaveBeenCalled()
+  })
+
+  test('a reminder for tomorrow says the date', async () => {
+    const { orch, presented } = timerSetup()
+    await orch.handleTranscript('오전 9시에 깨워줘')
+    expect(presented).toEqual([bubble('12/8 09:00에 알려 드릴게요')])
+  })
+})
+
+describe('routines (stage 3.5-4)', () => {
+  function routineSetup(start = new Date(2026, 11, 6, 12, 0).getTime()) {
+    const clock = { t: start }
+    let saved: import('../src/main/routine/routines').Routine[] = []
+    const routines = new RoutineBook({ get: () => saved, set: (r) => (saved = r) }, () => clock.t)
+    let savedTimers: TimerEntry[] = []
+    const timers = new TimerBook({ get: () => savedTimers, set: (t) => (savedTimers = t) }, () => clock.t)
+    const interpret = vi.fn()
+    const record = vi.fn()
+    const showSchedule = vi.fn(async (): Promise<ToolOutcome> => ({ present: { kind: 'card', title: '오늘 일정 2개', rows: [] } }))
+    const s = setup({
+      match: (t) => matchIntentReal(t, new Date(clock.t)),
+      now: () => clock.t,
+      routines,
+      timers,
+      google: { showSchedule } as unknown as Deps['google'],
+      ai: { interpreter: { interpret }, context: async () => ({ apps: [], projects: [] }) },
+      learning: {
+        match: () => [],
+        learn: () => null,
+        used: vi.fn(),
+        forget: vi.fn(),
+        candidates: async () => [],
+        record,
+        stats: () => ({ phrases: 0, noAiRate: null })
+      }
+    })
+    return { ...s, clock, routines, timers, interpret, showSchedule, record }
+  }
+
+  // final review: a step's reminder kept the time it was said, not the time the routine runs
+  test('a reminder step counts from when the routine runs', async () => {
+    const { orch, routines, timers, clock } = routineSetup()
+    await orch.handleTranscript('평일 8시마다 10분 뒤에 알려줘')
+    await orch.handleAction('yes')
+    expect(routines.list().length).toBe(1)
+    clock.t = new Date(2026, 11, 7, 8, 0).getTime()
+    await orch.checkRoutines()
+    expect(timers.list().map((t) => t.at)).toEqual([new Date(2026, 11, 7, 8, 10).getTime()])
+  })
+
+  test('"○○라고 알려줘" in a routine reminds when it runs', async () => {
+    const { orch, presented, routines, timers, clock, interpret } = routineSetup()
+    await orch.handleTranscript('매일 9시마다 물 마시라고 알려줘')
+    expect(presented.at(-1)).toMatchObject({ kind: 'card', rows: [{ label: '1', value: "'물 마시기' 알림 맞추기" }] })
+    await orch.handleAction('yes')
+    clock.t = new Date(2026, 11, 7, 9, 0).getTime()
+    await orch.checkRoutines()
+    expect(timers.list()).toMatchObject([{ at: clock.t, label: '물 마시기' }])
+    expect(interpret).not.toHaveBeenCalled()
+    expect(routines.list().length).toBe(1)
+  })
+
+  test('a reminder at a clock time is not a routine step', async () => {
+    const { orch, presented, routines } = routineSetup()
+    await orch.handleTranscript('매일 9시마다 3시에 회의 알려줘')
+    expect(presented).toEqual([bubble('시각을 정한 알림은 루틴에 넣을 수 없어요')])
+    expect(routines.list()).toEqual([])
+  })
+
+  test('make one: a card of its steps, saved on yes', async () => {
+    const { orch, presented, routines } = routineSetup()
+    await orch.handleTranscript('평일 8시마다 일정 요약해줘')
+    expect(presented[0]).toMatchObject({
+      kind: 'card',
+      title: '평일 08:00마다 이렇게 할까요?',
+      rows: [{ label: '1', value: '오늘 일정 보기' }]
+    })
+    expect(routines.list()).toEqual([])
+    await orch.handleAction('yes')
+    expect(presented.at(-1)).toEqual(bubble('평일 08:00 루틴을 만들었어요'))
+    expect(routines.list()).toMatchObject([{ days: [1, 2, 3, 4, 5], time: '08:00', steps: [{ kind: 'showSchedule', day: 'today' }] }])
+  })
+
+  test('a step that asks first is refused', async () => {
+    const { orch, presented, routines } = routineSetup()
+    await orch.handleTranscript('매일 9시마다 3000번 포트 꺼줘')
+    expect(presented).toEqual([bubble('확인이 필요한 명령(포트 끄기)은 루틴에 넣을 수 없어요')])
+    expect(routines.list()).toEqual([])
+  })
+
+  test('at its time it runs, shows one card when free, calls no AI', async () => {
+    const { orch, routines, showSchedule, interpret, clock } = routineSetup()
+    routines.add({ days: [1, 2, 3, 4, 5], time: '08:00', steps: [{ kind: 'showSchedule', day: 'today' }], label: '평일 08:00' })
+    const spy = vi.spyOn(orch, 'notifyWhenFree')
+    clock.t = new Date(2026, 11, 7, 8, 0).getTime()
+    await orch.checkRoutines()
+    expect(showSchedule).toHaveBeenCalledWith('today')
+    expect(spy).toHaveBeenCalledWith({
+      kind: 'card',
+      title: "'평일 08:00' 루틴 실행했어요",
+      rows: [{ label: '1', value: '오늘 일정 보기 — 오늘 일정 2개' }],
+      holdMs: HOLD_MS
+    })
+    await orch.checkRoutines()
+    expect(showSchedule).toHaveBeenCalledTimes(1)
+    expect(interpret).not.toHaveBeenCalled()
+  })
+
+  test('show and forget', async () => {
+    const { orch, presented, routines } = routineSetup()
+    await orch.handleTranscript('루틴 보여줘')
+    expect(presented.at(-1)).toEqual(bubble('만든 루틴이 없어요'))
+    routines.add({ days: [1, 2, 3, 4, 5], time: '08:00', steps: [{ kind: 'showSchedule', day: 'today' }], label: '평일 08:00' })
+    await orch.handleTranscript('루틴 보여줘')
+    expect(presented.at(-1)).toMatchObject({ kind: 'card', title: '루틴 1개', rows: [{ label: '1번', value: '평일 08:00 · 오늘 일정 보기' }] })
+    await orch.handleTranscript('1번 루틴 지워줘')
+    expect(presented.at(-1)).toEqual(bubble('평일 08:00 루틴을 지웠어요'))
+    await orch.handleTranscript('3번 루틴 지워줘')
+    expect(presented.at(-1)).toEqual(bubble('3번 루틴은 없어요'))
+  })
+})
+
+describe('watching (stage 3.5-4)', () => {
+  function watchSetup(over: Partial<Deps> = {}) {
+    const add = vi.fn(async () => '다운로드가 끝나면 알려 드릴게요')
+    const watchers = { add, list: vi.fn(() => [] as { label: string; since: number }[]), stop: vi.fn(() => 0), act: vi.fn() }
+    const interpret = vi.fn()
+    const s = setup({
+      match: (t) => matchIntentReal(t),
+      watchers,
+      watchTarget: () => ({ hwnd: 5, title: '쿠팡 - Chrome', pid: 9 }),
+      ai: { interpreter: { interpret }, context: async () => ({ apps: [], projects: [] }) },
+      ...over
+    })
+    return { ...s, watchers, add, interpret }
+  }
+
+  test('a download: the watcher says what it will do; no AI', async () => {
+    const { orch, presented, add, interpret } = watchSetup()
+    await orch.handleTranscript('다운로드 끝나면 알려줘')
+    expect(add).toHaveBeenCalledWith({ kind: 'download' }, null)
+    expect(presented).toEqual([bubble('다운로드가 끝나면 알려 드릴게요')])
+    expect(interpret).not.toHaveBeenCalled()
+  })
+
+  test('a window watch gets the window in front; none known says so', async () => {
+    const { orch, add } = watchSetup()
+    await orch.handleTranscript('이 창 닫히면 알려줘')
+    expect(add).toHaveBeenCalledWith({ kind: 'windowClosed', reason: 'window' }, { hwnd: 5, title: '쿠팡 - Chrome', pid: 9 })
+    const none = watchSetup({ watchTarget: () => null })
+    await none.orch.handleTranscript('이 창 닫히면 알려줘')
+    expect(none.add).not.toHaveBeenCalled()
+    expect(none.presented).toEqual([bubble('어느 창인지 모르겠어요. 그 창을 앞에 두고 다시 말해 주세요')])
+  })
+
+  test('build, Claude Code and Codex', async () => {
+    const running = watchSetup({ tasksRunning: () => true })
+    await running.orch.handleTranscript('빌드 끝나면 알려줘')
+    expect(running.presented).toEqual([bubble('끝나면 알려 드릴게요')])
+    const idle = watchSetup({ tasksRunning: () => false })
+    await idle.orch.handleTranscript('빌드 끝나면 알려줘')
+    expect(idle.presented).toEqual([
+      bubble("하루가 돌린 빌드·테스트만 알 수 있어요. 터미널에 뜨는 글로 볼까요? 예: '완료 뜨면 알려줘'")
+    ])
+    const on = watchSetup({ claudeNotifyOn: () => true })
+    await on.orch.handleTranscript('클로드 끝나면 알려줘')
+    expect(on.presented).toEqual([bubble('끝나면 알려 드릴게요')])
+    const off = watchSetup({ claudeNotifyOn: () => false })
+    await off.orch.handleTranscript('클로드 끝나면 알려줘')
+    expect(off.presented).toEqual([bubble("Claude Code 알림이 꺼져 있어요. 트레이에서 'Claude Code 알림'을 켜 주세요")])
+    const codex = watchSetup()
+    await codex.orch.handleTranscript('코덱스 끝나면 알려줘')
+    expect(codex.presented).toEqual([bubble('Codex는 아직 못 봐요')])
+  })
+
+  test('list and stop; a watch notice click reveals', async () => {
+    const { orch, presented, watchers } = watchSetup({ now: () => 600_000 })
+    await orch.handleTranscript('지켜보는 거 보여줘')
+    expect(presented.at(-1)).toEqual(bubble('지켜보는 게 없어요'))
+    watchers.list.mockReturnValue([{ label: '다운로드', since: 0 }])
+    await orch.handleTranscript('지켜보는 거 보여줘')
+    expect(presented.at(-1)).toMatchObject({ kind: 'card', title: '지켜보는 것 1개', rows: [{ label: '1번', value: '다운로드 · 10분째' }] })
+    watchers.stop.mockReturnValue(1)
+    await orch.handleTranscript('그만 지켜봐')
+    expect(watchers.stop).toHaveBeenCalledWith(null)
+    expect(presented.at(-1)).toEqual(bubble('1개 그만 볼게요'))
+    await orch.handleAction('watch:3')
+    expect(watchers.act).toHaveBeenCalledWith(3)
+  })
+})
+
+test('an AI routine shows the routine card (stage 3.5-4)', async () => {
+  const add = vi.fn(() => ({}) as never)
+  const { orch, presented } = aiSetup([{ kind: 'routine', days: [1], time: '08:30', steps: ['메일 온 거 있어?'] }], {
+    match: (t) => matchIntentReal(t),
+    routines: { add, list: vi.fn(() => []), remove: vi.fn(), due: vi.fn(() => []) }
+  })
+  await orch.handleTranscript('매주 월요일 아침마다 메일 확인해줘')
+  expect(presented.at(-1)).toMatchObject({ kind: 'card', title: '월요일 08:30마다 이렇게 할까요?' })
+  await orch.handleAction('yes')
+  expect(add).toHaveBeenCalledWith(expect.objectContaining({ days: [1], time: '08:30' }))
 })

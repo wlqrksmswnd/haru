@@ -35,7 +35,9 @@ test('returns defaults for missing file', () => {
     rules: [],
     macros: {},
     google: null,
-    games: { include: [], exclude: [] }
+    games: { include: [], exclude: [] },
+    timers: [],
+    routines: []
   })
 })
 
@@ -106,7 +108,9 @@ test('update persists immediately, creating parent dir, and reloads', () => {
     rules: [],
     macros: {},
     google: null,
-    games: { include: [], exclude: [] }
+    games: { include: [], exclude: [] },
+    timers: [],
+    routines: []
   })
   expect(fs.existsSync(f + '.tmp')).toBe(false)
 })

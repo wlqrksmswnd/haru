@@ -5,6 +5,9 @@ import type { ForegroundInfo } from './projects'
 export type FrontProgram = {
   path: string
   pid: number
+  /** The window's handle and title (stage 3.5-4: "이 창 닫히면 알려줘"). */
+  hwnd: number
+  title: string
   bounds: { x: number; y: number; width: number; height: number }
 }
 export type FrontWindow = { info: ForegroundInfo; program: FrontProgram | null }
@@ -23,7 +26,9 @@ export async function frontWindow(): Promise<FrontWindow> {
     const exe = full ? path.parse(full).name : ''
     return {
       info: { title: w.title, processName: exe || w.owner.name },
-      program: full ? { path: full, pid: w.owner.processId, bounds: { ...w.bounds } } : null
+      program: full
+        ? { path: full, pid: w.owner.processId, hwnd: w.id, title: w.title, bounds: { ...w.bounds } }
+        : null
     }
   } catch (e) {
     console.error('[haru] foreground window lookup failed:', e)

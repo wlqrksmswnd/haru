@@ -136,8 +136,12 @@ function valueOf(intent: ExecIntent): { slot: SlotKind; value: string | number }
       return { slot: 'app', value: intent.app }
     case 'showClaude':
     case 'addEvent':
+    case 'moveEvent':
+    case 'deleteEvent':
     case 'showSchedule':
     case 'showMail':
+    case 'addTask':
+    case 'showTasks':
     case 'arrangeWindows':
     case 'volume':
     case 'media':
@@ -145,6 +149,13 @@ function valueOf(intent: ExecIntent): { slot: SlotKind; value: string | number }
     case 'docker':
     case 'findFiles':
     case 'recentFiles':
+    case 'setReminder':
+    case 'showTimers':
+    case 'cancelTimer':
+    case 'laterCommand':
+    case 'watch':
+    case 'showWatches':
+    case 'stopWatch':
       return null
     case 'openFolder':
       return { slot: 'project', value: intent.name }

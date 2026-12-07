@@ -4,6 +4,8 @@ import { defaultShortcutDirs } from '../tools/apps'
 import type { LearnedPhrase } from '../learn/phrases'
 import type { RuleEntry } from '../learn/rules'
 import type { Macro } from '../learn/macros'
+import type { TimerEntry } from '../routine/timers'
+import type { Routine } from '../routine/routines'
 
 export type Config = {
   /** Listen (talk to Haru). */
@@ -91,9 +93,15 @@ export type Memory = {
     mailSince: number | null
     firedReminders: Record<string, number>
     todoDigestDate: string | null
+    /** What the user granted at sign-in (Google Tasks is optional). */
+    scopes?: string[]
   } | null
   /** Programs the user said are (include) or are not (exclude) games: exe names, lowercase. */
   games: { include: string[]; exclude: string[] }
+  /** Reminders and timers (stage 3.5-4), kept across a restart. */
+  timers: TimerEntry[]
+  /** Routines: commands on chosen days at a time (stage 3.5-4). */
+  routines: Routine[]
 }
 
 export const DEFAULT_MEMORY: Memory = {
@@ -108,7 +116,9 @@ export const DEFAULT_MEMORY: Memory = {
   rules: [],
   macros: {},
   google: null,
-  games: { include: [], exclude: [] }
+  games: { include: [], exclude: [] },
+  timers: [],
+  routines: []
 }
 
 export class JsonStore<T extends object> {

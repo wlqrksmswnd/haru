@@ -57,6 +57,7 @@ public static class HaruNative {
   [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
   [DllImport("user32.dll")] static extern bool BringWindowToTop(IntPtr h);
   [DllImport("user32.dll")] static extern bool PostMessage(IntPtr h, uint msg, IntPtr w, IntPtr l);
+  [DllImport("user32.dll")] static extern bool PrintWindow(IntPtr h, IntPtr hdc, uint flags);
   [DllImport("user32.dll")] static extern void keybd_event(byte vk, byte scan, uint flags, UIntPtr extra);
   [DllImport("user32.dll")] static extern IntPtr MonitorFromWindow(IntPtr h, uint flags);
   [DllImport("dwmapi.dll")] static extern int DwmGetWindowAttribute(IntPtr h, int attr, out RECT r, int size);
@@ -118,6 +119,30 @@ public static class HaruNative {
     SetForegroundWindow(win);
   }
 
+  // The window drawn by itself (PW_RENDERFULLCONTENT: also when covered), as PNG bytes in memory.
+  public static byte[] Capture(long hwnd) {
+    IntPtr h = Win(hwnd);
+    if (IsIconic(h)) throw new Exception("minimized");
+    RECT r;
+    if (!GetWindowRect(h, out r)) throw new Exception("no window");
+    int w = r.Right - r.Left, ht = r.Bottom - r.Top;
+    if (w <= 0 || ht <= 0) throw new Exception("minimized");
+    using (var bmp = new System.Drawing.Bitmap(w, ht)) {
+      using (var g = System.Drawing.Graphics.FromImage(bmp)) {
+        IntPtr dc = g.GetHdc();
+        try { PrintWindow(h, dc, 2); } finally { g.ReleaseHdc(dc); }
+      }
+      using (var ms = new System.IO.MemoryStream()) {
+        bmp.Save(ms, System.Drawing.Imaging.ImageFormat.Png);
+        return ms.ToArray();
+      }
+    }
+  }
+
+  public static bool Exists(long hwnd) {
+    return IsWindow(new IntPtr(hwnd));
+  }
+
   public static void Close(long hwnd) {
     if (!PostMessage(Win(hwnd), WM_CLOSE, IntPtr.Zero, IntPtr.Zero)) throw new Exception("close failed");
   }
@@ -167,7 +192,7 @@ export const HOST_SCRIPT =
   `$ErrorActionPreference = 'Stop'
 try { [Console]::InputEncoding = New-Object System.Text.UTF8Encoding $false } catch {}
 [Console]::OutputEncoding = New-Object System.Text.UTF8Encoding $false
-Add-Type -TypeDefinition @'
+Add-Type -ReferencedAssemblies System.Drawing -TypeDefinition @'
 ` +
   NATIVE_CS +
   `
@@ -175,6 +200,13 @@ Add-Type -TypeDefinition @'
 [HaruNative]::Init()
 $shell = $null
 $search = $null
+$ocr = $null
+$asTask = $null
+function Wait-Op($op, $type) {
+  $t = $asTask.MakeGenericMethod($type).Invoke($null, @($op))
+  if (-not $t.Wait(4000)) { throw 'ocr timeout' }
+  $t.Result
+}
 while ($true) {
   $line = [Console]::In.ReadLine()
   if ($line -eq $null) { break }
@@ -188,6 +220,32 @@ while ($true) {
       'move' { [HaruNative]::Move([long]$r.hwnd, [int]$r.x, [int]$r.y, [int]$r.w, [int]$r.h) }
       'show' { [HaruNative]::Show([long]$r.hwnd, [string]$r.state) }
       'close' { [HaruNative]::Close([long]$r.hwnd) }
+      'exists' { $out.exists = [HaruNative]::Exists([long]$r.hwnd) }
+      'ocr' {
+        $png = [HaruNative]::Capture([long]$r.hwnd)
+        if ($ocr -eq $null) {
+          Add-Type -AssemblyName System.Runtime.WindowsRuntime
+          $null = [Windows.Media.Ocr.OcrEngine,Windows.Foundation,ContentType=WindowsRuntime]
+          $null = [Windows.Graphics.Imaging.BitmapDecoder,Windows.Foundation,ContentType=WindowsRuntime]
+          $asTask = [System.WindowsRuntimeSystemExtensions].GetMethods() | Where-Object {
+            $_.Name -eq 'AsTask' -and $_.GetParameters().Count -eq 1 -and $_.GetParameters()[0].ParameterType.Name -like 'IAsyncOperation?1'
+          } | Select-Object -First 1
+          $engine = [Windows.Media.Ocr.OcrEngine]::TryCreateFromUserProfileLanguages()
+          if ($engine -eq $null) { throw 'no ocr' }
+          $ocr = $engine
+        }
+        $ms = New-Object System.IO.MemoryStream(, $png)
+        $stream = [System.IO.WindowsRuntimeStreamExtensions]::AsRandomAccessStream($ms)
+        $decoder = Wait-Op ([Windows.Graphics.Imaging.BitmapDecoder]::CreateAsync($stream)) ([Windows.Graphics.Imaging.BitmapDecoder])
+        $bitmap = Wait-Op ($decoder.GetSoftwareBitmapAsync()) ([Windows.Graphics.Imaging.SoftwareBitmap])
+        $result = Wait-Op ($ocr.RecognizeAsync($bitmap)) ([Windows.Media.Ocr.OcrResult])
+        $text = (@($result.Lines | ForEach-Object { $_.Text }) -join [string][char]10)
+        if ($text.Length -gt 20000) { $text = $text.Substring(0, 20000) }
+        $out.text = $text
+        $bitmap.Dispose()
+        $stream.Dispose()
+        $ms.Dispose()
+      }
       'key' { [HaruNative]::Key([int]$r.vk) }
       'volume' { $out.level = [HaruNative]::GetVolume(); $out.muted = [HaruNative]::GetMute() }
       'setVolume' { [HaruNative]::SetVolume([int]$r.level); $out.level = [HaruNative]::GetVolume() }

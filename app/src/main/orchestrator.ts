@@ -1,5 +1,6 @@
 import {
   CONFIRM_TTL_MS,
+  HOLD_MS,
   type ActionId,
   type CardRow,
   type Intent,
@@ -25,6 +26,11 @@ import type { AskText } from './ai/oneShot'
 import type { DockerTools } from './tools/docker'
 import type { FileTools } from './tools/files'
 import { siteFor } from './commands/sites'
+import type { TimerBook, TimerEntry } from './routine/timers'
+import type { Routine, RoutineBook } from './routine/routines'
+import { routineLabel } from './routine/routineParse'
+import { parseNotice } from './routine/timeParse'
+import type { Target, Watchers } from './watch/watchers'
 
 export type HaruState = 'idle' | 'listening' | 'working'
 export type AliasKind = 'app' | 'project'
@@ -105,6 +111,18 @@ export type Deps = {
    * exe name (null when nothing is known about the window in front). mode: the menu's switch.
    */
   games?: { mark: (game: boolean) => string | null; mode: (on: boolean) => void }
+  /** Reminders and timers (stage 3.5-4); without it those sentences say they can't. */
+  timers?: Pick<TimerBook, 'add' | 'list' | 'cancel' | 'due'>
+  /** Routines (stage 3.5-4); without it those sentences say they can't. */
+  routines?: Pick<RoutineBook, 'add' | 'list' | 'remove' | 'due'>
+  /** Watching a download, a window or a text (stage 3.5-4); without it those sentences say they can't. */
+  watchers?: Pick<Watchers, 'add' | 'list' | 'stop' | 'act'>
+  /** The window last in front (not Haru's own), for "이 창 닫히면 알려줘". */
+  watchTarget?: () => Target | null
+  /** Whether a build or test Haru started is running (its result is shown when it ends). */
+  tasksRunning?: () => boolean
+  /** Whether the Claude Code notices are on. */
+  claudeNotifyOn?: () => boolean
   present: (p: Presentation) => void
   setState: (s: HaruState) => void
   now?: () => number
@@ -167,7 +185,10 @@ const NOT_EXEC = new Set<string>([
   'showMacros',
   'forgetMacro',
   'calc',
-  'clipboard'
+  'clipboard',
+  'defineRoutine',
+  'showRoutines',
+  'forgetRoutine'
 ])
 const isExec = (i: Intent): i is ExecIntent => !NOT_EXEC.has(i.kind)
 
@@ -240,10 +261,20 @@ const said = (text: string): string =>
 
 const NO_DESKTOP = '창을 다룰 수 없어요'
 const NO_FILES = '파일을 다룰 수 없어요'
+const NO_TIMERS = '알림을 맞출 수 없어요'
+/** A reminder missed while Haru was off longer than this ago is dropped, not shown. */
+const MISSED_MAX_MS = 24 * 3_600_000
+/** Shown this much late (Haru was off or asleep), a reminder is "missed". */
+const LATE_MS = 60_000
+const NO_WATCH = '지켜보기를 쓸 수 없어요'
 const NOT_CONNECTED = "Google에 연결되지 않았어요. 트레이에서 'Google 연결'을 눌러 주세요"
 /** Commands that do not run on a project. */
 const NO_PROJECT = new Set<string>([
   'launchApp',
+  'addTask',
+  'showTasks',
+  'moveEvent',
+  'deleteEvent',
   'checkPort',
   'killPort',
   'showClaude',
@@ -258,12 +289,23 @@ const NO_PROJECT = new Set<string>([
   'docker',
   'findFiles',
   'openFolder',
-  'recentFiles'
+  'recentFiles',
+  'setReminder',
+  'showTimers',
+  'cancelTimer',
+  'laterCommand',
+  'watch',
+  'showWatches',
+  'stopWatch'
 ])
 /** Google commands carry a title and a date: no one-slot phrase template fits them, and the
  * history keeps no sentence for them. */
 const NOT_LEARNED = new Set<string>([
   'addEvent',
+  'addTask',
+  'showTasks',
+  'moveEvent',
+  'deleteEvent',
   'showSchedule',
   'showMail',
   // several windows and places, an op or a level: no one-slot template holds them
@@ -275,11 +317,41 @@ const NOT_LEARNED = new Set<string>([
   'docker',
   // search words may say what the file holds: kept out of the history like a question
   'findFiles',
-  'recentFiles'
+  'recentFiles',
+  // what to be reminded of stays out of the history
+  'setReminder',
+  'showTimers',
+  'cancelTimer',
+  'laterCommand',
+  // a watched text may say what is awaited
+  'watch',
+  'showWatches',
+  'stopWatch'
 ])
 
 /** A miss of these says what was looked for: other commands as candidates would only hide it. */
 const NO_CANDIDATES_ON_MISS = new Set<string>(['findFiles', 'openFolder', 'recentFiles'])
+
+/** "10분", "1시간 30분", "3분 30초", "5시간". */
+function spanText(ms: number): string {
+  const s = Math.max(0, Math.round(ms / 1000))
+  const h = Math.floor(s / 3600)
+  const m = Math.floor((s % 3600) / 60)
+  const sec = s % 60
+  if (h > 0) return m ? `${h}시간 ${m}분` : `${h}시간`
+  if (m > 0) return sec ? `${m}분 ${sec}초` : `${m}분`
+  return `${sec}초`
+}
+
+/** "포트 끄기, 일정 저장" when some steps ask first (they cannot run unattended), else null. */
+function confirmSteps(intents: ExecIntent[]): string | null {
+  const asks = intents.filter(isConfirmStep)
+  return asks.length ? [...new Set(asks.map(confirmStepLabel))].join(', ') : null
+}
+
+/** A reminder at a clock time ("3시에 알려줘") would keep that one day's time in a saved step. */
+const fixedReminder = (intents: ExecIntent[]): boolean =>
+  intents.some((i) => i.kind === 'setReminder' && i.inMs === undefined)
 
 const isMiss = (o: ToolOutcome): boolean => 'present' in o && o.miss === true
 const resultOf = (o: ToolOutcome): HistoryResult =>
@@ -443,6 +515,10 @@ export class Orchestrator {
     if (intent?.kind === 'defineMacro') return this.guarded(() => this.defineMacro(intent.name, intent.steps, opts.ai !== false, source))
     if (intent?.kind === 'showMacros') return this.showMacros()
     if (intent?.kind === 'forgetMacro') return this.forgetMacro(intent.name)
+    if (intent?.kind === 'defineRoutine')
+      return this.guarded(() => this.defineRoutine(intent, opts.ai !== false, source))
+    if (intent?.kind === 'showRoutines') return this.showRoutines()
+    if (intent?.kind === 'forgetRoutine') return this.forgetRoutine(intent.index)
     // A macro's name, before the rules (which would read "집중 모드 켜줘" as an app). Only when the
     // rules read nothing else: a macro named "서버" must not take over "서버 켜줘".
     const macro = this.deps.macros ? this.safely(() => this.deps.macros!.find(text)) : null
@@ -562,6 +638,7 @@ export class Orchestrator {
       return this.guarded(async () => this.show(await this.deps.showClaude()))
     if (id.startsWith('open:')) return this.openSource(Number(id.slice(5)))
     if (id.startsWith('google:')) return this.googleAction(Number(id.slice(7)))
+    if (id.startsWith('watch:')) return void this.safely(() => this.deps.watchers?.act(Number(id.slice(6))))
     if (id === 'forget') return this.forgetLast('hotkey')
     if (id.startsWith('reveal:')) return this.revealPick(Number(id.slice(7)))
     if (id.startsWith('pick:')) await this.choose(Number(id.slice(5)))
@@ -681,6 +758,9 @@ export class Orchestrator {
       case 'answer':
         this.log(u, 'ai', 'question')
         return this.showAnswer(r)
+      case 'routine':
+        this.log(u, 'ai', 'asked')
+        return this.defineRoutine({ kind: 'defineRoutine', days: r.days, time: r.time, steps: r.steps }, true, u.source)
       case 'unknown':
         return unknown()
       case 'error':
@@ -703,9 +783,8 @@ export class Orchestrator {
     ctx: AiContext,
     model?: string
   ): Promise<AiResult> {
-    const r = model
-      ? await ai.interpreter.interpret(text, ctx, { model })
-      : await ai.interpreter.interpret(text, ctx)
+    const at = { ...ctx, now: this.now() }
+    const r = model ? await ai.interpreter.interpret(text, at, { model }) : await ai.interpreter.interpret(text, at)
     if (r.usage) (u.ai ??= []).push({ model: r.usage.model, ms: r.usage.ms, usd: r.usage.usd })
     if (model) console.log('[haru] escalated to', model, r.kind)
     return r
@@ -917,34 +996,13 @@ export class Orchestrator {
     if (this.deps.match(name)) {
       return this.notify(bubble(`'${name}'${name.endsWith('켜') ? '는' : eun(name)} 다른 명령과 겹쳐서 이름으로 쓸 수 없어요`))
     }
-    const intents: ExecIntent[] = []
-    // AI calls for steps go into the history like any other ("AI 얼마나 썼어?")
-    const u: Utterance = { text: name, source, recorded: false }
-    const keep = (): void => {
-      const l = this.deps.learning
-      if (!u.ai || !l) return
-      this.safely(() => l.record({ text: name, source: u.source, by: 'ai', kind: 'defineMacro', result: 'ok', ai: u.ai }))
+    const intents = await this.readSteps(name, 'defineMacro', steps, allowAi, source)
+    if (typeof intents === 'string') {
+      return this.notify(bubble(`'${intents}'${eul(intents)} 알아듣지 못해서 묶음을 만들지 않았어요`))
     }
-    for (const step of steps) {
-      const read = this.deps.match(step)
-      let intent: ExecIntent | null = read && isExec(read) ? read : null
-      const ai = this.deps.ai
-      if (!intent && allowAi && ai) {
-        const r = await this.interpret(ai, u, step, await ai.context())
-        if (r.kind === 'intent') intent = r.intent
-      }
-      if (!intent) {
-        keep()
-        return this.notify(bubble(`'${step}'${eul(step)} 알아듣지 못해서 묶음을 만들지 않았어요`))
-      }
-      intents.push(intent)
-    }
-    keep()
-    const asks = intents.filter(isConfirmStep)
-    if (asks.length > 0) {
-      const what = [...new Set(asks.map(confirmStepLabel))].join(', ')
-      return this.notify(bubble(`확인이 필요한 명령(${what})은 묶을 수 없어요`))
-    }
+    const asks = confirmSteps(intents)
+    if (asks) return this.notify(bubble(`확인이 필요한 명령(${asks})은 묶을 수 없어요`))
+    if (fixedReminder(intents)) return this.notify(bubble('시각을 정한 알림은 묶을 수 없어요'))
     const prompt: Presentation = {
       kind: 'card',
       title: `'${name}'${euro(name)} 이렇게 할까요?`,
@@ -964,8 +1022,55 @@ export class Orchestrator {
   /** Runs every step in order; one that misses or asks first does not stop the rest. */
   private async runMacro(macro: Macro, source: SpeechSource): Promise<void> {
     this.pending = null
+    const rows = await this.runSteps(macro.steps)
+    const l = this.deps.learning
+    if (l) this.safely(() => l.record({ text: macro.name, source, by: 'rule', kind: 'macro', result: 'ok' }))
+    this.notify({ kind: 'card', title: `'${macro.name}' 실행했어요`, rows })
+  }
+
+  /**
+   * Reads each step sentence by the rules, then the AI (when allowed). The commands, or the
+   * first step neither could read. AI calls go into the history like any other.
+   */
+  private async readSteps(
+    name: string,
+    kind: 'defineMacro' | 'defineRoutine',
+    steps: string[],
+    allowAi: boolean,
+    source: SpeechSource
+  ): Promise<ExecIntent[] | string> {
+    const intents: ExecIntent[] = []
+    const u: Utterance = { text: name, source, recorded: false }
+    const keep = (): void => {
+      const l = this.deps.learning
+      if (!u.ai || !l) return
+      this.safely(() => l.record({ text: name, source: u.source, by: 'ai', kind, result: 'ok', ai: u.ai }))
+    }
+    for (const step of steps) {
+      const read = this.deps.match(step)
+      let intent: ExecIntent | null = read && isExec(read) ? read : null
+      // "물 마시라고 알려줘" in a routine: a reminder at the routine's own time
+      const notice = !intent && kind === 'defineRoutine' ? parseNotice(step) : null
+      if (notice) intent = { kind: 'setReminder', at: 0, label: notice.label, inMs: 0 }
+      const ai = this.deps.ai
+      if (!intent && allowAi && ai) {
+        const r = await this.interpret(ai, u, step, await ai.context())
+        if (r.kind === 'intent') intent = r.intent
+      }
+      if (!intent) {
+        keep()
+        return step
+      }
+      intents.push(intent)
+    }
+    keep()
+    return intents
+  }
+
+  /** Runs every step in order; one that misses or asks first does not stop the rest. */
+  private async runSteps(steps: ExecIntent[]): Promise<CardRow[]> {
     const rows: CardRow[] = []
-    for (const [n, step] of macro.steps.entries()) {
+    for (const [n, step] of steps.entries()) {
       let result: string
       try {
         const o = await this.run(step)
@@ -975,9 +1080,73 @@ export class Orchestrator {
       }
       rows.push({ label: `${n + 1}`, value: `${stepLabel(step)} — ${result}` })
     }
+    return rows
+  }
+
+  /** "평일 8시마다 일정 요약해줘": a card of the steps; saved on yes (like a macro). */
+  private async defineRoutine(
+    r: Extract<Intent, { kind: 'defineRoutine' }>,
+    allowAi: boolean,
+    source: SpeechSource
+  ): Promise<void> {
+    this.pending = null
+    const book = this.deps.routines
+    if (!book) return this.notify(bubble('루틴을 만들 수 없어요'))
+    const label = routineLabel(r.days, r.time)
+    const intents = await this.readSteps(label, 'defineRoutine', r.steps, allowAi, source)
+    if (typeof intents === 'string') {
+      return this.notify(bubble(`'${intents}'${eul(intents)} 알아듣지 못해서 루틴을 만들지 않았어요`))
+    }
+    const asks = confirmSteps(intents)
+    if (asks) return this.notify(bubble(`확인이 필요한 명령(${asks})은 루틴에 넣을 수 없어요`))
+    if (fixedReminder(intents)) return this.notify(bubble('시각을 정한 알림은 루틴에 넣을 수 없어요'))
+    const prompt: Presentation = {
+      kind: 'card',
+      title: `${label}마다 이렇게 할까요?`,
+      rows: intents.map((i, n) => ({ label: `${n + 1}`, value: stepLabel(i) })),
+      actions: [
+        { id: 'yes', label: '만들기' },
+        { id: 'no', label: '취소' }
+      ]
+    }
+    const run = async (): Promise<Presentation> => {
+      const saved = book.add({ days: r.days, time: r.time, steps: intents, label })
+      return bubble(saved === 'full' ? '루틴이 20개라 더 만들 수 없어요' : `${label} 루틴을 만들었어요`)
+    }
+    this.show({ confirm: { prompt, run } })
+  }
+
+  private showRoutines(): void {
+    const list = this.deps.routines ? (this.safely(() => this.deps.routines!.list()) ?? []) : []
+    if (list.length === 0) return this.notify(bubble('만든 루틴이 없어요'))
+    this.notify({
+      kind: 'card',
+      title: `루틴 ${list.length}개`,
+      rows: list.map((r, i) => ({ label: `${i + 1}번`, value: `${r.label} · ${r.steps.map(stepLabel).join(', ')}` })),
+      holdMs: ANSWER_HOLD_MS,
+      dismiss: true
+    })
+  }
+
+  private forgetRoutine(index: number): void {
+    const gone = this.deps.routines ? this.safely(() => this.deps.routines!.remove(index)) : null
+    this.notify(bubble(gone ? `${gone.label} 루틴을 지웠어요` : `${index}번 루틴은 없어요`))
+  }
+
+  /** Called every second (Scheduler): routines whose time has come run now, no AI. */
+  async checkRoutines(): Promise<void> {
+    const book = this.deps.routines
+    if (!book) return
+    const due = this.safely(() => book.due(new Date(this.now()))) ?? []
+    for (const r of due) await this.runRoutine(r)
+  }
+
+  /** Runs a routine's steps; the result is one card, shown when no card waits for an answer. */
+  async runRoutine(r: Routine): Promise<void> {
+    const rows = await this.runSteps(r.steps)
     const l = this.deps.learning
-    if (l) this.safely(() => l.record({ text: macro.name, source, by: 'rule', kind: 'macro', result: 'ok' }))
-    this.notify({ kind: 'card', title: `'${macro.name}' 실행했어요`, rows })
+    if (l) this.safely(() => l.record({ text: null, source: 'hotkey', by: 'rule', kind: 'routine', result: 'ok' }))
+    this.notifyWhenFree({ kind: 'card', title: `'${r.label}' 루틴 실행했어요`, rows, holdMs: HOLD_MS })
   }
 
   private showMacros(): void {
@@ -1115,6 +1284,114 @@ export class Orchestrator {
       .map((s) => s.trim())
       .filter((s) => s !== '')
     card(text.length > CLIPBOARD_MAX_CHARS ? [...lines, '앞부분만 봤어요'] : lines, result)
+  }
+
+  /** Reminders and timers (stage 3.5-4): set, show, cancel; a command for later is refused. */
+  private timer(intent: Extract<ExecIntent, { kind: 'setReminder' | 'showTimers' | 'cancelTimer' | 'laterCommand' }>): ToolOutcome {
+    const say = (text: string): ToolOutcome => ({ present: bubble(text) })
+    if (intent.kind === 'laterCommand') return say("나중에 하는 명령은 아직 못 해요. '10분 뒤에 알려줘'는 돼요")
+    const book = this.deps.timers
+    if (!book) return say(NO_TIMERS)
+    switch (intent.kind) {
+      case 'setReminder': {
+        if (intent.tooFar) return say('일주일 안의 알림만 맞출 수 있어요. 더 먼 것은 일정으로 넣어 주세요')
+        const t = book.add(intent.inMs !== undefined ? this.now() + intent.inMs : intent.at, intent.label)
+        if (t === 'full') return say('알림이 20개라 더 맞출 수 없어요')
+        return { present: bubble(`${this.clock(t.at)}에 알려 드릴게요${t.label ? `: ${t.label}` : ''}`), ok: true }
+      }
+      case 'showTimers': {
+        const list = book.list()
+        if (list.length === 0) return say('맞춰 둔 알림이 없어요')
+        return {
+          present: {
+            kind: 'card',
+            title: `알림 ${list.length}개`,
+            rows: list.map((t, i) => ({
+              label: `${i + 1}번`,
+              value: `${this.clock(t.at)}${t.label ? ` ${t.label}` : ''} · ${spanText(t.at - this.now())} 남음`
+            }))
+          }
+        }
+      }
+      case 'cancelTimer': {
+        const t = book.cancel(intent.index)
+        if (!t) return say('취소할 알림이 없어요')
+        return say(`${this.clock(t.at)}${t.label ? ` ${t.label}` : ''} 알림을 취소했어요`)
+      }
+    }
+  }
+
+  /** Watching (stage 3.5-4): a download, a window, a text; a build or Claude Code is told apart. */
+  private async watch(intent: Extract<ExecIntent, { kind: 'watch' | 'showWatches' | 'stopWatch' }>): Promise<ToolOutcome> {
+    const say = (text: string, ok?: true): ToolOutcome => ({ present: bubble(text), ...(ok ? { ok } : {}) })
+    const w = this.deps.watchers
+    if (intent.kind === 'watch') {
+      const s = intent.spec
+      if (s.kind === 'build') {
+        return this.deps.tasksRunning?.()
+          ? say('끝나면 알려 드릴게요', true)
+          : say("하루가 돌린 빌드·테스트만 알 수 있어요. 터미널에 뜨는 글로 볼까요? 예: '완료 뜨면 알려줘'")
+      }
+      if (s.kind === 'claude') {
+        return this.deps.claudeNotifyOn?.()
+          ? say('끝나면 알려 드릴게요', true)
+          : say("Claude Code 알림이 꺼져 있어요. 트레이에서 'Claude Code 알림'을 켜 주세요")
+      }
+      if (s.kind === 'codex') return say('Codex는 아직 못 봐요')
+      if (!w) return say(NO_WATCH)
+      const target = s.kind === 'download' ? null : (this.safely(() => this.deps.watchTarget?.() ?? null) ?? null)
+      if (s.kind !== 'download' && !target) return say('어느 창인지 모르겠어요. 그 창을 앞에 두고 다시 말해 주세요')
+      return say(await w.add(s, target))
+    }
+    if (!w) return say(NO_WATCH)
+    if (intent.kind === 'showWatches') {
+      const list = w.list()
+      if (list.length === 0) return say('지켜보는 게 없어요')
+      return {
+        present: {
+          kind: 'card',
+          title: `지켜보는 것 ${list.length}개`,
+          rows: list.map((x, i) => ({ label: `${i + 1}번`, value: `${x.label} · ${spanText(this.now() - x.since)}째` }))
+        }
+      }
+    }
+    const n = w.stop(intent.index)
+    if (n === 0) return say(intent.index === null ? '지켜보는 게 없어요' : `${intent.index}번은 지켜보고 있지 않아요`)
+    return say(`${n}개 그만 볼게요`)
+  }
+
+  /** "10:10", or "12/8 09:00" when not today. */
+  private clock(at: number): string {
+    const d = new Date(at)
+    const today = new Date(this.now())
+    const hm = `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`
+    return d.toDateString() === today.toDateString() ? hm : `${d.getMonth() + 1}/${d.getDate()} ${hm}`
+  }
+
+  /**
+   * Called every second (Scheduler): reminders whose time has come. Those shown late (Haru was
+   * off or asleep) are gathered in one bubble; a day-old one is dropped. Held and pushed past
+   * an open card (priority), like a verification code.
+   */
+  checkTimers(): void {
+    const book = this.deps.timers
+    if (!book) return
+    const now = this.now()
+    const due = book.due().filter((t) => now - t.at <= MISSED_MAX_MS)
+    if (due.length === 0) return
+    const late = due.some((t) => now - t.at > LATE_MS)
+    let text: string
+    if (late) text = `놓친 알림: ${due.map((t) => `${t.label || '알림'}(${this.clock(t.at)})`).join(', ')}`
+    else if (due.length > 1) text = `알림: ${due.map((t) => t.label || '시간 됐어요').join(', ')}`
+    else text = this.reminderText(due[0])
+    this.notifyWhenFree({ kind: 'bubble', text, holdMs: HOLD_MS }, { priority: true })
+  }
+
+  private reminderText(t: TimerEntry): string {
+    if (t.label) return `알림: ${t.label} (${this.clock(t.createdAt)}에 맞춤)`
+    const span = t.at - t.createdAt
+    // a timer says how long; a clock-time reminder set hours before says the time
+    return span < 3 * 3_600_000 ? `${spanText(span)} 됐어요` : `알림 시간이에요 (${this.clock(t.at)})`
   }
 
   /** "16 곱하기 5는?": a card with a copy button. The history keeps neither the sentence nor the sum. */
@@ -1399,8 +1676,18 @@ export class Orchestrator {
         return d.google ? d.google.addEvent(intent.event) : { present: bubble(NOT_CONNECTED) }
       case 'showSchedule':
         return d.google ? d.google.showSchedule(intent.day) : { present: bubble(NOT_CONNECTED) }
+      case 'moveEvent':
+        return d.google
+          ? d.google.moveEvent(intent.words, intent.date, intent.time, intent.shiftMinutes, intent.on)
+          : { present: bubble(NOT_CONNECTED) }
+      case 'deleteEvent':
+        return d.google ? d.google.deleteEvent(intent.words, intent.on) : { present: bubble(NOT_CONNECTED) }
       case 'showMail':
         return d.google ? d.google.showMail() : { present: bubble(NOT_CONNECTED) }
+      case 'addTask':
+        return d.google ? d.google.addTask(intent.title) : { present: bubble(NOT_CONNECTED) }
+      case 'showTasks':
+        return d.google ? d.google.showTasks() : { present: bubble(NOT_CONNECTED) }
       case 'arrangeWindows':
         return d.desktop ? d.desktop.arrange(intent.placements) : { present: bubble(NO_DESKTOP) }
       case 'closeApp':
@@ -1420,6 +1707,15 @@ export class Orchestrator {
         return d.files ? d.files.openFolder(intent.folder, intent.name) : { present: bubble(NO_FILES) }
       case 'recentFiles':
         return d.files ? d.files.recent() : { present: bubble(NO_FILES) }
+      case 'setReminder':
+      case 'showTimers':
+      case 'cancelTimer':
+      case 'laterCommand':
+        return this.timer(intent)
+      case 'watch':
+      case 'showWatches':
+      case 'stopWatch':
+        return this.watch(intent)
       case 'openSite':
         if (!isWebUrl(intent.url)) return { present: bubble('열 수 없는 주소예요') }
         d.openUrl(intent.url)

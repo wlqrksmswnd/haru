@@ -80,6 +80,32 @@ describe('createCalendar', () => {
     })
   })
 
+  it('moves an event: timed with its zone, all-day by dates; removes by id (stage 3.5-4)', async () => {
+    const patch = vi.fn(async () => ({}))
+    const del = vi.fn(async () => ({}))
+    const cal = createCalendar({ get: vi.fn(), post: vi.fn(), patch, delete: del })
+    await cal.move('e/1', new Date(2026, 11, 8, 16, 0), new Date(2026, 11, 8, 17, 0), false, 'Asia/Seoul')
+    expect(patch.mock.calls[0]).toEqual([
+      'https://www.googleapis.com/calendar/v3/calendars/primary/events/e%2F1',
+      {
+        start: { dateTime: '2026-12-08T16:00:00', timeZone: 'Asia/Seoul' },
+        end: { dateTime: '2026-12-08T17:00:00', timeZone: 'Asia/Seoul' }
+      }
+    ])
+    await cal.move('e2', new Date(2026, 11, 9), new Date(2026, 11, 10), true, 'Asia/Seoul')
+    expect(patch.mock.calls[1][1]).toEqual({ start: { date: '2026-12-09' }, end: { date: '2026-12-10' } })
+    await cal.remove('e2')
+    expect(del).toHaveBeenCalledWith('https://www.googleapis.com/calendar/v3/calendars/primary/events/e2')
+  })
+
+  it('marks one of a recurring series', async () => {
+    const get = vi.fn(async () => ({
+      items: [{ id: 'r_1', summary: '팀 미팅', recurringEventId: 'r', start: { dateTime: '2026-12-08T10:00:00+09:00' }, end: { dateTime: '2026-12-08T11:00:00+09:00' } }]
+    }))
+    const [e] = await createCalendar({ get, post: vi.fn(), patch: vi.fn(), delete: vi.fn() }).list(new Date(), new Date())
+    expect(e.recurring).toBe(true)
+  })
+
   it('inserts an all-day event ending the next day', async () => {
     const post = vi.fn(async () => ({}))
     await createCalendar({ get: vi.fn(), post }).insert(

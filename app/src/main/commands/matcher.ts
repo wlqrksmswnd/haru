@@ -1,16 +1,31 @@
 import { parseKoreanNumber } from './koreanNumber'
 import { fixMishearing } from './mishearing'
 import type { Intent } from './types'
-import { parseMacroDefinition } from './macroParse'
+import { parseMacroDefinition, splitSteps } from './macroParse'
+import { parseRoutine } from '../routine/routineParse'
 import { isMailQuery, parseAddEvent, parseScheduleQuery } from '../google/dateParse'
 import { parseArrange, parseCloseApp } from './windowParse'
 import { parseMedia, parseVolume } from './mediaParse'
 import { parseSite } from './sites'
 import { parseCalc } from './calc'
+import { parseLaterCommand, parseReminder } from '../routine/timeParse'
 import { isRecentFiles, parseFind, parseOpenFolder } from './fileParse'
+import { parseWatch } from '../watch/watchParse'
+import { parseDeleteEvent, parseMoveEvent } from '../google/eventEdit'
+import { isTaskQuery, parseAddTask } from '../google/tasks'
 
 // "음": Whisper often writes a short "응" that way (PC test 2026-12-05)
 const YES = /^(응|음|어|네|예|넵|그래|좋아|맞아|웅)(\s*(그래|좋아|해|해줘))?$/
+/** "타이머 보여줘", "알림 뭐 있어?" (stage 3.5-4). */
+const SHOW_TIMERS = /^(타이머|알림|알람|리마인더)\s*(목록)?\s*(뭐|있|보여|확인|알려)/
+/** "타이머 취소해줘", "2번 알림 취소해줘". */
+const CANCEL_TIMER = /^(?:(\S+?)\s*번\s*)?(타이머|알림|알람|리마인더)\s*(을|를)?\s*(취소|지워|없애|삭제)/
+/** "지켜보는 거 보여줘", "그만 지켜봐", "2번 지켜보기 그만" (stage 3.5-4). */
+const SHOW_WATCHES = /^(지금\s*)?지켜\s*보는\s*(거|것|게)\s*(뭐|있|보여|확인|알려)/
+const STOP_WATCH = /^(?:(\S+?)\s*번\s*)?(?:(?:그만|이제)\s*지켜\s*봐|지켜\s*보(?:기|는\s*거)?\s*(?:을|를)?\s*(?:그만|멈춰|취소|꺼))/
+/** "루틴 보여줘", "1번 루틴 지워줘" (stage 3.5-4). */
+const SHOW_ROUTINES = /^루틴\s*(목록)?\s*(뭐|있|보여|확인|알려)/
+const FORGET_ROUTINE = /^(\S+?)\s*번\s*루틴\s*(을|를)?\s*(지워|삭제|없애|취소|그만)/
 const MISHEARD = /^(잘못\s*(알아\s*)?들었(어|어요|네|잖아)?|그거\s*아니(야|에요|라고))$/
 const LEARNING_STATS = /^(얼마나|뭐|뭘|뭐뭐)\s*배웠(어|어요|니|나)?$/
 const IS_GAME = /^(이것도|이거|이건|이것은|얘도|얘)\s*게임(이야|이에요|이다|임|이라고)?$/
@@ -150,6 +165,15 @@ export function matchIntent(text: string, now: Date = new Date()): Intent | null
   if (forgetMacro) return { kind: 'forgetMacro', name: forgetMacro.replace(/^['"‘“]|['"’”]$/g, '') }
   const macro = parseMacroDefinition(t)
   if (macro) return { kind: 'defineMacro', ...macro }
+  // Routines: a step body like a macro's, so before every command rule
+  const routine = parseRoutine(t)
+  if (routine) return { kind: 'defineRoutine', days: routine.days, time: routine.time, steps: splitSteps(routine.body) }
+  if (SHOW_ROUTINES.test(t)) return { kind: 'showRoutines' }
+  const forgetRoutine = t.match(FORGET_ROUTINE)
+  if (forgetRoutine) {
+    const n = parseKoreanNumber(forgetRoutine[1])
+    if (n !== null && n > 0) return { kind: 'forgetRoutine', index: n }
+  }
   const rule = matchRule(t)
   if (rule) return rule
 
@@ -161,18 +185,52 @@ export function matchIntent(text: string, now: Date = new Date()): Intent | null
       : { kind: 'clipboard', op: 'transform', instruction: t }
   }
 
+  // Timers, before the choice rule ("2번 알림 취소해줘")
+  if (SHOW_TIMERS.test(t)) return { kind: 'showTimers' }
+  const cancelTimer = t.match(CANCEL_TIMER)
+  if (cancelTimer) {
+    const n = cancelTimer[1] ? parseKoreanNumber(cancelTimer[1]) : null
+    return { kind: 'cancelTimer', index: n !== null && n > 0 ? n : null }
+  }
+
+  if (SHOW_WATCHES.test(t)) return { kind: 'showWatches' }
+  const stopWatch = t.match(STOP_WATCH)
+  if (stopWatch) {
+    const n = stopWatch[1] ? parseKoreanNumber(stopWatch[1]) : null
+    return { kind: 'stopWatch', index: n !== null && n > 0 ? n : null }
+  }
+
   const choice = matchChoice(t)
   if (choice) return choice
 
   const calc = parseCalc(t)
   if (calc) return { kind: 'calc', expr: calc.expr, value: 'value' in calc ? calc.value : null }
 
+  // "아침마다 메일 확인해줘": a routine the rules could not read, not a question now (the AI reads it)
+  if (/마다/.test(t) && (parseScheduleQuery(t) || isMailQuery(t))) return null
   // Google, before the app rule: "일정 만들어줘" is no app called 일정
   const day = parseScheduleQuery(t)
   if (day) return { kind: 'showSchedule', day }
   if (isMailQuery(t)) return { kind: 'showMail' }
+  // To-dos before events: "할 일에 ○○ 추가해줘" is no calendar event
+  const task = parseAddTask(t)
+  if (task) return { kind: 'addTask', title: task }
+  if (isTaskQuery(t)) return { kind: 'showTasks' }
+  const move = parseMoveEvent(t, now)
+  if (move) return { kind: 'moveEvent', ...move }
+  const del = parseDeleteEvent(t, now)
+  if (del) return { kind: 'deleteEvent', ...del }
   const ev = parseAddEvent(t, now)
   if (ev) return 'event' in ev ? { kind: 'addEvent', event: ev.event } : null // null: the AI reads the date
+  // Reminders after the calendar ("3시에 회의 잡아줘" is an event), before every command rule
+  const reminder = parseReminder(t, now)
+  if (reminder)
+    return 'tooFar' in reminder
+      ? { kind: 'setReminder', at: 0, label: '', tooFar: true }
+      : { kind: 'setReminder', at: reminder.at, label: reminder.label, ...(reminder.inMs !== undefined ? { inMs: reminder.inMs } : {}) }
+  if (parseLaterCommand(t)) return { kind: 'laterCommand' }
+  const watch = parseWatch(t)
+  if (watch) return { kind: 'watch', spec: watch }
 
   if (t.includes('포트')) {
     const port = matchPort(t)
