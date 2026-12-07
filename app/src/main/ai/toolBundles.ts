@@ -9,7 +9,7 @@ import type { AiResult } from './types'
  * sentence has a word that may need them, so the usual request stays the size it was. Tools are
  * part of the cached prefix: each combination of bundles has its own cache entry.
  */
-export type Bundle = 'window' | 'media' | 'web' | 'docker' | 'file' | 'watch' | 'gcal'
+export type Bundle = 'window' | 'media' | 'web' | 'docker' | 'file' | 'watch' | 'gcal' | 'screen'
 
 const WORDS: [Bundle, RegExp][] = [
   ['window', /창|화면|모니터|왼쪽|오른쪽|위쪽|아래쪽|최대|최소|앞으로|꺼|닫아|종료/],
@@ -19,7 +19,9 @@ const WORDS: [Bundle, RegExp][] = [
   ['file', /파일|문서|폴더|찾아|사진|메모|다운로드|내려받|다운받|바탕화면|최근/],
   // stage 3.5-4: reminders, watching, routines; moving or deleting events and to-dos
   ['watch', /분\s*(뒤|후)|시간\s*(뒤|후)|타이머|알람|깨워|알려|마다|매일|평일|주말|끝나면|뜨면|나오면|닫히면/],
-  ['gcal', /일정|약속|회의|미팅|캘린더|스케줄|할\s*일|투두/]
+  ['gcal', /일정|약속|회의|미팅|캘린더|스케줄|할\s*일|투두/],
+  // stage 3.5-6: a question about what is on the screen
+  ['screen', /이거|이게|이건|저거|저게|저기|여기|보이는|이\s*(?:코드|에러|오류|화면|창|버튼|아이콘|글|메시지)|어디서|어디\s*눌러|뭐라고\s*써/]
 ]
 
 /** gcal only when Google is connected (its tools would only say "not connected"). */
@@ -165,10 +167,16 @@ const BUNDLE_TOOLS: Record<Bundle, () => Anthropic.Messages.Tool[]> = {
       title: { type: 'string', description: '할 일 제목' }
     }),
     tool('showTasks', 'Google 할 일 목록을 보여 준다.', {})
+  ],
+  screen: () => [
+    tool('askScreen', '지금 화면에 보이는 것을 묻는 말. 화면을 찍어 답한다. 화면을 묻지 않는 명령에는 쓰지 않는다.', {
+      question: { type: 'string', description: '사용자가 한 질문 그대로' },
+      where: { type: 'boolean', description: '어디서 켜·어디 눌러처럼 화면 위 자리를 묻는가' }
+    })
   ]
 }
 
-const ORDER: Bundle[] = ['window', 'media', 'web', 'docker', 'file', 'watch', 'gcal']
+const ORDER: Bundle[] = ['window', 'media', 'web', 'docker', 'file', 'watch', 'gcal', 'screen']
 
 /** The tools of the given bundles, always in the same order (a stable cached prefix). */
 export function bundleTools(bundles: Bundle[]): Anthropic.Messages.Tool[] {
@@ -324,6 +332,10 @@ export function bundleIntent(name: string, input: Record<string, unknown>, now: 
     }
     case 'showTasks':
       return { kind: 'intent', intent: { kind: 'showTasks' } }
+    case 'askScreen': {
+      const q = typeof input.question === 'string' ? input.question.trim() : ''
+      return q ? { kind: 'intent', intent: { kind: 'askScreen', question: q.slice(0, 200), where: input.where === true } } : null
+    }
     default:
       return null
   }

@@ -311,7 +311,8 @@ describe('createClaudeInterpreter', () => {
     const r = await ai.interpret('이거 맡아줘. 보고서 만들어줘', ctx, { force: 'delegate' })
     expect(r).toMatchObject({ kind: 'intent', intent: { kind: 'delegate', task: '보고서 만들기' } })
     expect(calls[0].body.tool_choice).toEqual({ type: 'tool', name: 'delegate' })
-    await ai.interpret('보고서 만들어줘', ctx)
+    // same sentence ("이거" brings the screen bundle in both): only tool_choice differs
+    await ai.interpret('이거 맡아줘. 보고서 만들어줘', ctx)
     expect(calls[1].body.tool_choice).toBeUndefined()
     // the tools and system stay the same: the cached prefix holds
     expect(JSON.stringify(calls[0].body.tools)).toBe(JSON.stringify(calls[1].body.tools))
