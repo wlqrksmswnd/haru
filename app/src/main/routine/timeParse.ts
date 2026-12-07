@@ -58,12 +58,12 @@ function labelOf(rest: string): string {
 export function parseReminder(
   text: string,
   now: Date
-): { at: number; label: string } | { tooFar: true } | null {
+): { at: number; label: string; inMs?: number } | { tooFar: true } | null {
   const t = normalize(text)
   if (!KEYWORD.test(t)) return null
   const timer = /(타이머|알람)/.test(t)
   const rel = takeDuration(t, timer)
-  if (rel) return { at: now.getTime() + rel.ms, label: labelOf(rel.rest) }
+  if (rel) return { at: now.getTime() + rel.ms, label: labelOf(rel.rest), inMs: rel.ms }
   const today = new Date(now.getFullYear(), now.getMonth(), now.getDate())
   const d = readDate(t, today)
   const tm = readTime(d.rest)
@@ -76,6 +76,17 @@ export function parseReminder(
   }
   if (at - now.getTime() > REMINDER_MAX_MS) return { tooFar: true }
   return { at, label: labelOf(tm.rest) }
+}
+
+/**
+ * A routine step "물 마시라고 알려줘" (no time: the routine's time is the time): the label, or
+ * null. Only for routine steps — on its own "○○ 알려줘" is usually a question.
+ */
+export function parseNotice(text: string): { label: string } | null {
+  const t = normalize(text)
+  if (!/(으)?라고\s*(알려|말해)\s*(줘|주세요|줄래)?$/.test(t)) return null
+  const label = labelOf(t.replace(/말해/, '알려'))
+  return label ? { label } : null
 }
 
 /** "10분 뒤에 서버 켜줘": a command for later, which Haru cannot do yet (it must not run now). */

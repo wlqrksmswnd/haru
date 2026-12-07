@@ -2701,6 +2701,8 @@ describe('routines (stage 3.5-4)', () => {
     const clock = { t: start }
     let saved: import('../src/main/routine/routines').Routine[] = []
     const routines = new RoutineBook({ get: () => saved, set: (r) => (saved = r) }, () => clock.t)
+    let savedTimers: TimerEntry[] = []
+    const timers = new TimerBook({ get: () => savedTimers, set: (t) => (savedTimers = t) }, () => clock.t)
     const interpret = vi.fn()
     const record = vi.fn()
     const showSchedule = vi.fn(async (): Promise<ToolOutcome> => ({ present: { kind: 'card', title: '오늘 일정 2개', rows: [] } }))
@@ -2708,6 +2710,7 @@ describe('routines (stage 3.5-4)', () => {
       match: (t) => matchIntentReal(t, new Date(clock.t)),
       now: () => clock.t,
       routines,
+      timers,
       google: { showSchedule } as unknown as Deps['google'],
       ai: { interpreter: { interpret }, context: async () => ({ apps: [], projects: [] }) },
       learning: {
@@ -2720,8 +2723,38 @@ describe('routines (stage 3.5-4)', () => {
         stats: () => ({ phrases: 0, noAiRate: null })
       }
     })
-    return { ...s, clock, routines, interpret, showSchedule, record }
+    return { ...s, clock, routines, timers, interpret, showSchedule, record }
   }
+
+  // final review: a step's reminder kept the time it was said, not the time the routine runs
+  test('a reminder step counts from when the routine runs', async () => {
+    const { orch, routines, timers, clock } = routineSetup()
+    await orch.handleTranscript('평일 8시마다 10분 뒤에 알려줘')
+    await orch.handleAction('yes')
+    expect(routines.list().length).toBe(1)
+    clock.t = new Date(2026, 11, 7, 8, 0).getTime()
+    await orch.checkRoutines()
+    expect(timers.list().map((t) => t.at)).toEqual([new Date(2026, 11, 7, 8, 10).getTime()])
+  })
+
+  test('"○○라고 알려줘" in a routine reminds when it runs', async () => {
+    const { orch, presented, routines, timers, clock, interpret } = routineSetup()
+    await orch.handleTranscript('매일 9시마다 물 마시라고 알려줘')
+    expect(presented.at(-1)).toMatchObject({ kind: 'card', rows: [{ label: '1', value: "'물 마시기' 알림 맞추기" }] })
+    await orch.handleAction('yes')
+    clock.t = new Date(2026, 11, 7, 9, 0).getTime()
+    await orch.checkRoutines()
+    expect(timers.list()).toMatchObject([{ at: clock.t, label: '물 마시기' }])
+    expect(interpret).not.toHaveBeenCalled()
+    expect(routines.list().length).toBe(1)
+  })
+
+  test('a reminder at a clock time is not a routine step', async () => {
+    const { orch, presented, routines } = routineSetup()
+    await orch.handleTranscript('매일 9시마다 3시에 회의 알려줘')
+    expect(presented).toEqual([bubble('시각을 정한 알림은 루틴에 넣을 수 없어요')])
+    expect(routines.list()).toEqual([])
+  })
 
   test('make one: a card of its steps, saved on yes', async () => {
     const { orch, presented, routines } = routineSetup()

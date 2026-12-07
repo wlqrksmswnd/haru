@@ -296,7 +296,7 @@ test('files (stage 3.5-3)', () => {
 test('timers and reminders (stage 3.5-4)', () => {
   const now = new Date(2026, 11, 7, 10, 0)
   const at = (h: number, m = 0, d = 7): number => new Date(2026, 11, d, h, m).getTime()
-  expect(matchIntent('10분 뒤에 라면 알려줘', now)).toEqual({ kind: 'setReminder', at: at(10, 10), label: '라면' })
+  expect(matchIntent('10분 뒤에 라면 알려줘', now)).toEqual({ kind: 'setReminder', at: at(10, 10), label: '라면', inMs: 600_000 })
   expect(matchIntent('3시에 회의 알려줘', now)).toEqual({ kind: 'setReminder', at: at(15), label: '회의' })
   expect(matchIntent('다음 달 1일 9시에 알려줘', now)).toEqual({ kind: 'setReminder', at: 0, label: '', tooFar: true })
   expect(matchIntent('타이머 보여줘', now)).toEqual({ kind: 'showTimers' })

@@ -81,7 +81,8 @@ export type Intent =
   /** "최근 파일 보여줘": the files Windows lists as recently used */
   | { kind: 'recentFiles' }
   /** "10분 뒤에 라면 알려줘" (stage 3.5-4). tooFar: more than a week away (at is 0). */
-  | { kind: 'setReminder'; at: number; label: string; tooFar?: true }
+  /** inMs: counted from when it runs ("10분 뒤에"), so a macro or routine step stays relative. */
+  | { kind: 'setReminder'; at: number; label: string; tooFar?: true; inMs?: number }
   | { kind: 'showTimers' }
   /** null: the newest one made; a number: the Nth by time. */
   | { kind: 'cancelTimer'; index: number | null }

@@ -281,7 +281,8 @@ export function bundleIntent(name: string, input: Record<string, unknown>, now: 
             : null
       if (at === null || at <= now.getTime() || at - now.getTime() > REMINDER_MAX_MS) return unknown
       const label = typeof input.label === 'string' ? input.label.trim().slice(0, MAX_TEXT) : ''
-      return { kind: 'intent', intent: { kind: 'setReminder', at, label } }
+      const inMs = typeof mins === 'number' && mins > 0 ? mins * 60_000 : undefined
+      return { kind: 'intent', intent: { kind: 'setReminder', at, label, ...(inMs !== undefined ? { inMs } : {}) } }
     }
     case 'watch': {
       if (!oneOf(WATCH_KINDS, input.kind)) return unknown

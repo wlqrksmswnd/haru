@@ -157,7 +157,7 @@ describe('watch and gcal bundles (stage 3.5-4)', () => {
   test('setReminder: minutes from now, or a time within a week', () => {
     expect(bundleIntent('setReminder', { minutesFromNow: 15, at: '', label: '빨래' }, now)).toEqual({
       kind: 'intent',
-      intent: { kind: 'setReminder', at: at(10, 15), label: '빨래' }
+      intent: { kind: 'setReminder', at: at(10, 15), label: '빨래', inMs: 15 * 60_000 }
     })
     expect(bundleIntent('setReminder', { minutesFromNow: -1, at: '2026-12-07 15:00', label: '' }, now)).toEqual({
       kind: 'intent',

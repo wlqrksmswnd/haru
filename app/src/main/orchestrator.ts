@@ -29,6 +29,7 @@ import { siteFor } from './commands/sites'
 import type { TimerBook, TimerEntry } from './routine/timers'
 import type { Routine, RoutineBook } from './routine/routines'
 import { routineLabel } from './routine/routineParse'
+import { parseNotice } from './routine/timeParse'
 import type { Target, Watchers } from './watch/watchers'
 
 export type HaruState = 'idle' | 'listening' | 'working'
@@ -347,6 +348,10 @@ function confirmSteps(intents: ExecIntent[]): string | null {
   const asks = intents.filter(isConfirmStep)
   return asks.length ? [...new Set(asks.map(confirmStepLabel))].join(', ') : null
 }
+
+/** A reminder at a clock time ("3시에 알려줘") would keep that one day's time in a saved step. */
+const fixedReminder = (intents: ExecIntent[]): boolean =>
+  intents.some((i) => i.kind === 'setReminder' && i.inMs === undefined)
 
 const isMiss = (o: ToolOutcome): boolean => 'present' in o && o.miss === true
 const resultOf = (o: ToolOutcome): HistoryResult =>
@@ -997,6 +1002,7 @@ export class Orchestrator {
     }
     const asks = confirmSteps(intents)
     if (asks) return this.notify(bubble(`확인이 필요한 명령(${asks})은 묶을 수 없어요`))
+    if (fixedReminder(intents)) return this.notify(bubble('시각을 정한 알림은 묶을 수 없어요'))
     const prompt: Presentation = {
       kind: 'card',
       title: `'${name}'${euro(name)} 이렇게 할까요?`,
@@ -1043,6 +1049,9 @@ export class Orchestrator {
     for (const step of steps) {
       const read = this.deps.match(step)
       let intent: ExecIntent | null = read && isExec(read) ? read : null
+      // "물 마시라고 알려줘" in a routine: a reminder at the routine's own time
+      const notice = !intent && kind === 'defineRoutine' ? parseNotice(step) : null
+      if (notice) intent = { kind: 'setReminder', at: 0, label: notice.label, inMs: 0 }
       const ai = this.deps.ai
       if (!intent && allowAi && ai) {
         const r = await this.interpret(ai, u, step, await ai.context())
@@ -1090,6 +1099,7 @@ export class Orchestrator {
     }
     const asks = confirmSteps(intents)
     if (asks) return this.notify(bubble(`확인이 필요한 명령(${asks})은 루틴에 넣을 수 없어요`))
+    if (fixedReminder(intents)) return this.notify(bubble('시각을 정한 알림은 루틴에 넣을 수 없어요'))
     const prompt: Presentation = {
       kind: 'card',
       title: `${label}마다 이렇게 할까요?`,
@@ -1285,7 +1295,7 @@ export class Orchestrator {
     switch (intent.kind) {
       case 'setReminder': {
         if (intent.tooFar) return say('일주일 안의 알림만 맞출 수 있어요. 더 먼 것은 일정으로 넣어 주세요')
-        const t = book.add(intent.at, intent.label)
+        const t = book.add(intent.inMs !== undefined ? this.now() + intent.inMs : intent.at, intent.label)
         if (t === 'full') return say('알림이 20개라 더 맞출 수 없어요')
         return { present: bubble(`${this.clock(t.at)}에 알려 드릴게요${t.label ? `: ${t.label}` : ''}`), ok: true }
       }

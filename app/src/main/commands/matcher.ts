@@ -227,7 +227,7 @@ export function matchIntent(text: string, now: Date = new Date()): Intent | null
   if (reminder)
     return 'tooFar' in reminder
       ? { kind: 'setReminder', at: 0, label: '', tooFar: true }
-      : { kind: 'setReminder', at: reminder.at, label: reminder.label }
+      : { kind: 'setReminder', at: reminder.at, label: reminder.label, ...(reminder.inMs !== undefined ? { inMs: reminder.inMs } : {}) }
   if (parseLaterCommand(t)) return { kind: 'laterCommand' }
   const watch = parseWatch(t)
   if (watch) return { kind: 'watch', spec: watch }
