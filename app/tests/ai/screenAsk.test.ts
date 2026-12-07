@@ -92,6 +92,25 @@ describe('screenAsk request', () => {
   })
 })
 
+describe('screenAsk token room', () => {
+  // live check 2026-12-07: thinking used all of max_tokens 400 and the answer came back as "앞서"
+  it('leaves room past thinking: Haiku at least 1024, Sonnet at least 4096', async () => {
+    const { client, calls } = fakeClient(msg([text('a')]), msg([text('b')]))
+    const ask = createScreenAsk(() => client)
+    await ask(q())
+    await ask(q({ where: true }))
+    expect(calls[0].body.max_tokens as number).toBeGreaterThanOrEqual(1024)
+    expect(calls[1].body.max_tokens as number).toBeGreaterThanOrEqual(4096)
+  })
+
+  it('an answer cut off at max_tokens without a point → failed, not the cut text', async () => {
+    const { client } = fakeClient(msg([text('앞서')], 'max_tokens'))
+    const r = await createScreenAsk(() => client)(q())
+    expect(r.kind).toBe('error')
+    if (r.kind === 'error') expect(r.reason).toBe('failed')
+  })
+})
+
 describe('screenAsk reply', () => {
   it('text and a point inside the photo', async () => {
     const { client } = fakeClient(msg([text('**설정** 앱이에요'), pointAt({ x: 100, y: 50, label: '나이트 라이트' })], 'tool_use'))

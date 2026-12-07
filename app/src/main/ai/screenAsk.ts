@@ -27,7 +27,9 @@ export type ScreenReply =
 export type ScreenAsk = (q: ScreenQuestion) => Promise<ScreenReply>
 
 export const SCREEN_TIMEOUT_MS = 10_000
-const MAX_TOKENS = 400
+/** Thinking counts against max_tokens (400 left a cut answer in the live check), as in the interpreter. */
+const MAX_TOKENS = 1024
+const SONNET_MAX_TOKENS = 4096
 const MAX_LABEL = 20
 
 const SYSTEM = [
@@ -82,7 +84,7 @@ export function createScreenAsk(make: () => Pick<Anthropic, 'messages'>): Screen
       const msg = await client.messages.create(
         {
           model,
-          max_tokens: MAX_TOKENS,
+          max_tokens: q.where ? SONNET_MAX_TOKENS : MAX_TOKENS,
           output_config: { effort: 'low' },
           system: SYSTEM,
           ...(q.where ? { tools: [POINT_TOOL] } : {}),
@@ -119,6 +121,7 @@ export function createScreenAsk(make: () => Pick<Anthropic, 'messages'>): Screen
         (b): b is Anthropic.Messages.ToolUseBlock => b.type === 'tool_use' && b.name === 'pointAt'
       )
       const point = q.where && use ? pointOf(use.input, q.width, q.height) : undefined
+      if (msg.stop_reason === 'max_tokens' && !point) return { kind: 'error', reason: 'failed', usage }
       if (text === '' && !point) return { kind: 'error', reason: 'failed', usage }
       const said = text !== '' ? text : `${point?.label || '그 자리'} 여기예요`
       return point ? { kind: 'answer', text: said, point, usage } : { kind: 'answer', text: said, usage }
