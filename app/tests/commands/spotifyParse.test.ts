@@ -14,7 +14,8 @@ test.each([
   ['멜로망스 선물 틀어줘', '멜로망스 선물', 'any'], // 물 inside a word is no water
   ['볼빨간사춘기 우주를 줄게 틀어줘', '볼빨간사춘기 우주를 줄게', 'any'],
   ['그 사람 틀어줘', '그 사람', 'any'], // a title that starts with 그
-  ['이 밤 들려줘', '이 밤', 'any']
+  ['이 밤 들려줘', '이 밤', 'any'],
+  ['TVXQ 주문 틀어줘', 'TVXQ 주문', 'any'] // TV only as a word of its own
 ])('%s → spotifyPlay %s (%s)', (said, query, want) => {
   expect(parseSpotify(said)).toEqual({ kind: 'spotifyPlay', query, want })
 })
@@ -74,4 +75,18 @@ test('spotifyQuery and spotifyQueryOk', () => {
   expect(spotifyQueryOk('스팀')).toBe(false)
   expect(spotifyQueryOk('')).toBe(false)
   expect(spotifyQueryOk('아이유')).toBe(true)
+})
+
+// fix round 1: sentences the AI read before this task stay out of Spotify
+test.each([
+  '이거 좀 틀어줘', '그거 틀어줘', '저거 틀어줘', '이것 좀 틀어줘',
+  '처음부터 틀어줘', '처음부터 다시 틀어줘', '이어서 틀어줘', '이어서 재생해줘',
+  '노래 크게 틀어줘', '음악 크게 틀어줘', '음악 좀 크게 틀어줘', '소리 들려줘',
+  '서버 틀어줘', '개발 서버 틀어줘', '테스트 틀어줘', '로그 틀어줘', '하루 프로젝트 틀어줘', '게임 모드 틀어줘', '알람 틀어줘',
+  '유튜브 뮤직 틀어줘', '멜론 틀어줘', '티빙 틀어줘', '왓챠 틀어줘', '디즈니플러스 틀어줘', '카톡 틀어줘',
+  '자막 틀어줘', '영어 자막 틀어줘', '화면 틀어줘', '컴퓨터 틀어줘', '뉴스 틀어줘',
+  '냉방 틀어줘', '환풍기 틀어줘', '전기 장판 틀어줘', 'TV 좀 틀어줘',
+  '설정 어디서 틀어', '이거 어떻게 틀어'
+])('%s → not spotifyPlay (fix round 1)', (said) => {
+  expect(parseSpotify(said)?.kind).not.toBe('spotifyPlay')
 })

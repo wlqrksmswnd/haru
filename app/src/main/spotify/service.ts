@@ -158,6 +158,9 @@ export class SpotifyService {
    * A song whose title is in the sentence wins even then ("좋은 날 노래").
    */
   async play(query: string, want: 'any' | 'playlist' | 'artist'): Promise<ToolOutcome> {
+    // Spotify never set up (no client id in config.json): a miss, so the sentence goes on to the
+    // learned phrases and the AI as before this rule existed
+    if (!this.d.clientId().trim()) return { present: bubble(NOT_CONNECTED), miss: true }
     const unconnected = this.unconnected()
     if (unconnected) return { present: bubble(unconnected) }
     let hits: SpotifyHits

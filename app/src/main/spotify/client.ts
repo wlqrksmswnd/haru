@@ -105,12 +105,17 @@ export class SpotifyClient {
       }))
   }
 
-  /** The track playing (or paused) now; null for nothing, an ad or a podcast episode. */
+  /**
+   * The track playing now; null for nothing, a pause (a song paused an hour ago is not what "이 노래
+   * 뭐야" asks about over a video), an ad or a podcast episode.
+   */
   async now(): Promise<{ track: string; artists: string[] } | null> {
     const j = (await this.call('GET', '/me/player/currently-playing')) as {
+      is_playing?: unknown
       item?: { type?: unknown; name?: unknown; artists?: { name?: unknown }[] } | null
     } | null
-    const item = j?.item
+    if (j?.is_playing !== true) return null
+    const item = j.item
     if (!item || item.type !== 'track' || typeof item.name !== 'string') return null
     return {
       track: item.name,

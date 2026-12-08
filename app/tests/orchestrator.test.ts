@@ -6,6 +6,7 @@ import type { Project } from '../src/main/context/projects'
 import { TimerBook, type TimerEntry } from '../src/main/routine/timers'
 import { RoutineBook } from '../src/main/routine/routines'
 import { HOLD_MS } from '../src/main/commands/types'
+import { SpotifyService } from '../src/main/spotify/service'
 
 const bubble = (text: string): Presentation => ({ kind: 'bubble', text })
 const proj: Project = { name: 'blog', path: 'C:\\p\\blog' }
@@ -3968,5 +3969,47 @@ describe('Spotify (stage 3.5-8)', () => {
     expect(spotify.play).not.toHaveBeenCalled()
     await orch.handleTranscript('아이유 좀 플레이해', { ai: true, source: 'wake' })
     expect(spotify.play).toHaveBeenCalledWith('아이유', 'any')
+  })
+})
+
+describe('Spotify through the real service (fix round 1)', () => {
+  /** A SpotifyService with no token saved and nothing on the network. */
+  const service = (clientId: string) => {
+    const fetch = vi.fn(async () => new Response(null, { status: 404 }))
+    const s = new SpotifyService({
+      dir: 'U',
+      fetch,
+      listen: vi.fn(),
+      openExternal: vi.fn(),
+      io: { read: () => null, write: vi.fn(), remove: vi.fn() },
+      crypt: { available: () => true, encrypt: (t: string) => Buffer.from(t), decrypt: (b: Buffer) => b.toString() },
+      now: () => 0,
+      sleep: async () => {},
+      hostname: () => 'PC',
+      launchSpotify: async () => {},
+      clientId: () => clientId,
+      notify: vi.fn(),
+      onChange: vi.fn()
+    })
+    return { s, fetch }
+  }
+  const play: Intent = { kind: 'spotifyPlay', query: '아이유 좋은 날', want: 'any' }
+
+  test('no spotifyClientId: the rule misses and the AI reads the sentence as before', async () => {
+    const { s, fetch } = service('')
+    const { orch, interpret, presented } = aiSetup([], { spotify: s, match: vi.fn(() => play) })
+    await orch.handleTranscript('아이유 좋은 날 틀어줘')
+    expect(interpret).toHaveBeenCalled() // Haiku, then Sonnet once (the rules read it)
+    expect(interpret).toHaveBeenCalledWith('아이유 좋은 날 틀어줘', expect.anything())
+    expect(fetch).not.toHaveBeenCalled()
+    expect(presented.some((p) => p.kind === 'bubble' && p.text.startsWith('Spotify를 연결하면'))).toBe(true) // the AI did not know either
+  })
+
+  test('a client id but not connected: the not-connected line, no AI', async () => {
+    const { s } = service('cid')
+    const { orch, interpret, presented } = aiSetup([], { spotify: s, match: vi.fn(() => play) })
+    await orch.handleTranscript('아이유 좋은 날 틀어줘')
+    expect(interpret).not.toHaveBeenCalled()
+    expect(presented).toEqual([bubble("Spotify를 연결하면 곡을 골라 틀 수 있어요. 트레이 'Spotify 연결'")])
   })
 })

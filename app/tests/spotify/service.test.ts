@@ -181,6 +181,14 @@ describe('SpotifyService: playing', () => {
     expect(NOT_CONNECTED).toBe("Spotify를 연결하면 곡을 골라 틀 수 있어요. 트레이 'Spotify 연결'")
   })
 
+  it('never set up (no client id): a miss, nothing asked of Spotify; set up but not connected: no miss', async () => {
+    const none = setup({ token: null, clientId: '  ' })
+    expect(await none.service.play('아이유 좋은 날', 'any')).toEqual({ present: { kind: 'bubble', text: NOT_CONNECTED }, miss: true })
+    expect(none.fetch).not.toHaveBeenCalled()
+    const unconnected = await setup({ token: null }).service.play('아이유 좋은 날', 'any')
+    expect(unconnected).toEqual({ present: { kind: 'bubble', text: NOT_CONNECTED } })
+  })
+
   it('a song named in the sentence plays at once', async () => {
     const s = setup()
     const o = await s.service.play('아이유 좋은 날', 'any')
@@ -297,7 +305,7 @@ describe('SpotifyService: now playing and settings', () => {
     expect(await s.service.nowPlaying()).toBe(null)
     s.fetch.mockImplementation(async (url: string) =>
       url.includes('currently-playing')
-        ? json(200, { item: { type: 'track', name: '밤편지', artists: [{ name: 'IU' }] } })
+        ? json(200, { is_playing: true, item: { type: 'track', name: '밤편지', artists: [{ name: 'IU' }] } })
         : json(200, { access_token: 'at', expires_in: 3600 })
     )
     const o = await s.service.nowPlaying()

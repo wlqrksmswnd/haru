@@ -22,31 +22,50 @@ const SET = new RegExp(`^(?:스포티파이|spotify)\\s*(?:에서)?\\s*(셔플|�
 
 /** Only a media word: the media keys' sentence ("노래 틀어줘"), no search. */
 const MEDIA_ONLY = /^(?:노래|음악|곡|노래들|음악들)$/
-/** Devices one also 틀다: a word of its own for 물·불 ("눈물" and "불꽃" are songs). */
-const DEVICE_WORDS = ['에어컨', '히터', '선풍기', '보일러', '난방', 'tv', '티비', '텔레비전', '라디오', '가습기', '제습기', '공기청정기', '온풍기', '전기장판']
-const DEVICE_WHOLE = /^(?:물|불|찬물|더운물|온수)(?:을|를|좀)?$/
+/** Devices one also 틀다, compared without spaces ("전기 장판"); TV as a word of its own (TVXQ is a singer). */
+const DEVICE_WORDS = ['에어컨', '히터', '선풍기', '보일러', '난방', '냉방', '환풍기', '티비', '텔레비전', '라디오', '가습기', '제습기', '공기청정기', '온풍기', '전기장판']
+/** 물·불 as a word of its own ("눈물" and "불꽃" are songs). */
+const DEVICE_WHOLE = /^(?:물|불|찬물|더운물|온수|tv)(?:을|를|좀)?$/i
 const VIDEO_WORDS = ['영상', '동영상', '영화', '드라마']
 /**
- * "다른 노래 틀어줘", "아까 그 노래", "아무거나 틀어줘": no name, so no search (the whole query only:
- * "그 사람" and "이 밤" are songs).
+ * Words of their own that say this is no song: how to play ("이어서", "처음부터", "크게"), Haru's own
+ * commands ("서버", "테스트", "게임 모드"), other things one 틀다 ("자막", "뉴스"), other services.
+ */
+const OTHER_WORDS = new Set([
+  '이어서', '처음부터', '계속', '크게', '작게', '조용히', '세게', '약하게', '소리',
+  '서버', '테스트', '로그', '프로젝트', '모드', '알람', '알림', '타이머', '빌드',
+  '자막', '화면', '컴퓨터', '뉴스', '게임',
+  '유튜브', '유튜브뮤직', '멜론', '지니', '벅스', '플로', '티빙', '왓챠', '웨이브', '쿠팡플레이', '디즈니',
+  '디즈니플러스', '디즈니+', '넷플릭스', '애플뮤직', '카톡', '카카오톡', '트위치', '치지직'
+])
+/** Question words: "설정 어디서 틀어" asks, it plays nothing. */
+const QUESTION_WORDS = new Set(['어디', '어디서', '어떻게', '왜', '뭐', '뭘', '언제', '어떤', '무슨'])
+/**
+ * "다른 노래 틀어줘", "아까 그 노래", "아무거나 틀어줘", "이거 틀어줘": no name, so no search (the
+ * whole query only: "그 사람" and "이 밤" are songs).
  */
 const NO_NAME =
-  /^(?:(?:이|그|저|다른|딴|아무|아무거나|아무\s*거나|아무\s*노래나|뭐든|뭐라도|아까|방금|새|이런|그런|저런|요즘|좋은|신나는|아무거)\s*)+$/
+  /^(?:(?:이|그|저|이거|그거|저거|요거|이것|그것|저것|이것들|그것들|다른|딴|아무|아무거나|아무\s*거나|아무\s*노래나|뭐든|뭐라도|아까|방금|새|이런|그런|저런|요즘|좋은|신나는|아무거)\s*)+$/
 
 const key = (s: string): string => s.replace(/\s+/g, '').toLowerCase()
 const ALIASES = new Set([...Object.keys(APP_ALIASES), ...Object.values(APP_ALIASES)].map(key))
+/** A word without its particle ("자막을" → "자막"). */
+const bare = (w: string): string => w.toLowerCase().replace(/(?:을|를|이|가|은|는|도|만|으로|로|에서)$/, '')
 
 /**
- * Whether a query may go to a Spotify search: no device, video, site or app name in it.
- * Learned phrases and the AI's calls are checked with it too.
+ * Whether a query may go to a Spotify search: no device, video, site, service, app or Haru command
+ * in it, no question. Learned phrases and the AI's calls are checked with it too.
  */
 export function spotifyQueryOk(query: string): boolean {
   const q = query.trim()
   if (q === '' || MEDIA_ONLY.test(key(q)) || NO_NAME.test(q)) return false
-  const lower = q.toLowerCase()
-  if (DEVICE_WORDS.some((w) => lower.includes(w)) || VIDEO_WORDS.some((w) => lower.includes(w))) return false
-  if (q.split(/\s+/).some((w) => DEVICE_WHOLE.test(w))) return false
-  if (siteFor(q) || ALIASES.has(key(q))) return false
+  const k = key(q)
+  if (DEVICE_WORDS.some((w) => k.includes(w)) || VIDEO_WORDS.some((w) => k.includes(w))) return false
+  const words = q.split(/\s+/)
+  if (words.some((w) => DEVICE_WHOLE.test(w))) return false
+  if (words.some((w) => OTHER_WORDS.has(w.toLowerCase()) || OTHER_WORDS.has(bare(w)) || QUESTION_WORDS.has(bare(w))))
+    return false
+  if (OTHER_WORDS.has(k) || siteFor(q) || ALIASES.has(k)) return false
   return true
 }
 

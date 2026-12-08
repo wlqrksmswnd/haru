@@ -332,7 +332,8 @@ export function matchIntent(text: string, now: Date = new Date()): Intent | null
   // Spotify, after the media keys ("노래 틀어줘", "다음 곡 틀어줘" stay keys) and the site rules
   // (stage 3.5-8). Devices, videos, sites and app names one also 틀다 are left as they were.
   const spotify = parseSpotify(t)
-  if (spotify && !(spotify.kind === 'pressControl' && endsAsQuestion(text))) return spotify
+  // a question plays and presses nothing ("이 노래 뭐야?" is the question it is)
+  if (spotify && !(spotify.kind !== 'spotifyNow' && endsAsQuestion(text))) return spotify
 
   // Windows: "크롬 왼쪽, VS Code 오른쪽", "크롬 최대화해줘" (stage 3.5-2)
   const placements = parseArrange(t)

@@ -197,6 +197,16 @@ describe('SpotifyClient', () => {
     expect(await s.client.now()).toBe(null)
   })
 
+  it('now: a paused track is no answer (the next stage may look at the screen)', async () => {
+    let r: Response = json(200, { is_playing: false, currently_playing_type: 'track', item: { type: 'track', name: '밤편지', artists: [{ name: 'IU' }] } })
+    const s = setup((url) => (url.includes('currently-playing') ? r : undefined))
+    expect(await s.client.now()).toBe(null)
+    r = json(200, { currently_playing_type: 'track', item: { type: 'track', name: '밤편지', artists: [{ name: 'IU' }] } })
+    expect(await s.client.now()).toBe(null)
+    r = json(200, { is_playing: true, currently_playing_type: 'track', item: null })
+    expect(await s.client.now()).toBe(null)
+  })
+
   it('disconnect forgets the token', async () => {
     const s = setup(() => undefined)
     await s.client.disconnect()

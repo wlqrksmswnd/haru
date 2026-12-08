@@ -263,6 +263,8 @@ test('Spotify by rule (stage 3.5-8): after the media keys and sites, devices and
   }
   // a question presses nothing
   expect(matchIntent('스포티파이 셔플 켜?')?.kind).not.toBe('pressControl')
+  expect(matchIntent('아이유 좋은 날 틀어줘?')?.kind).not.toBe('spotifyPlay')
+  expect(matchIntent('이 노래 뭐야?')).toEqual({ kind: 'spotifyNow' })
 })
 
 test('clipboard (stage 3.5-2)', () => {
