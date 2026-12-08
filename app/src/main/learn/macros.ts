@@ -145,6 +145,8 @@ export function stepLabel(i: ExecIntent): string {
       return '받아쓰기'
     case 'chatMessage':
       return '메시지 입력'
+    case 'integrationCall':
+      return `${i.integration} ${i.tool}`
     case 'pressControl':
       return `${i.control} ${i.action === 'on' ? '켜기' : i.action === 'off' ? '끄기' : '누르기'}`
     case 'docker':

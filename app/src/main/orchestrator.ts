@@ -1985,6 +1985,9 @@ export class Orchestrator {
           appBusy
         )
       }
+      case 'integrationCall':
+        // Task 5 runs it through the integration manager; until then nothing offers these tools
+        return { present: bubble('연동은 아직 쓸 수 없어요') }
       case 'dictate':
         if (!d.dictate || !d.typeText) return { present: bubble(NO_DICTATION) }
         return d.dictate() ? { present: bubble(DICTATING), ok: true } : { present: bubble('듣고 있어요') }

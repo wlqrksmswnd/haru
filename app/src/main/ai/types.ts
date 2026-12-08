@@ -1,4 +1,5 @@
 import type { Intent } from '../commands/types'
+import type { ExposedIntegration } from '../integrations/toolExpose'
 
 /** The Intents the AI may choose: everything that does something (no card answers). */
 export type ExecIntent = Exclude<
@@ -38,6 +39,8 @@ export type AiContext = {
   rules?: string[]
   /** When the sentence was said (ms): reminders count from it. Set by the orchestrator. */
   now?: number
+  /** Integrations the sentence names (`integrationsFor`, at most 2): their tools go in the request. */
+  integrations?: ExposedIntegration[]
 }
 
 export type AiSource = { host: string; url: string }
@@ -54,8 +57,12 @@ export type AiUsage = {
   searches: number
 }
 
-/** `usage`: absent when no request was made (no key, or a fake interpreter in tests). */
-export type AiResult = AiResultKind & { usage?: AiUsage }
+/**
+ * `usage`: absent when no request was made (no key, or a fake interpreter in tests).
+ * `rejectedIntegrations`: the API refused the request with these integrations' tools (400) and
+ * took it without them; the orchestrator rests them (`markSchemaRejected`).
+ */
+export type AiResult = AiResultKind & { usage?: AiUsage; rejectedIntegrations?: string[] }
 
 type AiResultKind =
   /** spokenName: the name as the user said it ("디코"), the raw material for an alias. */

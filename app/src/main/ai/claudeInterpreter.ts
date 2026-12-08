@@ -161,6 +161,9 @@ export function buildTools(
   })
   // After the base tools: without bundles the prefix is the same as before
   tools.push(...bundleTools(bundles))
+  // Stage 3.5-8: after the bundles, before web search, so a request without integrations is the
+  // same bytes as before. Not strict (the strict limits are taken by the tools above).
+  for (const i of input.integrations ?? []) tools.push(...i.tools)
   tools.push(
     model === SONNET
       ? { type: SONNET_WEB_SEARCH_TOOL, name: 'web_search', max_uses: 2 }
@@ -185,7 +188,8 @@ export function systemPrompt(): string {
     '10) "하루"는 네 이름이지만, 목록에 같은 소리의 프로젝트·앱(예: Haru)이 있으면 "하루 열어줘"·"하루 서버 켜줘"의 하루는 그 이름이다. 영어 이름을 한글로 읽은 말(예: 패스믹스 → Path Mix)도 같은 이름으로 본다.',
     '11) 창·앱 끄기·볼륨·미디어·사이트·도커·파일·알림·지켜보기·루틴·일정 고치기·할 일 도구는 말과 관련 있을 때만 주어진다. 그 도구의 app·name에는 사용자가 말한 이름을 그대로 넣는다.',
     '12) 알림·루틴의 시각은 메시지 첫 줄의 지금 시각을 기준으로 한다. "10분 뒤에 서버 켜줘"처럼 나중에 명령을 하라는 말은 하루가 못 하니 모르겠음으로 답한다.',
-    '13) 파일을 만들거나 묶기·정리하기, 여러 곳을 찾아 비교하기처럼 여러 단계가 필요한 일은 delegate로 맡긴다. 한 번에 답할 질문이나 다른 도구로 되는 일에는 쓰지 않는다.'
+    '13) 파일을 만들거나 묶기·정리하기, 여러 곳을 찾아 비교하기처럼 여러 단계가 필요한 일은 delegate로 맡긴다. 한 번에 답할 질문이나 다른 도구로 되는 일에는 쓰지 않는다.',
+    '14) [이름]으로 시작하는 연동 도구는 사용자가 그 서비스를 말했을 때만 쓴다. 같은 일을 하는 연동 도구가 있으면 웹 검색보다 먼저 쓴다.'
   ].join('\n')
 }
 
@@ -210,8 +214,26 @@ function spoken(input: Record<string, unknown>): { spokenName?: string } {
   return typeof s === 'string' && s.trim() !== '' ? { spokenName: s.trim() } : {}
 }
 
+/** An integration tool the request carried → its call; the arguments are checked when it runs. */
+function integrationIntent(block: Anthropic.Messages.ToolUseBlock, ctx: AiContext): AiResult {
+  const unknown: AiResult = { kind: 'unknown' }
+  const owner = (ctx.integrations ?? []).find((i) => Object.hasOwn(i.names, block.name))
+  const input = block.input
+  if (!owner || !input || typeof input !== 'object' || Array.isArray(input)) return unknown
+  return {
+    kind: 'intent',
+    intent: {
+      kind: 'integrationCall',
+      integration: owner.name,
+      tool: owner.names[block.name],
+      args: input as Record<string, unknown>
+    }
+  }
+}
+
 /** Re-check what the model chose: a name outside the lists or a bad port is never run. */
 function toIntent(block: Anthropic.Messages.ToolUseBlock, ctx: AiContext): AiResult {
+  if (block.name.startsWith('x_')) return integrationIntent(block, ctx)
   const input = (block.input ?? {}) as Record<string, unknown>
   const unknown: AiResult = { kind: 'unknown' }
   const bundled = bundleIntent(block.name, input, new Date(ctx.now ?? Date.now()))
@@ -335,7 +357,6 @@ export function createClaudeInterpreter(make: () => Pick<Anthropic, 'messages'>)
       const model = opts.model ?? MODEL
       const big = model !== MODEL
       const bundles = bundlesFor(text, ctx.google !== undefined)
-      const tools = buildTools(ctx, model, bundles)
       // The breakpoint on the system block caches tools + system (they render first). 1h, not 5m:
       // spoken commands are often more than five minutes apart.
       // Sonnet only on escalation, which is rare: a 1h write (2x) would cost more than the call.
@@ -361,7 +382,6 @@ export function createClaudeInterpreter(make: () => Pick<Anthropic, 'messages'>)
           ? `(오늘: ${ctx.google.today})\n`
           : ''
       const content = remembered + stamp + text
-      const messages: Anthropic.MessageParam[] = [{ role: 'user', content }]
       const started = Date.now()
       const usage: AiUsage = {
         model,
@@ -374,9 +394,13 @@ export function createClaudeInterpreter(make: () => Pick<Anthropic, 'messages'>)
         searches: 0
       }
       const done = (r: AiResult): AiResult => ({ ...r, usage: { ...usage, ms: Date.now() - started } })
-      try {
+      const api = client
+      /** One request (with a paused search continued once); API errors are thrown. */
+      const send = async (c: AiContext): Promise<AiResult> => {
+        const tools = buildTools(c, model, bundles)
+        const messages: Anthropic.MessageParam[] = [{ role: 'user', content }]
         for (let attempt = 0; attempt < 2; attempt++) {
-          const msg = await client.messages.create(
+          const msg = await api.messages.create(
             {
               model,
               max_tokens: big ? SONNET_MAX_TOKENS : MAX_TOKENS,
@@ -398,11 +422,24 @@ export function createClaudeInterpreter(make: () => Pick<Anthropic, 'messages'>)
           usage.searches += u.server_tool_use?.web_search_requests ?? 0
           usage.usd += costOf(model, u)
           console.log('[haru] ai', model, `${Date.now() - started}ms`, u)
-          if (msg.stop_reason !== 'pause_turn') return done(parseResponse(msg, ctx, text))
+          if (msg.stop_reason !== 'pause_turn') return done(parseResponse(msg, c, text))
           // A long server-side search paused; sending its content back lets the server resume.
           messages.push({ role: 'assistant', content: msg.content })
         }
         return done({ kind: 'error', reason: 'failed', detail: 'paused twice' })
+      }
+      const carried = (ctx.integrations ?? []).filter((i) => i.tools.length > 0)
+      try {
+        try {
+          return await send(ctx)
+        } catch (e) {
+          // A server's schema the API will not take refuses the whole request (400): once more
+          // without the integration tools, so one odd server does not break every sentence.
+          // Only a retry that went through names them (a 400 for another reason must not rest them).
+          if (!(e instanceof Anthropic.BadRequestError) || carried.length === 0) throw e
+          const r = await send({ ...ctx, integrations: undefined })
+          return { ...r, rejectedIntegrations: carried.map((i) => i.name) }
+        }
       } catch (e) {
         // No credentials at all surfaces at request time (CredentialsError), a bad key as a 401.
         if (e instanceof Anthropic.AuthenticationError || e instanceof Anthropic.CredentialsError) {

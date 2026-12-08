@@ -121,6 +121,8 @@ export type Intent =
   | { kind: 'chatMessage'; app: 'kakao' | 'discord'; to: string; message: string; indirect: boolean }
   /** "받아써줘" (stage 3.5-7): one long listen, polished and typed into the window listening started in. */
   | { kind: 'dictate' }
+  /** "노션에서 회의록 찾아줘" (stage 3.5-8): an MCP integration's tool, chosen by the AI. `tool`: the server's own name. */
+  | { kind: 'integrationCall'; integration: string; tool: string; args: Record<string, unknown> }
 export type ChatIntent = Extract<Intent, { kind: 'chatMessage' }>
 export type CardRow = { label: string; value: string }
 /**
