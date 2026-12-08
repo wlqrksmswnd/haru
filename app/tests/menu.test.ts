@@ -30,6 +30,10 @@ const tray = (over: Partial<TrayItems> = {}): TrayItems => ({
   onGoogleConnect: vi.fn(),
   onGoogleDisconnect: vi.fn(),
   onOpenActionLog: vi.fn(),
+  hasIntegrations: () => false,
+  onIntegrationStatus: vi.fn(),
+  onIntegrationKeys: vi.fn(),
+  onIntegrationRestart: vi.fn(),
   ...over
 })
 const labels = (t: Electron.MenuItemConstructorOptions[]): (string | undefined)[] =>
@@ -95,6 +99,7 @@ test('tray: its own items first, then the same menu', () => {
     '호출어 듣기',
     'Claude Code 알림',
     'Google 연결',
+    '연동 상태',
     '실행 기록 열기',
     '---',
     ...labels(menuTemplate(state(), actions()))
@@ -114,4 +119,16 @@ test('tray: wake model missing, Google connected', () => {
   )
   expect(labels(t).slice(1, 4)).toEqual(['호출어 (모델 없음)', 'Claude Code 알림', 'Google 연결 끊기 (a@b.c)'])
   expect(t[1].enabled).toBe(false)
+})
+
+test('tray: with integrations, status, key and restart items follow Google', () => {
+  const ti = tray({ hasIntegrations: () => true })
+  const t = trayTemplate(ti, state(), actions())
+  expect(labels(t).slice(3, 8)).toEqual(['Google 연결', '연동 상태', '연동 키 넣기', '연동 다시 켜기', '실행 기록 열기'])
+  click(t[4])
+  click(t[5])
+  click(t[6])
+  expect(ti.onIntegrationStatus).toHaveBeenCalled()
+  expect(ti.onIntegrationKeys).toHaveBeenCalled()
+  expect(ti.onIntegrationRestart).toHaveBeenCalled()
 })

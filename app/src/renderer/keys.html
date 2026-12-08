@@ -1,0 +1,34 @@
+<!doctype html>
+<html lang="ko">
+  <head>
+    <meta charset="UTF-8" />
+    <title>연동 키 넣기</title>
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'"
+    />
+    <style>
+      body { margin: 0; padding: 16px; font: 14px 'Malgun Gothic', sans-serif; background: #1e1f24; color: #eee; }
+      label { display: block; margin-bottom: 6px; color: #aab; }
+      select, input { width: 100%; box-sizing: border-box; padding: 6px 8px; margin-bottom: 12px; border-radius: 6px;
+        border: 1px solid #444; background: #2a2b31; color: #eee; font: inherit; }
+      .row { display: flex; gap: 8px; }
+      button { flex: 1; padding: 7px; border: 0; border-radius: 6px; background: #4a6cf7; color: #fff; font: inherit; cursor: pointer; }
+      button.danger { background: #3a3b42; }
+      #msg { margin-top: 10px; min-height: 18px; color: #9ad; }
+      #msg.error { color: #f88; }
+    </style>
+  </head>
+  <body>
+    <label for="who">연동</label>
+    <select id="who"></select>
+    <label for="key">키 <span id="state"></span></label>
+    <input id="key" type="password" autocomplete="off" spellcheck="false" />
+    <div class="row">
+      <button id="save">저장</button>
+      <button id="remove" class="danger">지우기</button>
+    </div>
+    <div id="msg"></div>
+    <script type="module" src="./keys.ts"></script>
+  </body>
+</html>

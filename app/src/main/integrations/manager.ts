@@ -241,6 +241,22 @@ export class IntegrationManager {
     await this.startAll()
   }
 
+  /** A new or removed key: only this integration is stopped and started again (resting ones too). */
+  async restart(name: string): Promise<void> {
+    const s = this.state(name)
+    s.resting = null
+    s.crashes = []
+    s.lastError = null
+    // A start in flight used the old key: let it finish, then take its server down
+    if (s.starting) await s.starting.catch(() => {})
+    const conn = s.conn
+    s.conn = null
+    if (conn) await this.kill(conn)
+    const spec = this.spec(name)
+    const r = spec ? this.ready(spec) : null
+    if (spec && r) await this.start(spec, r, s).catch(() => {})
+  }
+
   /** Enabled, not resting, with a key if one is needed and a cached tool list (raw, untrimmed). */
   available(): { spec: IntegrationSpec; tools: CachedTools['tools'] }[] {
     const cache = this.deps.memory.get()

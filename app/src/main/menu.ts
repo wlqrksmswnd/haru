@@ -67,6 +67,11 @@ export type TrayItems = {
   onGoogleDisconnect: () => void
   /** Opens actions.jsonl, the log of commands that change something (stage 3.5 safety). */
   onOpenActionLog: () => void
+  /** Whether any MCP integration is set up (stage 3.5-8); without one only "연동 상태" shows. */
+  hasIntegrations: () => boolean
+  onIntegrationStatus: () => void
+  onIntegrationKeys: () => void
+  onIntegrationRestart: () => void
 }
 
 function googleItem(t: TrayItems): Item {
@@ -101,6 +106,13 @@ export function trayTemplate(t: TrayItems, s: MenuState, a: MenuActions): Item[]
       click: (item: Electron.MenuItem) => t.onToggleClaudeNotify(item.checked)
     },
     googleItem(t),
+    { label: '연동 상태', click: t.onIntegrationStatus },
+    ...(t.hasIntegrations()
+      ? [
+          { label: '연동 키 넣기', click: t.onIntegrationKeys },
+          { label: '연동 다시 켜기', click: t.onIntegrationRestart }
+        ]
+      : []),
     { label: '실행 기록 열기', click: t.onOpenActionLog },
     { type: 'separator' },
     ...menuTemplate(s, a)

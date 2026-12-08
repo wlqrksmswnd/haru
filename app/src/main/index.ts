@@ -72,7 +72,8 @@ import { createOverlayWindow, initialLayout, OverlayMover } from './overlayWindo
 import { realExec } from './shell'
 import { ActionLog } from './safety/actionLog'
 import { guardExec, guardHostSpawner, guardMcpSpawner, guardSpawner } from './safety/guard'
-import { parseIntegrations } from './integrations/config'
+import { parseIntegrations, usesKey } from './integrations/config'
+import { createKeyWindow, KEY_WINDOW } from './integrations/keyWindow'
 import { IntegrationKeys } from './integrations/keyStore'
 import { connect } from './integrations/mcpConnection'
 import { realMcpSpawner } from './integrations/mcpSpawner'
@@ -331,7 +332,25 @@ function start(): void {
     googleState: () => google?.state ?? 'disconnected',
     googleEmail: () => google?.email ?? null,
     onGoogleConnect: () => void google?.connect(),
-    onGoogleDisconnect: () => void google?.disconnect()
+    onGoogleDisconnect: () => void google?.disconnect(),
+    hasIntegrations: () => parsedIntegrations().specs.length > 0,
+    onIntegrationStatus: () => {
+      const lines = integrations?.statusLines() ?? []
+      notify({
+        kind: 'log',
+        title: '연동 상태',
+        lines: lines.length ? lines : ['설정한 연동이 없어요'],
+        running: false
+      })
+    },
+    onIntegrationKeys: () => integrationKeyWindow.open(),
+    onIntegrationRestart: () => {
+      notify(bubble('연동을 다시 켜는 중이에요'))
+      void integrations?.restartAll().then(
+        () => notify(bubble('연동을 다시 켰어요')),
+        (err) => console.error('[haru] integrations restart failed:', err)
+      )
+    }
   }
   const refreshTray = (): void =>
     tray?.setContextMenu(buildTrayMenu({ tray: trayItems, state: menuState(), actions: menuActions }))
@@ -665,6 +684,46 @@ function start(): void {
     },
     now: () => Date.now(),
     exec
+  })
+  // Tray "연동 키 넣기": a normal focusable window, unlike the overlay
+  const integrationKeyWindow = createKeyWindow({
+    names: () =>
+      parsedIntegrations()
+        .specs.filter((spec) => spec.enabled && usesKey(spec))
+        .map((spec) => ({ name: spec.name, label: spec.label })),
+    keys: integrationKeys,
+    // Game mode rests every server; the next start after it picks up the new key anyway
+    onChanged: (name) => {
+      if (!gameMode.on) void integrations?.restart(name)
+    },
+    ipc: ipcMain,
+    createWindow: () => {
+      const win = new BrowserWindow({
+        ...KEY_WINDOW,
+        title: '연동 키 넣기',
+        resizable: false,
+        minimizable: false,
+        maximizable: false,
+        autoHideMenuBar: true,
+        webPreferences: {
+          preload: path.join(__dirname, '../preload/index.js'),
+          sandbox: false,
+          contextIsolation: true,
+          nodeIntegration: false
+        }
+      })
+      win.setMenuBarVisibility(false)
+      if (is.dev && process.env['ELECTRON_RENDERER_URL']) {
+        void win.loadURL(`${process.env['ELECTRON_RENDERER_URL']}/keys.html`)
+      } else {
+        void win.loadFile(path.join(__dirname, '../renderer/keys.html'))
+      }
+      return {
+        focus: () => win.focus(),
+        isDestroyed: () => win.isDestroyed(),
+        onClosed: (cb) => void win.on('closed', cb)
+      }
+    }
   })
   /** Once per run: `ready` comes again after every game-mode resume, which must not start them. */
   let integrationsStarted = false

@@ -179,6 +179,43 @@ describe('IntegrationManager', () => {
     expect(s.m.statusLines()).not.toContain(`노트: 쉬는 중(${CRASH_LIMIT}번 죽음)`)
   })
 
+  test('restart(name) restarts only that integration, with the current key', async () => {
+    const conns: FakeConn[] = []
+    const keys: Record<string, string> = { linear: 'old-key' }
+    const s = setup({
+      specs: [notes, linear],
+      keys,
+      connect: async () => {
+        const c = fakeConn()
+        conns.push(c)
+        return c
+      }
+    })
+    await s.m.startAll()
+    expect(conns).toHaveLength(2)
+    keys.linear = 'new-key'
+    await s.m.restart('linear')
+    expect(conns).toHaveLength(3)
+    expect(conns[0].closed).toBe(false) // notes untouched
+    expect(conns[1].closed).toBe(true)
+    expect(s.connected[2].kind === 'http' && s.connected[2].headers.Authorization).toBe('Bearer new-key')
+  })
+
+  test('restart(name) wakes a resting integration and stays down without a key', async () => {
+    const s = setup({
+      specs: [linear],
+      keys: { linear: 'k' },
+      connect: async () => {
+        throw new Error('spawn failed')
+      }
+    })
+    for (let i = 0; i < CRASH_LIMIT; i++) await s.m.call('linear', 'a', {}, () => {})
+    expect(s.m.statusLines().join(' | ')).toContain('쉬는 중')
+    await s.m.restart('linear')
+    expect(s.m.statusLines().join(' | ')).not.toContain('쉬는 중')
+    expect(s.connected).toHaveLength(CRASH_LIMIT + 1)
+  })
+
   test('failures older than 10 minutes are not counted', async () => {
     const s = setup({
       connect: async () => {
