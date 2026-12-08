@@ -226,3 +226,12 @@ test('no wake word: every kind of the shared set is ignored', () => {
     expect(routeTranscript(said, 'wake')).toEqual({ kind: 'ignore', reason: 'no wake word, not a command' })
   }
 })
+
+// stage 3.5-8: a video saying "노트에 메모 만들어줘" must not write into the user's notes
+test('integration calls never run without the wake word', async () => {
+  const { NEVER_WITHOUT_WAKE } = await import('../../src/main/voice/transcriptRoute')
+  expect(NEVER_WITHOUT_WAKE.has('integrationCall')).toBe(true)
+  expect(routeTranscript('노트에 메모 만들어줘', 'wake')).toEqual({ kind: 'ignore', reason: 'no wake word, not a command' })
+  expect(routeTranscript('노트에 메모 만들어줘', 'followup', () => false, true)).toMatchObject({ kind: 'ignore' })
+  expect(routeTranscript('하루야 노트에 메모 만들어줘', 'wake')).toMatchObject({ kind: 'handle', ai: true })
+})

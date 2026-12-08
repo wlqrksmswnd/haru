@@ -20,6 +20,10 @@ export type ActionEntry = {
   chars?: number
   /** Pressing a button (stage 3.5-7): the name of the control. */
   control?: string
+  /** An integration call (stage 3.5-8): which one and the argument names, never their values. */
+  integration?: string
+  tool?: string
+  keys?: string[]
 }
 
 export const ACTION_LOG_MAX = 2000

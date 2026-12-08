@@ -1104,6 +1104,16 @@ function start(): void {
     tasksRunning: () => taskRunner.busy(),
     claudeNotifyOn: () => trayItems.claudeNotifyEnabled(),
     agent: agentService,
+    // stage 3.5-8: MCP integrations; actions.jsonl gets the argument names only, never values
+    integrations: integrations ?? undefined,
+    safeMode: () => config.get().safeMode,
+    logAction: (e) => {
+      try {
+        actionLog.record({ by: 'haru', command: `mcp ${e.integration} ${e.tool}`, class: 'ask', ...e })
+      } catch (err) {
+        console.error('[haru] action log failed:', err)
+      }
+    },
     present,
     setState
   })

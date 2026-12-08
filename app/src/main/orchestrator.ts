@@ -42,6 +42,12 @@ import { polishDictation } from './ai/polish'
 import { cleanForTyping, typeResultPresentation, type TypeResult } from './tools/typing'
 import { BUSY_TEXT, OneAtATime } from './tools/appControlLock'
 import type { PressIntent } from './tools/uiControl'
+import type { CachedTools, IntegrationSpec } from './integrations/config'
+import type { IntegrationManager } from './integrations/manager'
+import { exposeIntegration, integrationsFor } from './integrations/toolExpose'
+import { judgeTool } from './integrations/toolPolicy'
+import { summarizeResult } from './integrations/present'
+import { askOrRun } from './safety/policy'
 
 export type HaruState = 'idle' | 'listening' | 'working'
 export type AliasKind = 'app' | 'project'
@@ -148,6 +154,12 @@ export type Deps = {
   claudeNotifyOn?: () => boolean
   /** The background agent (stage 3.5-5); without it those sentences say they can't. */
   agent?: AgentTools
+  /** MCP integrations (stage 3.5-8); without it an integration call is like an unknown sentence. */
+  integrations?: Pick<IntegrationManager, 'available' | 'call' | 'markSchemaRejected'>
+  /** Safe mode (config.safeMode): a changing integration call asks first. On when not given. */
+  safeMode?: () => boolean
+  /** actions.jsonl for integration calls that are not reads: the argument names, never values. */
+  logAction?: (e: McpAction) => void
   present: (p: Presentation) => void
   setState: (s: HaruState) => void
   now?: () => number
@@ -155,7 +167,13 @@ export type Deps = {
   schedule?: (fn: () => void, ms: number) => void
 }
 
+/** One line of actions.jsonl for an integration call that is not a read (design 3.4). */
+export type McpAction = { op: 'mcp'; integration: string; tool: string; keys: string[]; result: 'ok' | 'fail' }
+type IntegrationCall = Extract<ExecIntent, { kind: 'integrationCall' }>
+
 const bubble = (text: string): Presentation => ({ kind: 'bubble', text })
+/** The values shown on an integration call's confirm card are cut here. */
+const INTEGRATION_ARGS_SHOWN = 300
 const NO_KEY = 'AI 키가 없어서 이 말은 못 알아들어요 (ANTHROPIC_API_KEY)'
 /** A deferred notice shows this long after the card it waited for was answered. */
 export const FLUSH_DELAY_MS = 5_000
@@ -340,7 +358,8 @@ const NO_PROJECT = new Set<string>([
   'stopWatch',
   'delegate',
   'agentStatus',
-  'agentCancel'
+  'agentCancel',
+  'integrationCall'
 ])
 /** Google commands carry a title and a date: no one-slot phrase template fits them, and the
  * history keeps no sentence for them. */
@@ -383,7 +402,10 @@ const NOT_LEARNED = new Set<string>([
   // the names are of a screen: only the kind is kept
   'pressControl',
   // the person and the message are the user's own: only the kind is kept
-  'chatMessage'
+  'chatMessage',
+  // the values may be a note or a message, the sentence says what is in the user's service:
+  // only the kind and the integration are kept, and it is never learned (design 3.6)
+  'integrationCall'
 ])
 
 /** A miss of these says what was looked for: other commands as candidates would only hide it. */
@@ -401,8 +423,8 @@ function spanText(ms: number): string {
 }
 
 /** "포트 끄기, 일정 저장" when some steps ask first (they cannot run unattended), else null. */
-function confirmSteps(intents: ExecIntent[]): string | null {
-  const asks = intents.filter(isConfirmStep)
+function confirmSteps(intents: ExecIntent[], readsOnly: (i: IntegrationCall) => boolean): string | null {
+  const asks = intents.filter((i) => isConfirmStep(i, readsOnly))
   return asks.length ? [...new Set(asks.map(confirmStepLabel))].join(', ') : null
 }
 
@@ -922,11 +944,25 @@ export class Orchestrator {
     model?: string,
     force?: 'delegate'
   ): Promise<AiResult> {
-    const at = { ...ctx, now: this.now() }
+    const at: AiContext = { ...ctx, now: this.now() }
+    // Stage 3.5-8: the tools of the integrations this sentence names (at most two) ride along
+    const m = this.deps.integrations
+    const available = m ? (this.safely(() => m.available()) ?? []) : []
+    if (available.length > 0) {
+      const exposed = available.map((a) => exposeIntegration(a.spec, a.tools).exposed)
+      const picked = integrationsFor(text, exposed, available.map((a) => a.spec))
+      if (picked.length > 0) at.integrations = picked
+    }
     const opts = { ...(model ? { model } : {}), ...(force ? { force } : {}) }
     const r = Object.keys(opts).length > 0 ? await ai.interpreter.interpret(text, at, opts) : await ai.interpreter.interpret(text, at)
     if (r.usage) (u.ai ??= []).push({ model: r.usage.model, ms: r.usage.ms, usd: r.usage.usd })
     if (model) console.log('[haru] escalated to', model, r.kind)
+    // The API refused these integrations' tool schemas: they rest until restarted from the tray
+    if (m) for (const name of r.rejectedIntegrations ?? []) this.safely(() => m.markSchemaRejected(name))
+    // A call of an integration or tool not available now is like a sentence nobody understood
+    if (r.kind === 'intent' && r.intent.kind === 'integrationCall' && !this.integrationTool(r.intent)) {
+      return { kind: 'unknown' }
+    }
     return r
   }
 
@@ -978,7 +1014,7 @@ export class Orchestrator {
     const learn = (): string | null =>
       mayLearn ? this.learnPhrase(text, intent, spokenName) : null
     if (intent.kind !== 'launchApp' && intent.kind !== 'openProject') {
-      let o = await this.run(intent) // ports and servers: same cards as by rule
+      let o = await this.run(intent, text) // ports and servers: same cards as by rule
       this.log(u, 'ai', resultOf(o), intent)
       if ('confirm' in o) {
         this.show(o)
@@ -1142,7 +1178,7 @@ export class Orchestrator {
     if (typeof intents === 'string') {
       return this.notify(bubble(`'${intents}'${eul(intents)} 알아듣지 못해서 묶음을 만들지 않았어요`))
     }
-    const asks = confirmSteps(intents)
+    const asks = confirmSteps(intents, (i) => this.integrationReads(i))
     if (asks) return this.notify(bubble(`확인이 필요한 명령(${asks})은 묶을 수 없어요`))
     if (fixedReminder(intents)) return this.notify(bubble('시각을 정한 알림은 묶을 수 없어요'))
     const prompt: Presentation = {
@@ -1239,7 +1275,7 @@ export class Orchestrator {
     if (typeof intents === 'string') {
       return this.notify(bubble(`'${intents}'${eul(intents)} 알아듣지 못해서 루틴을 만들지 않았어요`))
     }
-    const asks = confirmSteps(intents)
+    const asks = confirmSteps(intents, (i) => this.integrationReads(i))
     if (asks) return this.notify(bubble(`확인이 필요한 명령(${asks})은 루틴에 넣을 수 없어요`))
     if (fixedReminder(intents)) return this.notify(bubble('시각을 정한 알림은 루틴에 넣을 수 없어요'))
     const prompt: Presentation = {
@@ -1578,7 +1614,8 @@ export class Orchestrator {
   }
 
   /** History fields for a command: its value and the project it ran on. */
-  private detail(intent: ExecIntent): Pick<HistoryEntry, 'value' | 'project'> {
+  private detail(intent: ExecIntent): Pick<HistoryEntry, 'value' | 'project' | 'integration'> {
+    if (intent.kind === 'integrationCall') return { integration: intent.integration }
     const value = valueOf(intent)
     const project = NO_PROJECT.has(intent.kind) ? null : this.lastRunProject
     return { ...(value !== undefined ? { value } : {}), ...(project ? { project } : {}) }
@@ -1890,7 +1927,11 @@ export class Orchestrator {
   }
 
   /** Runs the intent and returns what to show; nothing is shown yet. */
-  private async run(intent: ExecIntent): Promise<ToolOutcome> {
+  /**
+   * `said`: the sentence, when the user asked for this just now (not a macro or routine step):
+   * an integration's answer is fitted to it, and its waiting bubble may replace what is shown.
+   */
+  private async run(intent: ExecIntent, said?: string): Promise<ToolOutcome> {
     const d = this.deps
     this.lastRunProject = null
     switch (intent.kind) {
@@ -1986,8 +2027,8 @@ export class Orchestrator {
         )
       }
       case 'integrationCall':
-        // Task 5 runs it through the integration manager; until then nothing offers these tools
-        return { present: bubble('연동은 아직 쓸 수 없어요') }
+        // never under the app-control lock: other sentences are heard while a server answers
+        return this.integrationCall(intent, said)
       case 'dictate':
         if (!d.dictate || !d.typeText) return { present: bubble(NO_DICTATION) }
         return d.dictate() ? { present: bubble(DICTATING), ok: true } : { present: bubble('듣고 있어요') }
@@ -2034,6 +2075,81 @@ export class Orchestrator {
         }
       }
     }
+  }
+
+  /** The integration and its cached tool an AI call names; null when not available now. */
+  private integrationTool(i: IntegrationCall): { spec: IntegrationSpec; tool: CachedTools['tools'][number] } | null {
+    const m = this.deps.integrations
+    const entry = m ? this.safely(() => m.available())?.find((a) => a.spec.name === i.integration) : undefined
+    if (!entry || (entry.spec.tools && !entry.spec.tools.includes(i.tool))) return null
+    const tool = entry.tools.find((t) => t.name === i.tool)
+    return tool ? { spec: entry.spec, tool } : null
+  }
+
+  /** Whether a macro or routine may hold this integration call: only a read (design 3.6). */
+  private integrationReads(i: IntegrationCall): boolean {
+    const found = this.integrationTool(i)
+    return found !== null && judgeTool(found.tool, found.spec) === 'read'
+  }
+
+  /**
+   * An integration's tool (stage 3.5-8, design 3.4/3.5): blocked ones never run, reads run at
+   * once, the rest ask first (safe mode). The result goes to one AI call without tools for a
+   * short answer, never back to the interpreter, and is kept nowhere.
+   */
+  private async integrationCall(i: IntegrationCall, said?: string): Promise<ToolOutcome> {
+    const m = this.deps.integrations
+    const found = this.integrationTool(i)
+    if (!m || !found) return { present: bubble(`${i.integration} 연동을 쓸 수 없어요`), miss: true }
+    const { spec, tool } = found
+    const verdict = judgeTool(tool, spec)
+    if (verdict === 'block') {
+      return { present: bubble(`보내기·결제는 하루가 하지 않아요. ${spec.label}에서 직접 해 주세요`) }
+    }
+    const exec = async (): Promise<ToolOutcome> => {
+      const waiting = bubble(`${spec.label} 연동을 켜는 중이에요`)
+      // unattended (a routine): a confirm card on screen must not be replaced
+      const onWaiting = (): void => (said === undefined ? this.notifyWhenFree(waiting) : this.notify(waiting))
+      const r = await m.call(spec.name, i.tool, i.args, onWaiting)
+      const log = this.deps.logAction
+      if (verdict !== 'read' && log) {
+        const entry: McpAction = {
+          op: 'mcp',
+          integration: spec.name,
+          tool: i.tool,
+          keys: Object.keys(i.args),
+          result: r.ok ? 'ok' : 'fail'
+        }
+        this.safely(() => log(entry))
+      }
+      if (!r.ok) return { present: bubble(r.message) }
+      const answer = plainText(await summarizeResult(this.deps.askText ?? null, said ?? stepLabel(i), spec.label, r.text))
+      const card: Presentation = {
+        kind: 'card',
+        title: spec.label,
+        rows: answer
+          .split('\n')
+          .map((l) => l.trim())
+          .filter((l) => l !== '')
+          .map((value) => ({ label: '', value })),
+        actions: [{ id: 'copy', label: '복사' }],
+        holdMs: ANSWER_HOLD_MS,
+        dismiss: true
+      }
+      if (said !== undefined) this.lastAnswer = { copyText: answer, urls: [], shown: card }
+      return { present: card, ok: true }
+    }
+    if (verdict === 'read') return exec()
+    const prompt: Presentation = {
+      kind: 'card',
+      title: `${spec.label}: ${i.tool}을(를) 실행할까요?`,
+      rows: [{ label: '값', value: [...JSON.stringify(i.args)].slice(0, INTEGRATION_ARGS_SHOWN).join('') }],
+      actions: [
+        { id: 'yes', label: '실행' },
+        { id: 'no', label: '취소' }
+      ]
+    }
+    return askOrRun(verdict === 'askDelete' ? 'delete' : 'integrationChange', this.deps.safeMode?.() ?? true, prompt, exec)
   }
 
   private show(o: ToolOutcome): void {

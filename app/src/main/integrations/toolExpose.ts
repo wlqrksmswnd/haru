@@ -61,7 +61,7 @@ export function exposeIntegration(
     }
     const tool: Anthropic.Messages.Tool = {
       name,
-      description: `[${spec.label}] ${t.description.slice(0, MAX_DESC)}`,
+      description: `[${spec.label}] ${(t.description ?? '').slice(0, MAX_DESC)}`,
       input_schema: schema as Anthropic.Messages.Tool.InputSchema
     }
     const size = JSON.stringify(tool).length
