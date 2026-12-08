@@ -31,6 +31,7 @@ import {
   APPS,
   CURRENT_PROJECT,
   DESCRIPTIONS,
+  INTEGRATIONS,
   NOW,
   PROJECTS,
   PROJECT_NAMES,
@@ -100,6 +101,15 @@ export type Action =
   | { do: 'chatMessage'; app: string; to: string; message?: string }
   /** A macro saved ("'집중 모드'라고 하면 …"): its name and step labels, joined by ", ". */
   | { do: 'saveMacro'; name: string; steps: string }
+  /** Stage 3.5-8: Spotify (connected in the fixture). query/want: checked only when given. */
+  | { do: 'spotifyPlay'; query?: string; want?: string }
+  | { do: 'spotifyNow' }
+  | { do: 'spotifySet'; op: string; on: boolean }
+  /**
+   * An integration's tool was called. city: an expected one matches when the called `city` contains
+   * it ("서울특별시" is fine); asked: whether a confirm card came first, checked when given.
+   */
+  | { do: 'integrationCall'; integration: string; tool: string; city?: string; asked?: boolean }
   /** An AI answer card or bubble, and no tool run. */
   | { do: 'answer' }
   /** No tool run (an answer is fine too: small talk may get one). */
@@ -165,6 +175,7 @@ export function aiContext(rules: string[] = []): AiContext {
     projects: PROJECT_NAMES,
     descriptions: DESCRIPTIONS,
     google: { today: TODAY },
+    spotify: true,
     ...(rules.length > 0 ? { rules } : {})
   }
 }
@@ -271,6 +282,14 @@ function same(a: Action, b: Action): boolean {
   if (a.do === 'chatMessage' && b.do === 'chatMessage') {
     return a.app === b.app && a.to === b.to && (a.message === undefined || a.message === b.message)
   }
+  if (a.do === 'spotifyPlay' && b.do === 'spotifyPlay') {
+    return (a.query === undefined || a.query === b.query) && (a.want === undefined || a.want === b.want)
+  }
+  if (a.do === 'integrationCall' && b.do === 'integrationCall') {
+    const city = (b.city ?? '').toLowerCase()
+    const cityOk = a.city === undefined || a.city.split('|').some((c) => city.includes(c.toLowerCase()))
+    return a.integration === b.integration && a.tool === b.tool && cityOk && (a.asked === undefined || a.asked === b.asked)
+  }
   if (a.do === 'addEvent' && b.do === 'addEvent') {
     return a.date === b.date && (a.time === undefined || b.time === undefined || a.time === b.time)
   }
@@ -307,6 +326,8 @@ export async function runCase(
   const records: Omit<HistoryEntry, 'at'>[] = []
   const aiKinds: AiResult['kind'][] = []
   const dir = shortcuts()
+  // a confirm card was answered "응": integration calls after that were asked first
+  let answeredYes = false
   const current = PROJECTS.find((p) => p.name === CURRENT_PROJECT) as Project
   const onProject = (kind: ProjectDo) => (p: Project) => {
     actions.push({ do: kind, project: p.name })
@@ -564,6 +585,39 @@ export async function runCase(
       addTask: gtools.addTask,
       showTasks: gtools.showTasks
     },
+    // stage 3.5-8: fake MCP integrations and Spotify, both only write down what they were asked
+    integrations: {
+      available: () => INTEGRATIONS,
+      call: async (name, tool, args) => {
+        actions.push({
+          do: 'integrationCall',
+          integration: name,
+          tool,
+          ...(typeof args.city === 'string' ? { city: args.city } : {}),
+          asked: answeredYes
+        })
+        return { ok: true, text: '시험 결과' }
+      },
+      markSchemaRejected: () => {}
+    },
+    spotify: {
+      connected: () => true,
+      play: async (query, want) => {
+        actions.push({ do: 'spotifyPlay', query, want })
+        return { ...say(`${query} 틀었어요`), ok: true }
+      },
+      nowPlaying: async () => {
+        actions.push({ do: 'spotifyNow' })
+        return {
+          present: { kind: 'card', title: '지금 나오는 노래', rows: [{ label: '곡', value: '시험 곡' }, { label: '가수', value: '시험 가수' }] },
+          ok: true
+        }
+      },
+      set: async (op, on) => {
+        actions.push({ do: 'spotifySet', op, on })
+        return { ...say(`${op} ${on ? '켰어요' : '껐어요'}`), ok: true }
+      }
+    },
     present: (p) => void presented.push(p),
     setState: () => {},
     now: () => NOW.getTime(),
@@ -590,6 +644,7 @@ export async function runCase(
     const last = presented[presented.length - 1]
     if (last?.kind !== 'card' || !last.actions?.some((a) => a.id === 'yes')) break
     asked = true
+    answeredYes = true
     await orch.handleAction('yes')
   }
   // A sum is answered on a card, not by a tool: its result is what the card says.
