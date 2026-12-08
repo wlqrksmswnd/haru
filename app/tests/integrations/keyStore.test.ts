@@ -1,0 +1,48 @@
+import { describe, expect, it } from 'vitest'
+import { IntegrationKeys } from '../../src/main/integrations/keyStore'
+import type { Crypt, FileIo } from '../../src/main/google/tokenStore'
+
+function setup(available = true) {
+  const files = new Map<string, Buffer>()
+  const crypt: Crypt = {
+    available: () => available,
+    encrypt: (s) => Buffer.from(Buffer.from(s, 'utf8').toString('base64'), 'utf8'),
+    decrypt: (b) => Buffer.from(b.toString('utf8'), 'base64').toString('utf8')
+  }
+  const io: FileIo = {
+    read: (p) => files.get(p) ?? null,
+    write: (p, b) => void files.set(p, b),
+    remove: (p) => void files.delete(p)
+  }
+  return { files, keys: new IntegrationKeys(crypt, io, 'k.bin') }
+}
+
+describe('IntegrationKeys', () => {
+  it('sets, gets and removes keys without plain text on disk', () => {
+    const { files, keys } = setup()
+    expect(keys.get('notion')).toBeNull()
+    keys.set('notion', 'sk-test-SECRET')
+    keys.set('linear', 'other')
+    expect(keys.get('notion')).toBe('sk-test-SECRET')
+    expect(keys.get('linear')).toBe('other')
+    expect(files.get('k.bin')!.toString('utf8')).not.toContain('sk-test-SECRET')
+    keys.remove('notion')
+    expect(keys.get('notion')).toBeNull()
+    expect(keys.get('linear')).toBe('other')
+    keys.remove('linear')
+    expect(files.has('k.bin')).toBe(false)
+  })
+
+  it('refuses to store when encryption is unavailable', () => {
+    const { files, keys } = setup(false)
+    expect(() => keys.set('a', 'b')).toThrow()
+    expect(files.size).toBe(0)
+    expect(keys.get('a')).toBeNull()
+  })
+
+  it('treats a corrupt file as empty', () => {
+    const { files, keys } = setup()
+    files.set('k.bin', Buffer.from('%%%not-base64-json', 'utf8'))
+    expect(keys.get('a')).toBeNull()
+  })
+})

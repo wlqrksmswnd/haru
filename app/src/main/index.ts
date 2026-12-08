@@ -112,6 +112,12 @@ import {
   type WakeSettings
 } from './voice/voiceClient'
 
+// Dev only: HARU_DATA_DIR points Haru at a throwaway data folder. This must run before anything
+// calls app.getPath('userData'); a packaged build never honours it.
+if (!app.isPackaged && process.env.HARU_DATA_DIR) {
+  app.setPath('userData', process.env.HARU_DATA_DIR)
+}
+
 // The renderer may be served from http://localhost in dev, where file:// images are blocked,
 // so the user's character image is served through this scheme instead.
 const CHARACTER_SCHEME = 'haru-character'
