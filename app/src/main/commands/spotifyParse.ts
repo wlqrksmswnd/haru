@@ -23,9 +23,15 @@ const SET = new RegExp(`^(?:스포티파이|spotify)\\s*(?:에서)?\\s*(셔플|�
 /** Only a media word: the media keys' sentence ("노래 틀어줘"), no search. */
 const MEDIA_ONLY = /^(?:노래|음악|곡|노래들|음악들)$/
 /** Devices one also 틀다: a word of its own for 물·불 ("눈물" and "불꽃" are songs). */
-const DEVICE_WORDS = ['에어컨', '히터', '선풍기', '보일러', '난방', 'tv', '티비', '텔레비전', '라디오']
+const DEVICE_WORDS = ['에어컨', '히터', '선풍기', '보일러', '난방', 'tv', '티비', '텔레비전', '라디오', '가습기', '제습기', '공기청정기', '온풍기', '전기장판']
 const DEVICE_WHOLE = /^(?:물|불|찬물|더운물|온수)(?:을|를|좀)?$/
 const VIDEO_WORDS = ['영상', '동영상', '영화', '드라마']
+/**
+ * "다른 노래 틀어줘", "아까 그 노래", "아무거나 틀어줘": no name, so no search (the whole query only:
+ * "그 사람" and "이 밤" are songs).
+ */
+const NO_NAME =
+  /^(?:(?:이|그|저|다른|딴|아무|아무거나|아무\s*거나|아무\s*노래나|뭐든|뭐라도|아까|방금|새|이런|그런|저런|요즘|좋은|신나는|아무거)\s*)+$/
 
 const key = (s: string): string => s.replace(/\s+/g, '').toLowerCase()
 const ALIASES = new Set([...Object.keys(APP_ALIASES), ...Object.values(APP_ALIASES)].map(key))
@@ -36,7 +42,7 @@ const ALIASES = new Set([...Object.keys(APP_ALIASES), ...Object.values(APP_ALIAS
  */
 export function spotifyQueryOk(query: string): boolean {
   const q = query.trim()
-  if (q === '' || MEDIA_ONLY.test(key(q))) return false
+  if (q === '' || MEDIA_ONLY.test(key(q)) || NO_NAME.test(q)) return false
   const lower = q.toLowerCase()
   if (DEVICE_WORDS.some((w) => lower.includes(w)) || VIDEO_WORDS.some((w) => lower.includes(w))) return false
   if (q.split(/\s+/).some((w) => DEVICE_WHOLE.test(w))) return false
@@ -46,7 +52,8 @@ export function spotifyQueryOk(query: string): boolean {
 
 /** The query and what kind of thing to play, from the words before the verb. */
 export function spotifyQuery(said: string): { query: string; want: SpotifyWant } {
-  let q = said.trim().replace(/\s*좀$/, '').trim()
+  // "… 좀 다시 한번 틀어줘": words of asking, not of the name
+  let q = said.trim().replace(/(?:\s+(?:좀|다시|한\s*번))+$/, '').trim()
   let want: SpotifyWant = 'any'
   const playlist = q.match(/^(.*?)\s*플레이\s*리스트$/)
   const songs = q.match(/^(.*?)\s*(?:노래\s*모음|노래들|노래)$/)

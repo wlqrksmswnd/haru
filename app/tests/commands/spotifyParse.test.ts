@@ -12,7 +12,9 @@ test.each([
   ['아이유 노래들 재생해줘', '아이유', 'artist'],
   ['좋은 날 곡 틀어줘', '좋은 날', 'any'],
   ['멜로망스 선물 틀어줘', '멜로망스 선물', 'any'], // 물 inside a word is no water
-  ['볼빨간사춘기 우주를 줄게 틀어줘', '볼빨간사춘기 우주를 줄게', 'any']
+  ['볼빨간사춘기 우주를 줄게 틀어줘', '볼빨간사춘기 우주를 줄게', 'any'],
+  ['그 사람 틀어줘', '그 사람', 'any'], // a title that starts with 그
+  ['이 밤 들려줘', '이 밤', 'any']
 ])('%s → spotifyPlay %s (%s)', (said, query, want) => {
   expect(parseSpotify(said)).toEqual({ kind: 'spotifyPlay', query, want })
 })
@@ -39,7 +41,16 @@ test.each([
   '디스코드 틀어줘',
   '스포티파이에서 틀어줘',
   '이거 뭐야',
-  '크롬 켜줘'
+  '크롬 켜줘',
+  '다른 노래 틀어줘',
+  '이 노래 틀어줘',
+  '그 노래 다시 틀어줘',
+  '아까 그 노래 틀어줘',
+  '아무 노래나 틀어줘',
+  '아무거나 틀어줘',
+  '다른 곡 틀어줘',
+  '신나는 노래 틀어줘',
+  '가습기 틀어줘'
 ])('%s → not spotifyPlay', (said) => {
   expect(parseSpotify(said)?.kind).not.toBe('spotifyPlay')
 })
