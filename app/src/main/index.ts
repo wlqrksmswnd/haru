@@ -71,7 +71,12 @@ import type { Look } from './overlay'
 import { createOverlayWindow, initialLayout, OverlayMover } from './overlayWindow'
 import { realExec } from './shell'
 import { ActionLog } from './safety/actionLog'
-import { guardExec, guardHostSpawner, guardSpawner } from './safety/guard'
+import { guardExec, guardHostSpawner, guardMcpSpawner, guardSpawner } from './safety/guard'
+import { parseIntegrations } from './integrations/config'
+import { IntegrationKeys } from './integrations/keyStore'
+import { connect } from './integrations/mcpConnection'
+import { realMcpSpawner } from './integrations/mcpSpawner'
+import { IntegrationManager, START_DELAY_MS as INTEGRATION_START_DELAY_MS } from './integrations/manager'
 import {
   DEFAULT_CONFIG,
   DEFAULT_MEMORY,
@@ -137,6 +142,7 @@ let voice: VoiceClient | null = null
 let orchestrator: Orchestrator | null = null
 let notifyServer: NotifyServer | null = null
 let google: GoogleService | null = null
+let integrations: IntegrationManager | null = null
 /** The background agent (stage 3.5-5); its hook comes in through notifyServer. */
 let agentRunner: AgentRunner | null = null
 /** The front-window sampling for "recently viewed project"; stopped on quit. */
@@ -331,33 +337,37 @@ function start(): void {
     tray?.setContextMenu(buildTrayMenu({ tray: trayItems, state: menuState(), actions: menuActions }))
   const memory = new JsonStore<Memory>(path.join(userData, 'memory.json'), DEFAULT_MEMORY)
 
+  // Files encrypted with DPAPI (Google token, integration keys): never written in plain text.
+  const secretIo = {
+    read: (p: string): Buffer | null => {
+      try {
+        return fs.readFileSync(p)
+      } catch {
+        return null
+      }
+    },
+    write: (p: string, b: Buffer): void => {
+      fs.mkdirSync(path.dirname(p), { recursive: true })
+      fs.writeFileSync(p, b)
+    },
+    remove: (p: string): void => fs.rmSync(p, { force: true }),
+    exists: (p: string): boolean => fs.existsSync(p),
+    list: (dir: string): string[] => fs.readdirSync(dir)
+  }
+  const crypt = {
+    available: (): boolean => safeStorage.isEncryptionAvailable(),
+    encrypt: (t: string): Buffer => safeStorage.encryptString(t),
+    decrypt: (b: Buffer): string => safeStorage.decryptString(b)
+  }
+
   // ── Google (Gmail, Calendar): the user's own OAuth client, the token encrypted with DPAPI. ──
   google = new GoogleService({
     dir: userData,
     fetch: (url, init) => fetch(url, init),
     listen: listenLoopback,
     openExternal: openWebUrl,
-    io: {
-      read: (p) => {
-        try {
-          return fs.readFileSync(p)
-        } catch {
-          return null
-        }
-      },
-      write: (p, b) => {
-        fs.mkdirSync(path.dirname(p), { recursive: true })
-        fs.writeFileSync(p, b)
-      },
-      remove: (p) => fs.rmSync(p, { force: true }),
-      exists: (p) => fs.existsSync(p),
-      list: (dir) => fs.readdirSync(dir)
-    },
-    crypt: {
-      available: () => safeStorage.isEncryptionAvailable(),
-      encrypt: (t) => safeStorage.encryptString(t),
-      decrypt: (b) => safeStorage.decryptString(b)
-    },
+    io: secretIo,
+    crypt,
     now: () => Date.now(),
     timers: {
       set: (fn, ms) => setTimeout(fn, ms),
@@ -487,6 +497,8 @@ function start(): void {
     if (change === 'on') {
       announceReady = false
       voice?.pause() // the Python process ends: VRAM, RAM and the microphone are given back
+      // MCP servers use CPU, memory and network; the next call after game mode starts them again
+      void integrations?.stopAll()
       send('haru:heard', null) // a recording cut short sends nothing more
       setState('idle')
       notify(bubble('게임 모드: 쉬는 중이에요'))
@@ -632,6 +644,29 @@ function start(): void {
   const actionLog = new ActionLog(path.join(app.getPath('userData'), 'actions.jsonl'))
   const exec = guardExec(realExec, actionLog, 'haru')
   const spawner = guardSpawner(realSpawner, actionLog, 'haru')
+
+  // ── MCP integrations (stage 3.5-8): started after the voice is ready, tool lists cached. ──
+  const integrationKeys = new IntegrationKeys(crypt, secretIo, path.join(userData, 'integration-keys.bin'))
+  const mcpSpawner = guardMcpSpawner(realMcpSpawner, actionLog)
+  const parsedIntegrations = (): ReturnType<typeof parseIntegrations> =>
+    parseIntegrations(config.get().integrations)
+  integrations = new IntegrationManager({
+    specs: () => parsedIntegrations().specs,
+    problems: () => parsedIntegrations().problems,
+    keys: integrationKeys,
+    connect: (spec) => connect(spec, { spawner: mcpSpawner, fetch: (u, i) => fetch(u, i), env: process.env }),
+    memory: {
+      get: () => memory.get().integrationTools,
+      set: (tools) =>
+        memory.update((m) => {
+          m.integrationTools = tools
+        })
+    },
+    now: () => Date.now(),
+    exec
+  })
+  /** Once per run: `ready` comes again after every game-mode resume, which must not start them. */
+  let integrationsStarted = false
   // Written each start so an update of the helper's code takes effect; run with -File.
   const hostScript = path.join(app.getPath('userData'), 'desktop-host.ps1')
   try {
@@ -1108,6 +1143,12 @@ function start(): void {
         setTimeout(() => {
           if (!quitting) host.start()
         }, HOST_START_DELAY_MS)
+        if (!integrationsStarted) {
+          integrationsStarted = true
+          setTimeout(() => {
+            if (!quitting && !gameMode.on) void integrations?.startAll()
+          }, INTEGRATION_START_DELAY_MS)
+        }
         if (announceReady) {
           announceReady = false
           notify(bubble('다시 듣고 있어요'))
@@ -1289,7 +1330,7 @@ app.on('before-quit', (e) => {
       resolve()
     }, QUIT_TIMEOUT_MS)
   })
-  const stopped = Promise.race([Promise.all([servers?.stopAll(), tasks?.stopAll()]), timeout])
+  const stopped = Promise.race([Promise.all([servers?.stopAll(), tasks?.stopAll(), integrations?.stopAll()]), timeout])
   void stopped.finally(() => {
     clearTimeout(timer)
     voice?.dispose()

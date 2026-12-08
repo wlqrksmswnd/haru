@@ -10,6 +10,8 @@ export type CallResult =
   | { ok: false; error: 'timeout' | 'tool' | 'gone'; message: string }
 
 export type McpConnection = {
+  /** stdio only: the launched process, whose tree is killed on stop (close() alone leaves npx's node). */
+  pid?: number
   listTools(): Promise<CachedTools['tools']>
   call(tool: string, args: Record<string, unknown>, timeoutMs: number): Promise<CallResult>
   close(): Promise<void>
@@ -27,6 +29,7 @@ export async function connect(spec: IntegrationSpec, deps: ConnectDeps): Promise
   // No capabilities: the server may not ask for sampling, elicitation or roots
   const client = new Client({ name: 'haru', version: '1.0.0' }, { capabilities: {} })
   let stderrTail = (): string => ''
+  let pid = (): number | undefined => undefined
   let transport: SpawnerTransport | StreamableHTTPClientTransport
   if (spec.kind === 'stdio') {
     const { file, args } = launchArgs(spec)
@@ -38,6 +41,7 @@ export async function connect(spec: IntegrationSpec, deps: ConnectDeps): Promise
       Object.values(spec.env)
     )
     stderrTail = () => t.stderrTail()
+    pid = () => t.pid
     transport = t
   } else {
     transport = new StreamableHTTPClientTransport(new URL(spec.url), {
@@ -62,6 +66,7 @@ export async function connect(spec: IntegrationSpec, deps: ConnectDeps): Promise
   }
 
   return {
+    pid: pid(),
     async listTools() {
       const out: CachedTools['tools'] = []
       let cursor: string | undefined

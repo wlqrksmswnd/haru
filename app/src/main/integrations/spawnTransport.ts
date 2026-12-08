@@ -71,6 +71,11 @@ export class SpawnerTransport implements Transport {
     this.secrets = secrets.filter((s) => s !== '').sort((a, b) => b.length - a.length)
   }
 
+  /** The started child's pid (cmd.exe for .cmd shims): the manager kills its whole tree. */
+  get pid(): number | undefined {
+    return this.child?.pid
+  }
+
   async start(): Promise<void> {
     if (this.child) throw new Error('already started')
     const child = this.spawner(this.file, this.args, this.opts)
