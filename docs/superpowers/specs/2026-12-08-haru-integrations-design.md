@@ -100,9 +100,10 @@
 - **준비(사용자)**: Spotify 개발자 대시보드에서 앱을 만들고 Redirect URI `http://127.0.0.1:47617/callback`을 등록, Client ID를 `config.json`의 `spotifyClientId`에 적는다(PKCE라 Client Secret은 없음). 곡을 골라 트는 것은 **Premium**이 필요하다(큰 틀 5절 2번). 안내는 `docs/spotify-setup.md`. 포트는 고정(Spotify가 등록한 주소와 정확히 같아야 함), 바쁘면 "47617 포트가 바빠서 연결을 못 해요".
 - **연결**: 트레이 "Spotify 연결" → Google과 같은 loopback + PKCE(`google/oauth.ts`의 `pkcePair`·`waitForCode`를 같이 씀). 권한 `user-read-playback-state user-modify-playback-state user-read-currently-playing`. refresh token은 `safeStorage`로 `spotify-token.bin`.
 - **말**(규칙 먼저, 못 읽으면 AI 묶음 `spotify`, Spotify가 연결됐을 때만 실음):
-  - "아이유 좋은 날 틀어줘", "스포티파이에서 ○○ 틀어줘", "○○ 노래 틀어줘" → 검색(`/v1/search` type=track,artist,playlist, 5개) → 곡 이름이 맞으면 그 곡, 가수 이름만이면 그 가수, "플레이리스트"가 있으면 플레이리스트 → 재생(`/v1/me/player/play`). 검색이 애매하면(맞는 것이 없으면) 후보 카드 3개.
-  - "지금 나오는 노래 뭐야"·"이 노래 뭐야" → 지금 곡 카드(곡·가수, 복사 버튼).
-  - "스포티파이 셔플 켜줘/꺼줘", "반복 켜줘" → API(`/shuffle`·`/repeat`). 7번의 UI Automation 누르기는 Spotify가 연결 안 됐을 때 그대로 쓴다(연결되면 창 깜빡임이 없는 API가 먼저).
+  - "아이유 좋은 날 틀어줘", "스포티파이에서 ○○ 틀어줘", "○○ 노래 틀어줘" → 검색(`/v1/search` type=track,artist,playlist, 5개) → 곡 이름이 말 안에 들어 있으면 그 곡, "○○ 노래(모음)"면 가수, "플레이리스트"가 있으면 플레이리스트 → 재생(`/v1/me/player/play`). 곡 이름이 하나도 안 맞으면 첫 곡을 틀지 않고 후보 카드(곡 3개 + 가수 노래 모음). Spotify는 한국 가수를 영어 이름(IU·NewJeans)으로 주므로 가수 이름을 글자로 비교하지 않고 검색 순위를 믿는다.
+  - 틀다는 가전·영상에도 쓰므로 검색 전에 거른다: 에어컨·히터·선풍기·TV·라디오 같은 기기 낱말, 영상·영화·드라마, 사이트 표 이름("유튜브 틀어줘"), 앱 별명("스포티파이 틀어줘"는 앱 켜기)은 Spotify로 가지 않고 지금처럼.
+  - "지금 나오는 노래 뭐야"·"이 노래 뭐야" → 지금 곡 카드(곡·가수, 복사 버튼). 연결 안 됐거나 지금 곡이 없으면 다음 단계로 넘겨 지금처럼 화면 질문 등이 답한다(유튜브 노래).
+  - "스포티파이 셔플 켜줘/꺼줘", "반복 켜줘" → API(`/shuffle`·`/repeat`). 7번의 UI Automation 누르기는 Spotify가 연결 안 됐을 때, 그리고 Premium이 아니거나 기기가 없어 API가 안 될 때 그대로 쓴다(연결되면 창 깜빡임이 없는 API가 먼저).
   - 재생·멈춤·다음 곡은 지금처럼 미디어 키(Premium 없어도 됨).
 - **기기**: 재생 중인 기기가 없으면 기기 목록에서 이 PC의 데스크톱 앱(`type: Computer`)을 고른다. 없으면 Spotify 앱을 켜고(기존 앱 켜기) 5초까지 기기가 나타나길 기다린다. 그래도 없으면 "Spotify 앱을 켜 주세요".
 - **오류**: Premium 아님(403 `PREMIUM_REQUIRED`) → "곡을 골라 틀려면 Spotify Premium이 필요해요. 재생·멈춤·다음 곡은 돼요", 끊김(`invalid_grant`) → "Spotify 연결이 끊겼어요 … 다시 연결"(한 번만).

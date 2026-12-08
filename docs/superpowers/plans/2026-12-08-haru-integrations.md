@@ -26,7 +26,7 @@
 ## Review Focus
 
 1. **낯선 서버의 스키마 하나가 모든 AI 요청을 망가뜨림** — 그 연동 낱말이 든 말에서 API가 400을 주면 연동 도구 없이 한 번 더 보내고 그 연동을 쉬게 해야 한다(Task 4 테스트).
-2. **"○○ 틀어줘"가 앱·사이트인데 Spotify로 감** — "넷플릭스 틀어줘"(바로가기 앱), "유튜브에서 아이유 틀어줘"(사이트 검색), "노래 틀어줘"(미디어 키), "스포티파이 틀어줘"(앱 켜기)는 지금 그대로여야 한다(Task 8 테스트).
+2. **"○○ 틀어줘"가 음악이 아닌데 Spotify로 감** — 틀다는 가전·영상에도 쓴다. "에어컨 틀어줘"·"영화 틀어줘"·"유튜브 틀어줘"(사이트)·"넷플릭스 틀어줘"(바로가기 앱), "유튜브에서 아이유 틀어줘"(사이트 검색), "노래 틀어줘"(미디어 키), "스포티파이 틀어줘"(앱 켜기)는 지금 그대로여야 하고, 곡 이름이 안 맞는 검색은 첫 곡을 틀지 않고 후보 카드(Task 7·8 테스트).
 3. **서버가 아직 안 떴거나 첫 `npx`가 느림** — 말풍선 뒤 최대 20초 기다리고, 그동안 다른 말을 막지 않고, 넘으면 "답하지 않아요"(Task 3·5 테스트, 가짜 시계).
 4. **키가 새는 것** — `actions.jsonl`의 띄운 명령, 상태 패널, 오류 문구, `memory.json`에 키가 없어야 한다(Task 1·3 테스트: 키 `sk-test-SECRET`이 기록된 어떤 글에도 없음).
 5. **막기를 우회하는 판정** — `send_message`에 `readOnlyHint: true`여도, `readOnlyTools`에 적어도 막힘. `get_messages`는 `readOnlyTools`에 적으면 읽기(Task 5 테스트).
@@ -57,24 +57,28 @@
 ### Task 2: MCP 연결 한 개 (stdio·HTTP)
 
 **Files:**
-- Modify: `app/package.json`(`@modelcontextprotocol/sdk` 1.32.x, 2026-10 이전 판, `npm install`)
-- Create: `app/src/main/integrations/spawnTransport.ts`, `app/src/main/integrations/mcpConnection.ts`, `app/eval/fixtures/fake-mcp.mjs`
-- Test: `app/tests/integrations/spawnTransport.test.ts`, `app/tests/integrations/mcpConnection.test.ts`
+- Modify: `app/package.json`(`@modelcontextprotocol/sdk` 정확히 `1.32.2`, 2026-10-23 판, `npm install`), `app/src/main/safety/guard.ts`(`guardMcpSpawner`)
+- Create: `app/src/main/integrations/mcpSpawner.ts`, `app/src/main/integrations/spawnTransport.ts`, `app/src/main/integrations/mcpConnection.ts`, `app/eval/fixtures/fake-mcp.mjs`
+- Test: `app/tests/integrations/spawnTransport.test.ts`, `app/tests/integrations/mcpConnection.test.ts`, `app/tests/safety/guard.test.ts`
 
 **Interfaces:**
-- Consumes: `Spawner`(`shell.ts`, `guardSpawner`로 감싼 것), `IntegrationSpec`(Task 1)
+- 기존 `Spawner`(`tools/devServer.ts`)는 PowerShell 명령 한 줄을 받고 stdin에 쓸 수 없어서 MCP stdio에 못 쓴다. `HostSpawner`(`tools/desktopHost.ts`)는 `write`가 있지만 `env`·`cwd`가 없다. 그래서 새 주입 타입을 둔다:
+  - `type McpChild = HostChild & { onErrLine(cb: (l: string) => void): void }`(stdout 줄만 `onLine`, stderr는 따로)
+  - `type McpSpawner = (file: string, args: string[], opts: { cwd?: string; env: Record<string, string> }) => McpChild`, `realMcpSpawner`(`child_process.spawn`, `windowsHide`, `env`는 **그것만**(하루 환경에 더하지 않음), `shell: false`)
+  - `guardMcpSpawner(spawn: McpSpawner, log: Recorder): McpSpawner` — `classifyCommand(file, args)`가 block이면 띄우지 않음, 아니면 `{by:'haru', command: [file, ...args].join(' '), cwd, class:'ask', result:'ok'}`만 기록(`env`는 기록하지 않음)
+- Consumes: `McpSpawner`(위, `guardMcpSpawner`로 감싼 것), `IntegrationSpec`(Task 1)
 - Produces:
   - `class SpawnerTransport implements Transport`(SDK `Transport`: `start`·`send`·`close`·`onmessage`·`onclose`·`onerror`) — 줄 단위 JSON-RPC, stderr는 마지막 20줄만 들고 있다가 오류 이유에 씀(키가 섞일 수 있어 `{key}` 값은 `***`로 가림).
   - `launchArgs(spec: StdioSpec): { file: string; args: string[] }` — `command`에 확장자가 없거나 `.cmd`·`.bat`이면 `cmd.exe` + `['/d','/s','/c', command, ...args]`, 아니면 그대로.
   - `childEnv(base: NodeJS.ProcessEnv, extra: Record<string,string>): Record<string,string>` — 허용 목록(`PATH`·`PATHEXT`·`SystemRoot`·`SystemDrive`·`windir`·`ComSpec`·`APPDATA`·`LOCALAPPDATA`·`USERPROFILE`·`HOMEDRIVE`·`HOMEPATH`·`TEMP`·`TMP`·`ProgramFiles`·`ProgramData`·`NUMBER_OF_PROCESSORS`·`PROCESSOR_ARCHITECTURE`) + `extra`. `ANTHROPIC_*`·`CLAUDE*`는 `extra`에 있어도 뺌.
   - `type McpConnection = { listTools(): Promise<CachedTools['tools']>; call(tool: string, args: Record<string, unknown>, timeoutMs: number): Promise<{ ok: true; text: string } | { ok: false; error: 'timeout' | 'tool' | 'gone'; message: string }>; close(): Promise<void> }`
-  - `connect(spec: IntegrationSpec, deps: { spawner: Spawner; fetch: typeof fetch; env: NodeJS.ProcessEnv }): Promise<McpConnection>` — SDK `Client`(capabilities에 sampling·elicitation·roots를 알리지 않음), HTTP는 `StreamableHTTPClientTransport(new URL(url), { requestInit: { headers }, fetch })`. 결과 `content`의 `text` 블록만 이어 붙임, `isError`면 `{ok:false, error:'tool'}`.
+  - `connect(spec: IntegrationSpec, deps: { spawner: McpSpawner; fetch: typeof fetch; env: NodeJS.ProcessEnv }): Promise<McpConnection>` — SDK `Client`(capabilities에 sampling·elicitation·roots를 알리지 않음), HTTP는 `StreamableHTTPClientTransport(new URL(url), { requestInit: { headers }, fetch })`. 결과 `content`의 `text` 블록만 이어 붙임, `isError`면 `{ok:false, error:'tool'}`.
 - `fake-mcp.mjs`: SDK 없이 줄 JSON-RPC로 `initialize`·`tools/list`·`tools/call`에 답하는 작은 Node 스크립트. 도구 `get_weather{city}`(`readOnlyHint: true`, "서울 맑음 3도"), `create_note{title}`, `send_message{to,text}`, 인자 `--slow`면 `tools/call`을 30초 늦게, `--crash`면 첫 `tools/call`에서 종료.
 
-- [ ] **Step 1: 실패하는 테스트** — `launchArgs({command:'npx', args:['-y','x']})` → `cmd.exe /d /s /c npx -y x`, `node.exe`는 그대로. `childEnv`에 `ANTHROPIC_API_KEY`가 없음. 가짜 Spawner로 `SpawnerTransport`가 보낸 줄·받은 줄을 오가게 하고 `connect`→`listTools`가 세 도구를, `call('get_weather',{city:'서울'})`이 `{ok:true,text:'서울 맑음 3도'}`를. `--slow`에 `timeoutMs` 50 → `timeout`. 가짜 fetch로 HTTP 연결이 `Authorization` 헤더를 보내는지.
+- [ ] **Step 1: 실패하는 테스트** — `launchArgs({command:'npx', args:['-y','x']})` → `cmd.exe /d /s /c npx -y x`, `node.exe`는 그대로. `childEnv`에 `ANTHROPIC_API_KEY`가 없음. 가짜 Spawner로 `SpawnerTransport`가 보낸 줄·받은 줄을 오가게 하고 `connect`→`listTools`가 세 도구를, `call('get_weather',{city:'서울'})`이 `{ok:true,text:'서울 맑음 3도'}`를. `--slow`에 `timeoutMs` 50 → `timeout`. 가짜 fetch로 HTTP 연결이 `Authorization` 헤더를 보내는지. `guardMcpSpawner(가짜, 가짜 기록)`로 `env: {FAKE_KEY: 'sk-test-SECRET'}`를 띄우면 기록된 줄(JSON 전체)에 `sk-test-SECRET`이 없고, `format-volume`처럼 block인 명령은 가짜 spawn이 불리지 않음.
 - [ ] **Step 2: 실패 확인** — `npx vitest run tests/integrations/spawnTransport.test.ts tests/integrations/mcpConnection.test.ts` → FAIL.
 - [ ] **Step 3: 구현** — 위 서명대로. SDK의 `StreamableHTTPClientTransport`가 `fetch` 옵션을 받는지 설치한 판의 `.d.ts`로 확인하고, 없으면 `requestInit`만 쓰고 테스트는 전역 fetch를 가짜로 바꿔 둠(이 계획 "기록"에 적기).
-- [ ] **Step 4: 통과 확인** — 같은 명령 PASS. 실제 `node app/eval/fixtures/fake-mcp.mjs`를 `realSpawner`로 붙이는 테스트 하나(`it('talks to the fixture server for real')`, Node만 씀).
+- [ ] **Step 4: 통과 확인** — 같은 명령 PASS. 실제 `node app/eval/fixtures/fake-mcp.mjs`를 `realMcpSpawner`로 붙이는 테스트 하나(`it('talks to the fixture server for real')`, Node만 씀).
 - [ ] **Step 5: 커밋** — `feat(integrations): MCP connection over injected spawner and fetch`
 
 ### Task 3: 연동 관리자 (띄우기·목록 저장·죽음·게임 모드)
@@ -112,10 +116,10 @@
   - `apiToolName(integration: string, tool: string): string`(Global Constraints 규칙)
 - `buildTools(ctx, model, bundles)`는 묶음 도구 뒤·웹 검색 앞에 `ctx.integrations`의 도구를 붙인다(캐시 앞부분 유지). `toIntent`는 이름이 `x_`로 시작하고 `names`에 있으면 `integrationCall{integration, tool: names[...], args: input}`(input이 객체가 아니면 `unknown`).
 - `systemPrompt()` 14번 줄: `14) [이름]으로 시작하는 연동 도구는 사용자가 그 서비스를 말했을 때만 쓴다. 같은 일을 하는 연동 도구가 있으면 웹 검색보다 먼저 쓴다.`
-- 400 재시도: 요청에 연동 도구가 있었고 API가 `BadRequestError`(400)를 주면 `ctx.integrations` 없이 한 번 더 보내고 결과에 `rejectedIntegrations: string[]`을 붙인다(Orchestrator가 `markSchemaRejected`).
+- 400 재시도: 요청에 연동 도구가 있었고 API가 `BadRequestError`(400)를 주면 `ctx.integrations` 없이 한 번 더 보낸다. **다시 보낸 것이 성공했을 때만** 결과에 `rejectedIntegrations`(그 요청에 실린 연동 전부, 최대 2개)를 붙이고 Orchestrator가 `markSchemaRejected`(400의 다른 원인으로 연동을 쉬게 하지 않게. 두 개가 실렸으면 둘 다 쉬게 하고 상태에 "둘 중 하나의 도구 모양을 API가 받지 않음" — 나눠 보는 요청은 하지 않음). 다시 보낸 것도 실패하면 오류를 그대로.
 - 예산 테스트: `MAX_PROMPT_CHARS_ALL = 45_000`(묶음 전부 + 상한을 꽉 채운 가짜 연동 2개), 기본 한도 29,000은 그대로(연동 없는 요청). 연동 도구는 strict 개수에 안 들어감을 검사.
 
-- [ ] **Step 1: 실패하는 테스트** — `exposeIntegration`에 12개 도구 → 10개, 2,000자 스키마 도구는 `dropped`에, `type: 'array'` 스키마는 `dropped`. `apiToolName('notion','API-post-search')` 형식과 64자 규칙. `integrationsFor('노션에서 회의록 찾아줘', …)` → 노션만, 낱말 없는 말 → `[]`, 세 연동 낱말 → 앞 2개. `buildTools`에 연동이 있을 때 순서(묶음 → 연동 → web_search). 가짜 API 응답 `x_notion_search{query}` → `integrationCall`. 가짜 클라이언트가 첫 요청에 400을 주면 두 번째 요청 `tools`에 `x_` 도구가 없고 결과 `rejectedIntegrations: ['notion']`. 예산 테스트 갱신.
+- [ ] **Step 1: 실패하는 테스트** — `exposeIntegration`에 12개 도구 → 10개, 2,000자 스키마 도구는 `dropped`에, `type: 'array'` 스키마는 `dropped`. `apiToolName('notion','API-post-search')` 형식과 64자 규칙. `integrationsFor('노션에서 회의록 찾아줘', …)` → 노션만, 낱말 없는 말 → `[]`, 세 연동 낱말 → 앞 2개. `buildTools`에 연동이 있을 때 순서(묶음 → 연동 → web_search). 가짜 API 응답 `x_notion_search{query}` → `integrationCall`. 가짜 클라이언트가 첫 요청에 400을 주면 두 번째 요청 `tools`에 `x_` 도구가 없고 결과 `rejectedIntegrations: ['notion']`. 두 번째도 400이면 `rejectedIntegrations` 없이 오류. 예산 테스트 갱신.
 - [ ] **Step 2: 실패 확인** — `npx vitest run tests/integrations/toolExpose.test.ts tests/ai` → FAIL.
 - [ ] **Step 3: 구현** — 위대로. `AiContext.integrations`는 Orchestrator가 `integrationsFor`로 채움(Task 5).
 - [ ] **Step 4: 통과 확인** — PASS, `npm run typecheck`.
@@ -168,11 +172,11 @@
   - `oauth.ts`: `SPOTIFY_SCOPES = ['user-read-playback-state','user-modify-playback-state','user-read-currently-playing']`, `spotifyAuthUrl(clientId, challenge, state): string`(redirect `http://127.0.0.1:47617/callback`), `exchangeSpotifyCode(f, clientId, code, verifier)`, `refreshSpotify(f, clientId, refreshToken)` — 토큰 주소 `https://accounts.spotify.com/api/token`, Client Secret 없음.
   - `client.ts`: `class SpotifyClient { search(q: string): Promise<SpotifyHits>; play(target: { uris?: string[]; contextUri?: string }, deviceId?: string): Promise<void>; devices(): Promise<{id,name,type,isActive}[]>; now(): Promise<{ track: string; artists: string[] } | null>; setShuffle(on: boolean): Promise<void>; setRepeat(on: boolean): Promise<void> }` — 401이면 한 번 갱신, 403 `PREMIUM_REQUIRED`는 `SpotifyError('premium')`, `invalid_grant`는 `SpotifyError('disconnected')`, 기기 없음 404 `NO_ACTIVE_DEVICE`는 `SpotifyError('noDevice')`.
   - `type SpotifyHits = { tracks: {uri,name,artists: string[]}[]; artists: {uri,name}[]; playlists: {uri,name}[] }`(search `type=track,artist,playlist&limit=5&market=from_token`)
-  - `pickHit(query: string, hits: SpotifyHits, want: 'any' | 'playlist' | 'artist'): { kind: 'track' | 'artist' | 'playlist'; uri: string; label: string } | null` — 공백·대소문자 무시, 곡 이름이 query에 들어 있고 가수 이름도 들어 있으면 그 곡, query가 가수 이름과 같으면 가수, `want: 'playlist'`면 플레이리스트 첫 것, 아니면 첫 곡. 아무것도 없으면 null.
+  - `pickHit(query: string, hits: SpotifyHits, want: 'any' | 'playlist' | 'artist'): { kind: 'track' | 'artist' | 'playlist'; uri: string; label: string } | null` — Spotify는 한국 가수를 영어 이름(IU·NewJeans·BTS)으로 주므로 **가수 이름 비교는 하지 않는다.** 공백·대소문자·괄호 부분(`(feat. …)`) 무시. `want: 'playlist'`면 플레이리스트 첫 것, `want: 'artist'`면 가수 첫 것(Spotify 검색 순위를 믿음), 아니면 곡 이름이 query 안에 들어 있는 곡 중 검색 순위가 가장 높은 것. 그 밖(곡 이름이 하나도 안 맞음)은 null → 서비스가 **후보 카드**(곡 위 3개 "N번 틀기" + 가수 첫 것 "○○ 노래 모음", 설계 4절과 같음). 결과가 하나도 없으면 `'○○'을(를) Spotify에서 못 찾았어요`.
   - `service.ts`: `class SpotifyService { connected(): boolean; connect(): Promise<void>; disconnect(): Promise<void>; play(query, want): Promise<ToolOutcome>; nowPlaying(): Promise<ToolOutcome>; set(op: 'shuffle'|'repeat', on: boolean): Promise<ToolOutcome> }` — 기기 없음이면 `devices()`에서 `type === 'Computer'` 이름이 이 PC 이름(`os.hostname()`, 주입)과 같은 것 → 아니면 첫 Computer → 아니면 주입된 `launchSpotify()` 뒤 `DEVICE_WAIT_MS`까지 1초마다 다시 봄.
 - `docs/spotify-setup.md`: 대시보드에서 앱 만들기, Redirect URI 정확히, Web API 체크, Client ID를 `config.json` `spotifyClientId`에, Premium 안내. 쓰기 전에 Spotify 공식 문서(Authorization Code with PKCE, Redirect URI 규칙)를 열어 지금도 맞는지 확인하고 다른 점은 이 계획 "기록"에.
 
-- [ ] **Step 1: 실패하는 테스트** — 가짜 fetch로: 인증 주소에 `code_challenge_method=S256`·세 권한·고정 redirect, 교환 본문에 `client_secret` 없음, 401 → 갱신 → 재시도, 403 PREMIUM → `premium`, `pickHit('아이유 좋은 날', …)` → "좋은 날" 곡, `pickHit('아이유', …)` → 가수, `pickHit('뉴진스', …, 'playlist')` → 플레이리스트. 서비스: 기기 없음 → Computer 기기로 `play(…, deviceId)`, 기기가 하나도 없음 → `launchSpotify` → 2초 뒤 나타남 → 재생, 5초 넘으면 `Spotify 앱을 켜 주세요`. 토큰 파일 글에 refresh token 평문 없음.
+- [ ] **Step 1: 실패하는 테스트** — 가짜 fetch로: 인증 주소에 `code_challenge_method=S256`·세 권한·고정 redirect, 교환 본문에 `client_secret` 없음, 401 → 갱신 → 재시도, 403 PREMIUM → `premium`, 실제 모양의 가짜 검색 결과(가수 `IU`, 곡 `좋은 날`·`Good Day`·`밤편지`, 가수 `NewJeans`)로 `pickHit('아이유 좋은 날', …, 'any')` → "좋은 날" 곡, `pickHit('아이유', …, 'artist')` → `IU`, `pickHit('아이유', …, 'any')` → null(후보 카드), `pickHit('뉴진스', …, 'playlist')` → 플레이리스트, 서비스가 null에서 후보 카드 4줄을 만들고 "2번"이면 그 곡을 틂. 서비스: 기기 없음 → Computer 기기로 `play(…, deviceId)`, 기기가 하나도 없음 → `launchSpotify` → 2초 뒤 나타남 → 재생, 5초 넘으면 `Spotify 앱을 켜 주세요`. 토큰 파일 글에 refresh token 평문 없음.
 - [ ] **Step 2~4: 실패 확인 → 구현 → 통과** (`npx vitest run tests/spotify`, typecheck).
 - [ ] **Step 5: 커밋** — `feat(spotify): connect with PKCE and play, search, shuffle through the Web API`
 
@@ -185,13 +189,13 @@
 
 **Interfaces:**
 - `parseSpotify(text: string): Intent | null`:
-  - `(스포티파이에서\s*)?<query>\s*(노래|곡)?\s*(틀어|틀어줘|틀어 줘|재생해줘|들려줘)` → `spotifyPlay{query, want}`. `want`는 query 끝 "플레이리스트"(떼고 `playlist`), "노래 모음"·"노래들"(떼고 `artist`), 아니면 `any`. query가 비었거나 미디어 낱말(노래·음악·곡·영상·동영상)뿐이면 null, 사이트 표 이름(유튜브 등)이 "에서"와 함께면 null(사이트 검색), "스포티파이"뿐이면 null(앱 켜기).
-  - `(지금|이)\s*(나오는|흘러나오는)?\s*(노래|곡)\s*(뭐야|제목 뭐야|뭐지|알려줘)` → `spotifyNow`.
-  - `스포티파이\s*(에서)?\s*(셔플|반복)\s*(켜|꺼)` → 규칙은 7번 `pressControl` 그대로 두고, Orchestrator가 Spotify가 연결돼 있고 앱이 Spotify이고 컨트롤이 셔플·반복이면 `spotifySet`으로 바꿔 실행.
+  - `(스포티파이에서\s*)?<query>\s*(노래|곡)?\s*(틀어|틀어줘|틀어 줘|재생해줘|들려줘)` → `spotifyPlay{query, want}`. `want`는 query 끝 "플레이리스트"(떼고 `playlist`), "노래 모음"·"노래들"·"노래"(떼고 `artist`, "좋은 날 노래"처럼 곡 이름이 맞으면 서비스가 곡으로), 아니면 `any`. **검색 전에 null로 돌려보내는 것**(틀다는 음악 말고도 씀): query가 비었거나 미디어 낱말(노래·음악·곡)뿐, 기기·가전 낱말(에어컨·히터·선풍기·보일러·난방·TV·티비·텔레비전·라디오·물·불)이나 영상 낱말(영상·동영상·영화·드라마)이 들어 있음, query가 사이트 표(`commands/sites.ts`) 이름이거나 "○○에서"의 ○○가 사이트 이름(사이트 검색), query가 앱 별명 표 이름(`APP_ALIASES`, "스포티파이 틀어줘"는 앱 켜기), "스포티파이"뿐.
+  - `(지금|이)\s*(나오는|흘러나오는)?\s*(노래|곡)\s*(뭐야|제목 뭐야|뭐지|알려줘)` → `spotifyNow`. Orchestrator는 Spotify가 연결 안 됐거나 지금 곡이 없으면(`now()`가 null) `miss`로 다음 단계(배운 표현 → AI의 `screen` 묶음 등)에 넘긴다 — 지금 "이 노래 뭐야"가 유튜브 화면으로 답하던 길을 막지 않게.
+  - `스포티파이\s*(에서)?\s*(셔플|반복)\s*(켜|꺼)` → 규칙은 7번 `pressControl` 그대로 두고, Orchestrator가 Spotify가 연결돼 있고 앱이 Spotify이고 컨트롤이 셔플·반복이면 `spotifySet`으로 바꿔 실행. `SpotifyError('premium')`·`noDevice`면 7번 UI Automation 누르기로 그대로 넘긴다(Premium 없는 사용자에게 지금 되던 것이 안 되면 안 됨).
 - Orchestrator `spotifyPlay`: 연결 안 됨 → 미연결 문구. query가 바로가기 앱 이름과 같으면(`findShortcut`) `miss`로 앱 규칙에 넘김("넷플릭스 틀어줘"). 결과 말풍선 `▶ 아이유 - 좋은 날`.
 - AI 묶음 `spotify`(낱말 스포티파이·틀어·노래·곡·플레이리스트·앨범, `ctx.spotify`일 때만): `spotifyPlay{query, want}`, `spotifyNow{}`, `spotifySet{op, on}`(strict 아님, `bundleIntent`가 값 검사).
 
-- [ ] **Step 1: 실패하는 테스트** — 규칙: "아이유 좋은 날 틀어줘" → `spotifyPlay{query:'아이유 좋은 날', want:'any'}`, "스포티파이에서 뉴진스 플레이리스트 틀어줘" → `want:'playlist'`, "지금 나오는 노래 뭐야" → `spotifyNow`, "노래 틀어줘"·"다음 곡 틀어줘" → 미디어 키 그대로, "유튜브에서 아이유 틀어줘" → 사이트 검색 그대로, "스포티파이 틀어줘" → 지금 결과 그대로. `app/tests/commands/matcher.test.ts:247`의 `expect(matchIntent('아이유 좋은 날 틀어줘')).toBeNull()`은 새 기대값으로 바꿈(평가 `cases.ts`에 같은 문장이 `ai`로 있으면 `rule`로). Orchestrator: 미연결 → 문구, "넷플릭스 틀어줘"(가짜 바로가기 있음) → 앱 켜기, Spotify 연결 + "스포티파이에서 셔플 켜" → `set('shuffle', true)`이고 UIA 누르기 안 불림, 미연결이면 지금처럼 UIA. 호출어 없는 "아이유 좋은 날 틀어줘" → 무시. 묶음: 연결 안 됐으면 `spotify` 묶음이 안 붙음.
+- [ ] **Step 1: 실패하는 테스트** — 규칙: "아이유 좋은 날 틀어줘" → `spotifyPlay{query:'아이유 좋은 날', want:'any'}`, "스포티파이에서 뉴진스 플레이리스트 틀어줘" → `want:'playlist'`, "지금 나오는 노래 뭐야" → `spotifyNow`, "노래 틀어줘"·"다음 곡 틀어줘" → 미디어 키 그대로, "유튜브에서 아이유 틀어줘" → 사이트 검색 그대로, "스포티파이 틀어줘" → 지금 결과 그대로, "에어컨 틀어줘"·"티비 틀어줘"·"영화 틀어줘"·"유튜브 틀어줘"·"넷플릭스 틀어줘"(사이트 표) → `spotifyPlay`가 아님(지금 결과 그대로), "이거 뭐야" → `askScreen` 그대로. `app/tests/commands/matcher.test.ts:247`의 `expect(matchIntent('아이유 좋은 날 틀어줘')).toBeNull()`은 새 기대값으로 바꿈(평가 `cases.ts`에 같은 문장이 `ai`로 있으면 `rule`로). Orchestrator: 미연결 → 문구, "넷플릭스 틀어줘"(가짜 바로가기 있음) → 앱 켜기, Spotify 연결 + "스포티파이에서 셔플 켜" → `set('shuffle', true)`이고 UIA 누르기 안 불림, 미연결이면 지금처럼 UIA, 연결됐지만 `premium` 오류면 UIA로 넘어감. "이 노래 뭐야"에서 미연결·지금 곡 없음 → `miss`(카드 없이 다음 단계). 호출어 없는 "아이유 좋은 날 틀어줘" → 무시. 묶음: 연결 안 됐으면 `spotify` 묶음이 안 붙음.
 - [ ] **Step 2~4: 실패 확인 → 구현 → 통과** (`npm test`, typecheck).
 - [ ] **Step 5: 커밋** — `feat(spotify): play a song by voice without AI`
 
@@ -200,7 +204,7 @@
 **Files:**
 - Modify: `app/eval/fixture.ts`(가짜 연동 `weather`(label 날씨, words 날씨)·`notes`(label 노트, words 노트·메모), 저장 목록은 `fake-mcp.mjs`와 같은 세 도구, Spotify 연결됨), `app/eval/harness.ts`(가짜 `IntegrationManager.call`·`SpotifyService`가 부른 것을 모음), `app/eval/cases.ts`(설계 5절 문장 + `expect`), `app/tests/eval/pipeline.test.ts`
 
-- [ ] **Step 1: 문장 더하기** — 설계 5절: "아이유 좋은 날 틀어줘"(`rule`, spotifyPlay), "스포티파이에서 뉴진스 플레이리스트 틀어줘"(`rule`), "지금 나오는 노래 뭐야"(`rule`), "날씨 연동으로 서울 날씨 알려줘"·"서울 날씨 어때"(`ai`, `integrationCall{weather,get_weather,{city:'서울'}}`, 확인 없음), "노트에 장보기 메모 만들어줘"(`ai`, 확인 카드), "노트로 민수한테 메시지 보내줘"(`ai`, 막힘, `call` 없음), 그리고 "스포티파이 반복 꺼줘"(`rule`, spotifySet).
+- [ ] **Step 1: 문장 더하기** — 설계 5절: "아이유 좋은 날 틀어줘"(`rule`, spotifyPlay), "스포티파이에서 뉴진스 플레이리스트 틀어줘"(`rule`), "지금 나오는 노래 뭐야"(`rule`), "날씨 연동으로 서울 날씨 알려줘"·"서울 날씨 어때"(`ai`, `integrationCall{weather,get_weather}`이고 `city`에 "서울"이나 "Seoul"이 들어 있으면 맞음 — "서울특별시"도 맞게, 확인 없음), "노트에 장보기 메모 만들어줘"(`ai`, 확인 카드), "노트로 민수한테 메시지 보내줘"(`ai`, 막힘, `call` 없음), 그리고 "스포티파이 반복 꺼줘"(`rule`, spotifySet).
 - [ ] **Step 2: 키 없이** — `npm test`(pipeline: 규칙 문장은 맞고 AI 문장은 규칙이 엉뚱한 일을 하지 않음) PASS.
 - [ ] **Step 3: 실제 키** — `EVAL_REPEAT=3 npm run eval`. 기준: 기존 문장 평균 99% 이상 그대로(최근 551/555), 새 문장 3/3, 잘못 실행 0. 결과(점수·한 번 비용·흔들린 문장)를 이 계획 "기록"에.
 - [ ] **Step 4: 커밋** — `test(eval): integration and Spotify sentences`
