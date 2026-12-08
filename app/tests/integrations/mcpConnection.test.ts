@@ -139,6 +139,22 @@ describe('connect over stdio', () => {
     })
     await expect(connect(stdioSpec(), { spawner: dead, fetch: noFetch, env: {} })).rejects.toThrow()
   })
+
+  test('reports the pid as soon as it spawns, even when connecting then fails', async () => {
+    const pids: number[] = []
+    const exitsAtOnce: McpSpawner = () => ({
+      pid: 321,
+      write: () => {},
+      onLine: () => {},
+      onErrLine: () => {},
+      onExit: (cb) => void setTimeout(() => cb(1)),
+      kill: () => {}
+    })
+    await expect(
+      connect(stdioSpec(), { spawner: exitsAtOnce, fetch: noFetch, env: {}, onSpawn: (p) => pids.push(p) })
+    ).rejects.toThrow()
+    expect(pids).toEqual([321])
+  })
 })
 
 describe('connect over HTTP', () => {

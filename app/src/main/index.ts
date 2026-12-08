@@ -654,7 +654,8 @@ function start(): void {
     specs: () => parsedIntegrations().specs,
     problems: () => parsedIntegrations().problems,
     keys: integrationKeys,
-    connect: (spec) => connect(spec, { spawner: mcpSpawner, fetch: (u, i) => fetch(u, i), env: process.env }),
+    connect: (spec, onSpawn) =>
+      connect(spec, { spawner: mcpSpawner, fetch: (u, i) => fetch(u, i), env: process.env, onSpawn }),
     memory: {
       get: () => memory.get().integrationTools,
       set: (tools) =>

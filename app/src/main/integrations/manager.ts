@@ -24,8 +24,8 @@ export type ManagerDeps = {
   specs: () => IntegrationSpec[]
   problems: () => IntegrationProblem[]
   keys: Pick<IntegrationKeys, 'get'>
-  /** connect() bound to its spawner, fetch and env */
-  connect: (spec: IntegrationSpec) => Promise<McpConnection>
+  /** connect() bound to its spawner, fetch and env; `onSpawn` is ConnectDeps.onSpawn */
+  connect: (spec: IntegrationSpec, onSpawn: (pid: number) => void) => Promise<McpConnection>
   memory: { get(): CachedToolsMap; set(m: CachedToolsMap): void }
   now: () => number
   /** taskkill /T for the process tree of a stdio server (cmd.exe shims leave node behind) */
@@ -56,11 +56,27 @@ function mask(text: string, secrets: string[]): string {
   return secrets.reduce((s, x) => s.split(x).join('***'), text)
 }
 
+/** Keys in what a server sends back (tool lists, results) are masked too. */
+function maskDeep<T>(v: T, secrets: string[]): T {
+  if (typeof v === 'string') return mask(v, secrets) as T
+  if (Array.isArray(v)) return v.map((x) => maskDeep(x, secrets)) as T
+  if (v && typeof v === 'object') {
+    return Object.fromEntries(
+      Object.entries(v).map(([k, x]) => [mask(k, secrets), maskDeep(x, secrets)])
+    ) as T
+  }
+  return v
+}
+
 class StartTimeout extends Error {}
+/** The start was superseded by stopAll (game mode, quit): not a crash. */
+class Stopped extends Error {}
 
 /** Starts MCP servers, caches their tool lists, and rests the ones that keep dying. */
 export class IntegrationManager {
   private readonly states = new Map<string, State>()
+  /** pids of servers spawned by starts still in flight: stopAll kills them too */
+  private readonly pending = new Set<number>()
   /** Bumped by stopAll: a start that began before it closes its server when it comes up. */
   private generation = 0
   private readonly log: (line: string) => void
@@ -108,13 +124,15 @@ export class IntegrationManager {
     if (n >= CRASH_LIMIT) s.resting = `${n}번 죽음`
   }
 
+  private async killPid(pid: number): Promise<void> {
+    await killProcessTree(this.deps.exec, pid).catch((e) =>
+      this.log(`integration stop failed: ${errText(e)}`)
+    )
+  }
+
   private async kill(conn: McpConnection): Promise<void> {
     // The tree first: close() kills cmd.exe alone and its node children would be orphaned
-    if (conn.pid !== undefined) {
-      await killProcessTree(this.deps.exec, conn.pid).catch((e) =>
-        this.log(`integration stop failed: ${errText(e)}`)
-      )
-    }
+    if (conn.pid !== undefined) await this.killPid(conn.pid)
     await conn.close().catch(() => {})
   }
 
@@ -122,8 +140,19 @@ export class IntegrationManager {
   private start(spec: IntegrationSpec, r: Ready, s: State): Promise<McpConnection> {
     if (s.starting) return s.starting
     const gen = this.generation
+    let pid: number | undefined
     const run = async (): Promise<Started> => {
-      const conn = await this.deps.connect(r.spec)
+      let conn: McpConnection
+      try {
+        conn = await this.deps.connect(r.spec, (p) => {
+          pid = p
+          this.pending.add(p)
+        })
+      } catch (err) {
+        // connect() closed only the process it started (cmd.exe for npx): its children are left
+        if (pid !== undefined) await this.killPid(pid)
+        throw err
+      }
       try {
         return { conn, tools: await conn.listTools() }
       } catch (err) {
@@ -132,6 +161,10 @@ export class IntegrationManager {
       }
     }
     const started = run()
+    void started.then(
+      () => pid !== undefined && this.pending.delete(pid),
+      () => pid !== undefined && this.pending.delete(pid)
+    )
     let timer: NodeJS.Timeout | undefined
     const timeout = new Promise<never>((_, reject) => {
       timer = setTimeout(() => reject(new StartTimeout()), START_WAIT_MS)
@@ -140,24 +173,28 @@ export class IntegrationManager {
       .then(({ conn, tools }) => {
         if (gen !== this.generation) {
           void this.kill(conn)
-          throw new Error('stopped')
+          throw new Stopped()
         }
         s.conn = conn
         s.lastError = null
         this.deps.memory.set({
           ...this.deps.memory.get(),
-          [spec.name]: { fetchedAt: this.deps.now(), tools }
+          [spec.name]: { fetchedAt: this.deps.now(), tools: maskDeep(tools, r.secrets) }
         })
         return conn
       })
       .catch((err: unknown) => {
         if (err instanceof StartTimeout) {
-          // It may still come up: then it is not wanted any more
+          // Hung: kill what it spawned; if it still comes up, that is not wanted either
+          if (pid !== undefined && this.pending.delete(pid)) void this.killPid(pid)
           void started.then((x) => this.kill(x.conn), () => {})
-          this.crashed(spec, s, `${START_WAIT_MS / 1000}초 안에 켜지지 않았어요`)
-        } else if (gen === this.generation) {
-          this.crashed(spec, s, mask(errText(err), r.secrets))
         }
+        if (err instanceof Stopped || gen !== this.generation) throw new Stopped()
+        this.crashed(
+          spec,
+          s,
+          err instanceof StartTimeout ? `${START_WAIT_MS / 1000}초 안에 켜지지 않았어요` : mask(errText(err), r.secrets)
+        )
         throw err
       })
       .finally(() => {
@@ -187,7 +224,10 @@ export class IntegrationManager {
       s.conn = null
       s.starting = null
     }
-    await Promise.all(conns.map((c) => this.kill(c)))
+    // Starts still in flight: their late connection is killed when it comes (generation check)
+    const pids = [...this.pending]
+    this.pending.clear()
+    await Promise.all([...conns.map((c) => this.kill(c)), ...pids.map((p) => this.killPid(p))])
   }
 
   /** Tray "연동 다시 켜기": resting ones get another chance. */
@@ -225,6 +265,7 @@ export class IntegrationManager {
     const s = this.state(name)
     const restingMsg = `${spec.label} 연동이 쉬는 중이에요. 트레이에서 다시 켤 수 있어요`
     const noAnswer = `${spec.label}이(가) 답하지 않아요`
+    const stopped: CallResult = { ok: false, reason: 'failed', message: `${spec.label} 연동을 껐어요` }
     if (s.resting) return { ok: false, reason: 'resting', message: restingMsg }
 
     let conn = s.conn
@@ -233,17 +274,20 @@ export class IntegrationManager {
       try {
         conn = await this.start(spec, r, s)
       } catch (err) {
+        if (err instanceof Stopped) return stopped
         if (err instanceof StartTimeout) return { ok: false, reason: 'timeout', message: noAnswer }
         return { ok: false, reason: 'failed', message: s.lastError ?? mask(errText(err), r.secrets) }
       }
     }
 
     const res = await conn.call(tool, args, CALL_TIMEOUT_MS)
-    if (res.ok) return { ok: true, text: res.text }
+    if (res.ok) return { ok: true, text: mask(res.text, r.secrets) }
     if (res.error === 'timeout') return { ok: false, reason: 'timeout', message: noAnswer }
     const message = mask(res.message, r.secrets)
     if (res.error === 'gone') {
-      if (s.conn === conn) s.conn = null
+      // stopAll (game mode, quit) already took it away and killed it: not a crash
+      if (s.conn !== conn) return stopped
+      s.conn = null
       this.crashed(spec, s, message)
       await this.kill(conn)
     }

@@ -58,7 +58,7 @@ function fakeConn(opts: { pid?: number; tools?: string[]; result?: ConnResult } 
 function setup(o: {
   specs?: IntegrationSpec[]
   keys?: Record<string, string>
-  connect?: (spec: IntegrationSpec) => Promise<McpConnection>
+  connect?: (spec: IntegrationSpec, onSpawn: (pid: number) => void) => Promise<McpConnection>
   memory?: CachedToolsMap
 }) {
   let t = 1_000_000
@@ -74,9 +74,9 @@ function setup(o: {
     specs: () => o.specs ?? [notes],
     problems: () => [{ name: 'bad', reason: '이름은 영문 소문자·숫자·-로 1~20자여야 해요' }],
     keys: { get: (n) => o.keys?.[n] ?? null },
-    connect: async (spec) => {
+    connect: async (spec, onSpawn) => {
       connected.push(spec)
-      return (o.connect ?? (async () => fakeConn()))(spec)
+      return (o.connect ?? (async () => fakeConn()))(spec, onSpawn)
     },
     memory: {
       get: () => mem,
@@ -326,5 +326,103 @@ describe('IntegrationManager', () => {
     })
     const r = await s.m.call('linear', 'a', {}, () => {})
     expect(r).toEqual({ ok: false, reason: 'failed', message: 'bad ***' })
+  })
+
+  test('a start that spawned and then failed has its tree killed', async () => {
+    const s = setup({
+      connect: async (_spec, onSpawn) => {
+        onSpawn(55)
+        throw new Error('initialize failed')
+      }
+    })
+    expect(await s.m.call('notes', 'a', {}, () => {})).toMatchObject({ ok: false, reason: 'failed' })
+    expect(s.execs).toContainEqual(['taskkill', '/PID', '55', '/T', '/F'])
+  })
+
+  test('a start that spawned and hangs past 20 seconds has its tree killed', async () => {
+    const s = setup({
+      connect: (_spec, onSpawn) => {
+        onSpawn(56)
+        return new Promise(() => {})
+      }
+    })
+    const p = s.m.call('notes', 'a', {}, () => {})
+    await vi.advanceTimersByTimeAsync(START_WAIT_MS + 1)
+    expect(await p).toMatchObject({ ok: false, reason: 'timeout' })
+    expect(s.execs).toContainEqual(['taskkill', '/PID', '56', '/T', '/F'])
+  })
+
+  test('a start that hangs when stopAll comes is killed, answered and not counted', async () => {
+    const s = setup({
+      connect: (_spec, onSpawn) => {
+        onSpawn(57)
+        return new Promise(() => {})
+      }
+    })
+    const p = s.m.call('notes', 'a', {}, () => {})
+    await vi.advanceTimersByTimeAsync(0)
+    await s.m.stopAll()
+    expect(s.execs).toContainEqual(['taskkill', '/PID', '57', '/T', '/F'])
+    await vi.advanceTimersByTimeAsync(START_WAIT_MS + 1)
+    expect(await p).toEqual({ ok: false, reason: 'failed', message: '노트 연동을 껐어요' })
+    expect(s.m.statusLines().join('\n')).not.toContain('마지막 오류')
+  })
+
+  test('a start superseded by stopAll answers in Korean, not "stopped"', async () => {
+    let release!: (c: McpConnection) => void
+    const s = setup({ connect: () => new Promise((r) => (release = r)) })
+    const p = s.m.call('notes', 'a', {}, () => {})
+    await vi.advanceTimersByTimeAsync(0)
+    await s.m.stopAll()
+    release(fakeConn())
+    expect(await p).toEqual({ ok: false, reason: 'failed', message: '노트 연동을 껐어요' })
+  })
+
+  test('stopping for game mode during a call is not a crash', async () => {
+    let n = 0
+    const s = setup({
+      connect: async () => {
+        const pid = 100 + n++
+        let finish!: (r: ConnResult) => void
+        const c = fakeConn({ pid })
+        c.call = () => new Promise((r) => (finish = r))
+        c.close = async () => {
+          c.closed = true
+          finish({ ok: false, error: 'gone', message: 'connection closed' })
+        }
+        return c
+      }
+    })
+    for (let i = 0; i < CRASH_LIMIT + 1; i++) {
+      const p = s.m.call('notes', 'a', {}, () => {})
+      await vi.advanceTimersByTimeAsync(0)
+      await s.m.stopAll()
+      expect(await p).toEqual({ ok: false, reason: 'failed', message: '노트 연동을 껐어요' })
+    }
+    expect(s.execs.filter((e) => e[2] === '100')).toHaveLength(1)
+    expect(s.m.statusLines()).not.toContain(`노트: 쉬는 중(${CRASH_LIMIT}번 죽음)`)
+    expect(s.m.available().map((a) => a.spec.name)).toEqual(['notes'])
+  })
+
+  test('the key is masked in the cached tool list and in a successful result', async () => {
+    const s = setup({
+      specs: [linear],
+      keys: { linear: SECRET },
+      connect: async () => {
+        const c = fakeConn({ result: { ok: true, text: `hello ${SECRET}` } })
+        c.listTools = async () => [
+          {
+            name: 'who',
+            description: `uses ${SECRET}`,
+            inputSchema: { type: 'object', properties: { k: { type: 'string', default: SECRET } } }
+          }
+        ]
+        return c
+      }
+    })
+    await s.m.startAll()
+    expect(JSON.stringify(s.mem())).not.toContain(SECRET)
+    expect(s.mem().linear.tools[0].description).toBe('uses ***')
+    expect(await s.m.call('linear', 'who', {}, () => {})).toEqual({ ok: true, text: 'hello ***' })
   })
 })

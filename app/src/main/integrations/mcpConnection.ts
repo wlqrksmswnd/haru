@@ -17,7 +17,13 @@ export type McpConnection = {
   close(): Promise<void>
 }
 
-export type ConnectDeps = { spawner: McpSpawner; fetch: typeof fetch; env: NodeJS.ProcessEnv }
+export type ConnectDeps = {
+  spawner: McpSpawner
+  fetch: typeof fetch
+  env: NodeJS.ProcessEnv
+  /** Told the pid as soon as a stdio server is spawned, so a failed or hung start can be killed. */
+  onSpawn?: (pid: number) => void
+}
 
 /** A server that keeps handing back cursors should not keep Haru listing forever. */
 const MAX_PAGES = 10
@@ -33,8 +39,13 @@ export async function connect(spec: IntegrationSpec, deps: ConnectDeps): Promise
   let transport: SpawnerTransport | StreamableHTTPClientTransport
   if (spec.kind === 'stdio') {
     const { file, args } = launchArgs(spec)
+    const spawner: McpSpawner = (f, a, o) => {
+      const child = deps.spawner(f, a, o)
+      if (child.pid !== undefined) deps.onSpawn?.(child.pid)
+      return child
+    }
     const t = new SpawnerTransport(
-      deps.spawner,
+      spawner,
       file,
       args,
       { ...(spec.cwd ? { cwd: spec.cwd } : {}), env: childEnv(deps.env, spec.env) },
