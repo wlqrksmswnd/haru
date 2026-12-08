@@ -230,3 +230,39 @@
 ## 기록
 
 (구현하면서 계획과 다르게 한 것, 평가 점수, 확인 결과를 여기에 적는다.)
+
+### 계획과 다르게 한 것 (Task 1~9, 2026-12-08~09)
+
+- **컨트롤러 판정**: R1 Orchestrator는 선택 의존성 `integrations?: Pick<IntegrationManager,'available'|'call'|'markSchemaRejected'>`(Task 5)와 `spotify?: Pick<SpotifyService,'connected'|'play'|'nowPlaying'|'set'>`(Task 8)를 받는다(평가 하니스가 이 자리를 가짜로 채움). R2 `SpotifyService.nowPlaying()`은 `ToolOutcome | null`(null = 미연결·곡 없음 → Orchestrator `miss`).
+- Task 1: `keyStore`는 파일을 읽지 못하면(복호화·JSON·모양 실패, 암호화 못 씀) `set`·`remove`가 덮어쓰지 않고 `저장된 연동 키를 읽지 못했어요`를 던진다(다른 연동 키를 지우지 않게). 빈 키는 거절. `HARU_DATA_DIR`은 `!app.isPackaged`일 때만, 프로토콜 등록·`getPath` 전에.
+- Task 2: SDK 1.32.2의 `StreamableHTTPClientTransport`가 `fetch` 옵션을 받아서 전역 fetch를 바꿀 필요가 없었다. 연결 오류·stderr 꼬리는 `spec.env`의 모든 값을 가린다(채워진 spec에서는 어느 값이 키인지 모름). `connect` 자체에는 시간 제한이 없고 관리자가 `START_WAIT_MS`를 건다.
+- Task 3: `connect` 의존성은 `(spec, onSpawn) => Promise<McpConnection>`(index.ts가 spawner·fetch·env를 묶음). `onSpawn(pid)`로 실패·멈춘 띄우기의 트리도 `taskkill /T /F`(리뷰 뒤 고침). 끄기는 taskkill 먼저, `close()` 나중(close가 먼저면 cmd.exe만 죽음). 게임 모드로 끈 것은 죽음으로 세지 않음(리뷰 뒤 고침). 가리기는 env·header 값 + 원래 키, 저장 도구 목록과 성공 결과 글에도(리뷰 뒤).
+- Task 4: 6,000자 합계는 안 맞는 도구를 건너뛰고 뒤의 작은 도구는 계속 넣는다(합은 넘지 않음). 시스템 프롬프트 14번째 줄이 모든 요청에 붙어 캐시 앞부분이 한 번 바뀐다(연동 없는 요청의 도구 JSON은 바이트가 같음). 400 재시도는 연동 때문인 400과 다른 400을 구별하지 않는다(설계 선택).
+- Task 5: 막힘은 카드가 아니라 말풍선(다른 한 줄 거절과 같게, 문구는 정확히). 빈 결과는 AI를 부르지 않고 "받은 결과가 비어 있어요". 의존성 `safeMode`·`logAction`을 더함. 리뷰 뒤 판정 셋: ① 묶음·루틴의 읽기 단계 카드 줄에 답을 보임 ② 저장된 단계가 나중에 읽기가 아니게 판정되면 안전 모드가 꺼져 있어도 건너뜀(설계 3.4·3.6 "바꾸는 연동 도구는 혼자 실행하지 않음") ③ 늦게 온 결과는 그사이 뜬 확인 카드를 지우지 않고 기다림(`showLate`) ④ 호출어 없이 들은 묶음은 요약 AI도 부르지 않음.
+- Task 6: `openKeyWindow`는 `createKeyWindow(deps).open()`(IPC를 한 번만 등록하는 팩토리). 연동 하나만 다시 띄우는 `manager.restart(name)`을 더했다. 리뷰 뒤: `restart`도 `stopAll` 세대를 보고(게임 모드·종료 중엔 안 띄움), 키 IPC는 키 창의 `webContents`가 보낸 것만 답한다.
+- Task 7: `exchangeSpotifyCode`·`refreshSpotify`에 `now`를 더함(Google과 같은 방식). 동시에 온 401 두 개가 갱신을 두 번 보내 바뀐 refresh token이 서로를 무효로 만들던 것을 한 번에 하나로(리뷰 뒤). `TokenStore` 저장 실패 로그는 "google" 대신 파일 이름.
+- Task 8: 매처 자리는 미디어 키 바로 다음(사이트 규칙이 이미 미디어 키보다 앞이라 "사이트 앞"은 글자 그대로 못 맞춤, 둘은 겹치지 않음). "넷플릭스 틀어줘"처럼 바로가기 이름과 꼭 같으면 `run()`에서 바로 `launchApp`(miss 길은 앱 규칙으로 가지 않아서). "○○에서/으로"의 ○○가 Spotify가 아니면 모두 규칙 밖(사이트뿐 아니라 다른 앱·서비스도). "스포티파이 셔플 켜줘"("에서" 없음)도 이제 규칙으로 읽는다. 리뷰 뒤: `spotifyQueryOk`가 지시어(이거·그거)·재생 방식·하루 명령 낱말·다른 서비스·질문 낱말을 거름, 멈춘 곡은 "이 노래 뭐야"에 답하지 않음. **컨트롤러 판정**: `spotifyClientId`가 비었으면(설정한 적 없음) 규칙이 읽은 `spotifyPlay`도 `miss`로 배운 표현·AI에 넘긴다(Spotify를 안 쓰는 사람의 "○○ 틀어줘"가 모두 연결 안내로 끝나지 않게). Client ID가 있는데 연결 안 됐으면 미연결 문구.
+- Task 9: 평가 고정값에서 Spotify가 연결돼 있어서 기존 문장 둘("스포티파이에서 셔플 켜", "스포티파이 반복 재생 좀 꺼봐")의 기대값을 `pressControl` → `spotifySet`으로 바꿨고, 앱 이름이 있는 UIA 누르기 문장이 없어져 "디스코드에서 음소거 켜"(ai)를 더함. **실제 키 평가(Step 3, `EVAL_REPEAT=3 npm run eval`)는 하지 않음**: 이 환경에 Anthropic 키가 없음 → 로드맵 사용자 확인.
+
+### Spotify 공식 문서와 설계가 다른 점 (Task 7, 2026-12-09 WebFetch)
+
+- PKCE의 loopback 받는 주소는 **경로만 맞으면 아무 포트나 받는다**(등록한 `http://127.0.0.1:8000/callback`으로 `:54321/callback` 요청 가능). 그러니 설계 4절의 "포트는 고정(등록한 주소와 정확히 같아야 함)"이라는 이유는 지금 문서와 맞지 않는다. 상수 `SPOTIFY_PORT = 47617`은 계획의 정해진 값이라 그대로 두었다(OS가 고른 포트를 쓰면 "47617 포트가 바빠서"도 없어짐 → 미룬 것).
+- 갱신 응답이 새 refresh token을 줄 수 있다 → 바꿔 저장한다(계획에 없던 것).
+- 문서는 Web API 자체가 Premium 계정 앱에서만 된다고 적는다. Premium이 아니면 검색부터 403이 날 수 있는데, 지금은 reason이 `PREMIUM_REQUIRED`일 때만 Premium 문구이고 다른 403은 "Spotify에 요청하지 못했어요"다 → 사용자 확인(Premium 없는 계정).
+- 앱 만들기 폼의 "Web API" 체크 칸은 공식 페이지에서 확인하지 못했다(`docs/spotify-setup.md`에는 "나오면 체크"). Personal 앱은 허용 사용자 5명까지(문서에 적음).
+
+### Task 10 개발 앱 확인 (2026-12-09, Claude, AI 키 없음)
+
+방법: 임시 폴더(스크래치)를 `HARU_DATA_DIR`로, 그 `config.json`에 `weather`(날씨)·`notes`(노트, 낱말 노트·메모)는 `command: node`, `args: [<절대경로>/fake-mcp.mjs]`, 키를 쓰는 연동은 `crashy`(충돌, `args`에 `--crash`, `env: {FAKE_KEY: '{key}'}`)로 ⑤·⑥을 한 연동으로 봤다. `npx electron-vite dev --inspect 9229 --remoteDebuggingPort 9333`, `HARU_VOICE_FEED=<wav>`·`HARU_VOICE_NO_PARTIAL=1`. 말은 Windows 내장 한국어 음성(Heami, 네트워크 없음)으로 만든 16kHz wav를 feed 파일로 바꾸고 F8을 `keybd_event`로 눌렀다. 트레이·게임 모드는 메인 프로세스 검사기에서 조건부 중단점(멈추지 않고 `trayItems`·`menuActions`·`orch`·`integrations`·`memory`를 전역에 걸어 둠)으로 핸들을 얻어 그 함수를 불렀고, 화면 글은 렌더러 CDP로 읽었다. AI 없이 실제 `tools/call`을 내려고 `memory.json`에 읽기 단계 하나짜리 묶음 "아침점검"(weather `get_weather {city:'서울'}`)·"충돌점검"(crashy 같은 도구)을 넣었다(Whisper가 "아침 점검"을 "아침점검"으로 받아써서 띄어 쓰지 않은 이름을 앱의 저장소로 더함). Anthropic 키가 없어서 AI가 연동 도구를 고르는 ②③④는 결과를 낼 수 없다.
+
+- **고침 (`fix(integrations)`, 7b14c99)**: 처음 띄우자 `[haru] startup failed: ReferenceError: Cannot access 'parsedIntegrations' before initialization`로 앱이 시작하지 않았다(오버레이·음성 모두 없음). Task 6에서 트레이 `hasIntegrations`가 `parsedIntegrations()`를 읽는데, 그 `const`가 첫 `refreshTray()`보다 아래에 선언돼 있었다. 연동 설정과 상관없이 모든 실행이 멈추는 버그다. 선언을 `config` 바로 아래로 옮기고, index.ts 소스에서 선언이 `trayItems`보다 앞인지 보는 회귀 테스트(`tests/integrations/startupOrder.test.ts`, 고치기 전 실패 확인)를 더했다.
+- ① 통과: 음성 준비(데스크톱 도우미가 5초 뒤 뜬 시각으로 역산) 10.0초 뒤 `cmd.exe /d /s /c node …fake-mcp.mjs` 둘이 뜨고(`actions.jsonl`에 명령줄만), `memory.json` `integrationTools`에 weather·notes 각 `get_weather(readOnlyHint)`·`create_note`·`send_message`. 키 없는 crashy는 안 띄움. 트레이 "연동 상태" → 로그 패널 "연동 상태 / 날씨: 켜짐, 도구 3개 / 노트: 켜짐, 도구 3개 / 충돌: 키가 없어요".
+- ② **키 없어 못 함 — 사용자/키 있을 때 확인**(Haiku가 `x_weather_get_weather`를 고르는지, 요약 카드, 들은 뒤 시간·비용). 확인한 것: "서울 날씨 어때"의 AI 요청에 `x_weather_get_weather`·`x_weather_create_note`·`x_weather_send_message`가 실림(아래 ⑧의 중단점 로그). 실제 호출 길은 묶음으로: 가짜 음성 "아침점검" → 단축키부터 실행 기록까지 2.5초(그중 wav 1.3초), 카드 "'아침점검' 실행했어요 / weather get_weather — 서울 맑음 3도"(키가 없어 요약 없이 앞 500자), 읽기라 `actions.jsonl`에 줄 없음. 게임 모드를 끈 뒤 같은 묶음은 꺼진 서버를 다시 띄워 84ms에 같은 답.
+- ③ **키 없어 못 함 — 사용자/키 있을 때 확인**. "노트에 장보기 메모 만들어줘"의 AI 요청에 `x_notes_*` 셋이 실리는 것까지 확인(키가 없어 "unknown"). 확인 카드 → "응" → `actions.jsonl` 값 없는 줄은 단위 테스트(`orchestrator.test.ts` integrations)로만.
+- ④ **키 없어 못 함 — 사용자/키 있을 때 확인**. AI 요청에 `x_notes_send_message`가 실리는 것까지 확인. 막힘은 판정 단위 테스트(`toolPolicy.test.ts`)로만.
+- ⑤ 통과: 트레이 "연동 키 넣기" → 창이 `http://localhost:5173/keys.html`(개발 주소, Task 6에서 확인 못 한 것)로 열리고 제목 "연동 키 넣기", 목록에 키를 쓰는 연동만("충돌"), 비밀번호 칸·저장·지우기. 칸에 `sk-test-SECRET`을 넣고 저장 → "키 (저장됨)", "저장했어요. 연동을 다시 켜요", 칸 비움, `integration-keys.bin` 58바이트 생김, `restart('crashy')`로 "충돌: 켜짐, 도구 3개". 끝난 뒤(⑥의 stderr `FAKE_KEY=…` 세 번 포함) 데이터 폴더 파일 94개(Chromium 프로필 포함)를 UTF-8·UTF-16 둘 다로 검색 0건, 개발 로그 0건, 프로세스 명령줄 0건. 로그의 stderr 줄은 `crashing, FAKE_KEY=***`로 가려져 있었다.
+- ⑥ 통과: 가짜 음성 "충돌점검" 세 번 → 매번 `MCP error -32000: Connection closed`, 상태 "충돌: 쉬는 중(3번 죽음)". 네 번째는 서버를 띄우지 않고 묶음 줄 "crashy get_weather — crashy 연동을 쓸 수 없어요"(아래 미룬 것). 트레이 "연동 다시 켜기" → "연동을 다시 켜는 중이에요" → "연동을 다시 켰어요", 셋 모두 "켜짐, 도구 3개". 이미 죽은 crash 서버에 `taskkill`이 "프로세스를 찾을 수 없음"(128)으로 실패하고 로그·`actions.jsonl`에 `fail`로 남는다(해 없음, 미룬 것).
+- ⑦ 통과: 게임 모드 켜기 전 fake-mcp 관련 프로세스 6개(`cmd.exe` 셋 + `node` 셋) → 켠 3초 뒤 0개(트리 끄기가 cmd.exe 아래 node까지 끔), 음성 python도 0, 상태 "꺼져 있음, 저장된 도구 3개", 말풍선 "게임 모드: 쉬는 중이에요". 끄고 나서 호출하면 다시 뜸(②).
+- ⑧ 일부: Orchestrator `interpret`에 로그 중단점을 걸고 말을 넣었다. 연동 낱말 없는 "요즘 볼만한 영화 추천해줘"의 AI 요청 `x_` 도구 `[]`, "서울 날씨 어때"는 weather 셋, 노트 문장은 notes 셋. 브리프의 "오늘 일정 알려줘"는 규칙(`showSchedule`)이 읽어 AI 요청이 없었고, "크롬 켜줘"는 사용자 PC에서 Chrome을 켜게 되어 넣지 않았다(규칙 `launchApp` 문장이라 AI로 가지 않음). 실제 API로 나가는 요청 바이트를 본 것은 아니다(키 없음, 도구 JSON 바이트 동일은 Task 4 테스트) → AI 요청 로그는 키 있을 때 확인.
+- 정리: `app.quit()`(before-quit의 `stopAll`) 뒤 electron·python·fake-mcp·cmd 래퍼 프로세스 0개. 사용자의 `%APPDATA%\Haru`, 실제 MCP 서버, Spotify, 사용자 키는 건드리지 않았다(새 데이터 폴더라 Claude Code 알림 훅도 손대지 않음).
+- 확인 중 본 작은 것(미룸, 로드맵 `[추가]`): ⓐ 쉬는 연동을 묶음·루틴 단계가 부르면 `available()`에 없어서 정해진 문구 `{label} 연동이 쉬는 중이에요. 트레이에서 다시 켤 수 있어요` 대신 `{name} 연동을 쓸 수 없어요`(이름도 label이 아닌 name)가 나온다. AI 길에서는 쉬는 연동의 도구를 싣지 않으므로 그 문구는 사실상 나오지 않는다 ⓑ 이미 죽은 서버의 pid에 `taskkill`을 불러 실패 줄이 남는다 ⓒ 묶음 이름 "아침 점검"을 Whisper가 "아침점검"으로 받아쓰면 묶음을 못 찾는다(`macroKey`가 띄어쓰기를 그대로 둠, 이번 단계와 무관).
