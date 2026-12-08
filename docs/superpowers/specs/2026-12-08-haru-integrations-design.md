@@ -97,7 +97,7 @@
 
 ## 4. Spotify
 
-- **준비(사용자)**: Spotify 개발자 대시보드에서 앱을 만들고 Redirect URI `http://127.0.0.1:47617/callback`을 등록, Client ID를 `config.json`의 `spotifyClientId`에 적는다(PKCE라 Client Secret은 없음). 곡을 골라 트는 것은 **Premium**이 필요하다(큰 틀 5절 2번). 안내는 `docs/spotify-setup.md`. 포트는 고정(Spotify가 등록한 주소와 정확히 같아야 함), 바쁘면 "47617 포트가 바빠서 연결을 못 해요".
+- **준비(사용자)**: Spotify 개발자 대시보드에서 앱을 만들고 Redirect URI `http://127.0.0.1:47617/callback`을 등록, Client ID를 `config.json`의 `spotifyClientId`에 적는다(PKCE라 Client Secret은 없음). 곡을 골라 트는 것은 **Premium**이 필요하다(큰 틀 5절 2번). 사용자는 Premium 계정이 있다(2026-12-08 사용자 확인). 2번에서 Spotify를 따로 뺀 이유(개발자 앱 준비와 Premium 여부를 물어야 함, `plans/2026-12-06-haru-instant-commands.md` 15번째 줄)는 이것으로 풀렸다. Premium이 없는 사람을 위한 문구와 대체 경로는 그대로 둔다(다른 사람도 쓸 수 있게). 안내는 `docs/spotify-setup.md`. 포트는 고정(Spotify가 등록한 주소와 정확히 같아야 함), 바쁘면 "47617 포트가 바빠서 연결을 못 해요".
 - **연결**: 트레이 "Spotify 연결" → Google과 같은 loopback + PKCE(`google/oauth.ts`의 `pkcePair`·`waitForCode`를 같이 씀). 권한 `user-read-playback-state user-modify-playback-state user-read-currently-playing`. refresh token은 `safeStorage`로 `spotify-token.bin`.
 - **말**(규칙 먼저, 못 읽으면 AI 묶음 `spotify`, Spotify가 연결됐을 때만 실음):
   - "아이유 좋은 날 틀어줘", "스포티파이에서 ○○ 틀어줘", "○○ 노래 틀어줘" → 검색(`/v1/search` type=track,artist,playlist, 5개) → 곡 이름이 말 안에 들어 있으면 그 곡, "○○ 노래(모음)"면 가수, "플레이리스트"가 있으면 플레이리스트 → 재생(`/v1/me/player/play`). 곡 이름이 하나도 안 맞으면 첫 곡을 틀지 않고 후보 카드(곡 3개 + 가수 노래 모음). Spotify는 한국 가수를 영어 이름(IU·NewJeans)으로 주므로 가수 이름을 글자로 비교하지 않고 검색 순위를 믿는다.
