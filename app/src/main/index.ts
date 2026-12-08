@@ -14,6 +14,7 @@ import {
   Tray
 } from 'electron'
 import fs from 'node:fs'
+import os from 'node:os'
 import http from 'node:http'
 import type { AddressInfo } from 'node:net'
 import path from 'node:path'
@@ -102,6 +103,8 @@ import { openProjectTool } from './tools/vscode'
 import { guessName } from './commands/fuzzyName'
 import type { Listen } from './google/oauth'
 import { GoogleService } from './google/service'
+import { SPOTIFY_PORT } from './spotify/oauth'
+import { SpotifyService } from './spotify/service'
 import { FollowUp } from './voice/followUp'
 import { buildHints } from './voice/hints'
 import { routeTranscript } from './voice/transcriptRoute'
@@ -143,6 +146,7 @@ let voice: VoiceClient | null = null
 let orchestrator: Orchestrator | null = null
 let notifyServer: NotifyServer | null = null
 let google: GoogleService | null = null
+let spotify: SpotifyService | null = null
 let integrations: IntegrationManager | null = null
 /** The background agent (stage 3.5-5); its hook comes in through notifyServer. */
 let agentRunner: AgentRunner | null = null
@@ -173,20 +177,26 @@ function openWebUrl(url: string): void {
   }
 }
 
-/** The Google sign-in's one-shot listener on 127.0.0.1 (port chosen by the OS). */
-const listenLoopback: Listen = (handler) =>
-  new Promise((resolve, reject) => {
-    const srv = http.createServer((req, res) => {
-      handler(new URL(req.url ?? '/', 'http://127.0.0.1'), (status, html) => {
-        res.writeHead(status, { 'content-type': 'text/html; charset=utf-8' })
-        res.end(html)
+/**
+ * A sign-in's one-shot listener on 127.0.0.1: Google's on a port chosen by the OS (0), Spotify's
+ * on its fixed port (a busy port rejects with EADDRINUSE).
+ */
+const listenLoopbackOn =
+  (port: number): Listen =>
+  (handler) =>
+    new Promise((resolve, reject) => {
+      const srv = http.createServer((req, res) => {
+        handler(new URL(req.url ?? '/', 'http://127.0.0.1'), (status, html) => {
+          res.writeHead(status, { 'content-type': 'text/html; charset=utf-8' })
+          res.end(html)
+        })
       })
+      srv.once('error', reject)
+      srv.listen(port, '127.0.0.1', () =>
+        resolve({ port: (srv.address() as AddressInfo).port, close: () => srv.close() })
+      )
     })
-    srv.once('error', reject)
-    srv.listen(0, '127.0.0.1', () =>
-      resolve({ port: (srv.address() as AddressInfo).port, close: () => srv.close() })
-    )
-  })
+const listenLoopback = listenLoopbackOn(0)
 
 /** Walking the Start Menu on every AI call is slow; shortcuts rarely change. */
 const SHORTCUT_NAMES_TTL_MS = 60_000
@@ -333,6 +343,9 @@ function start(): void {
     googleEmail: () => google?.email ?? null,
     onGoogleConnect: () => void google?.connect(),
     onGoogleDisconnect: () => void google?.disconnect(),
+    spotifyState: () => spotify?.state ?? 'disconnected',
+    onSpotifyConnect: () => void spotify?.connect(),
+    onSpotifyDisconnect: () => void spotify?.disconnect(),
     hasIntegrations: () => parsedIntegrations().specs.length > 0,
     onIntegrationStatus: () => {
       const lines = integrations?.statusLines() ?? []
@@ -663,6 +676,24 @@ function start(): void {
   const actionLog = new ActionLog(path.join(app.getPath('userData'), 'actions.jsonl'))
   const exec = guardExec(realExec, actionLog, 'haru')
   const spawner = guardSpawner(realSpawner, actionLog, 'haru')
+
+  // ── Spotify (stage 3.5-8): the user's own app (config spotifyClientId), PKCE, token with DPAPI. ──
+  spotify = new SpotifyService({
+    dir: userData,
+    fetch: (url, init) => fetch(url, init),
+    listen: listenLoopbackOn(SPOTIFY_PORT),
+    openExternal: openWebUrl,
+    io: secretIo,
+    crypt,
+    now: () => Date.now(),
+    sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
+    hostname: () => os.hostname(),
+    launchSpotify: () =>
+      launchAppTool(exec, 'Spotify', config.get().shortcutDirs, memory.get().appAliases),
+    clientId: () => config.get().spotifyClientId ?? '', // never in code defaults
+    notify: (p) => notify(p),
+    onChange: () => refreshTray()
+  })
 
   // ── MCP integrations (stage 3.5-8): started after the voice is ready, tool lists cached. ──
   const integrationKeys = new IntegrationKeys(crypt, secretIo, path.join(userData, 'integration-keys.bin'))

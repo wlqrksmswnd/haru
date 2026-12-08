@@ -65,6 +65,9 @@ export type TrayItems = {
   googleEmail: () => string | null
   onGoogleConnect: () => void
   onGoogleDisconnect: () => void
+  spotifyState: () => 'disconnected' | 'connected' | 'expired'
+  onSpotifyConnect: () => void
+  onSpotifyDisconnect: () => void
   /** Opens actions.jsonl, the log of commands that change something (stage 3.5 safety). */
   onOpenActionLog: () => void
   /** Whether any MCP integration is set up (stage 3.5-8); without one only "연동 상태" shows. */
@@ -83,6 +86,15 @@ function googleItem(t: TrayItems): Item {
   return {
     label: state === 'expired' ? 'Google 다시 연결' : 'Google 연결',
     click: t.onGoogleConnect
+  }
+}
+
+function spotifyItem(t: TrayItems): Item {
+  const state = t.spotifyState()
+  if (state === 'connected') return { label: 'Spotify 연결 끊기', click: t.onSpotifyDisconnect }
+  return {
+    label: state === 'expired' ? 'Spotify 다시 연결' : 'Spotify 연결',
+    click: t.onSpotifyConnect
   }
 }
 
@@ -106,6 +118,7 @@ export function trayTemplate(t: TrayItems, s: MenuState, a: MenuActions): Item[]
       click: (item: Electron.MenuItem) => t.onToggleClaudeNotify(item.checked)
     },
     googleItem(t),
+    spotifyItem(t),
     { label: '연동 상태', click: t.onIntegrationStatus },
     ...(t.hasIntegrations()
       ? [

@@ -29,6 +29,9 @@ const tray = (over: Partial<TrayItems> = {}): TrayItems => ({
   googleEmail: () => null,
   onGoogleConnect: vi.fn(),
   onGoogleDisconnect: vi.fn(),
+  spotifyState: () => 'disconnected',
+  onSpotifyConnect: vi.fn(),
+  onSpotifyDisconnect: vi.fn(),
   onOpenActionLog: vi.fn(),
   hasIntegrations: () => false,
   onIntegrationStatus: vi.fn(),
@@ -99,6 +102,7 @@ test('tray: its own items first, then the same menu', () => {
     '호출어 듣기',
     'Claude Code 알림',
     'Google 연결',
+    'Spotify 연결',
     '연동 상태',
     '실행 기록 열기',
     '---',
@@ -124,11 +128,32 @@ test('tray: wake model missing, Google connected', () => {
 test('tray: with integrations, status, key and restart items follow Google', () => {
   const ti = tray({ hasIntegrations: () => true })
   const t = trayTemplate(ti, state(), actions())
-  expect(labels(t).slice(3, 8)).toEqual(['Google 연결', '연동 상태', '연동 키 넣기', '연동 다시 켜기', '실행 기록 열기'])
-  click(t[4])
+  expect(labels(t).slice(3, 9)).toEqual([
+    'Google 연결',
+    'Spotify 연결',
+    '연동 상태',
+    '연동 키 넣기',
+    '연동 다시 켜기',
+    '실행 기록 열기'
+  ])
   click(t[5])
   click(t[6])
+  click(t[7])
   expect(ti.onIntegrationStatus).toHaveBeenCalled()
   expect(ti.onIntegrationKeys).toHaveBeenCalled()
   expect(ti.onIntegrationRestart).toHaveBeenCalled()
+})
+
+test('tray: Spotify connect, disconnect and reconnect follow its state', () => {
+  const off = tray()
+  const t1 = trayTemplate(off, state(), actions())
+  expect(t1[4].label).toBe('Spotify 연결')
+  click(t1[4])
+  expect(off.onSpotifyConnect).toHaveBeenCalled()
+  const on = tray({ spotifyState: () => 'connected' })
+  const t2 = trayTemplate(on, state(), actions())
+  expect(t2[4].label).toBe('Spotify 연결 끊기')
+  click(t2[4])
+  expect(on.onSpotifyDisconnect).toHaveBeenCalled()
+  expect(trayTemplate(tray({ spotifyState: () => 'expired' }), state(), actions())[4].label).toBe('Spotify 다시 연결')
 })
