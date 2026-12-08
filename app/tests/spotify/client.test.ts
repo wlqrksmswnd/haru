@@ -82,6 +82,63 @@ describe('SpotifyClient', () => {
     expect(s.saved()).toBe('rt-new')
   })
 
+  describe('one refresh at a time (Spotify rotates the refresh token)', () => {
+    /** Token endpoint that rotates: an old refresh token gets invalid_grant, like Spotify. */
+    function rotating(): { s: ReturnType<typeof setup>; tokenCalls: () => number } {
+      let current = 'rt'
+      let n = 0
+      const s = setup((url, init) =>
+        url.includes('/me/player/devices')
+          ? auth(init) === 'Bearer old'
+            ? json(401, { error: { status: 401, message: 'expired' } })
+            : json(200, { devices: [] })
+          : undefined
+      )
+      const route = s.fetch.getMockImplementation()!
+      s.fetch.mockImplementation(async (url: string, init: RequestInit = {}) => {
+        if (url !== 'https://accounts.spotify.com/api/token') return route(url, init)
+        n++
+        const sent = new URLSearchParams(String(init.body)).get('refresh_token')
+        await new Promise((r) => setTimeout(r, 5)) // still in flight when the other call asks
+        if (sent !== current) return json(400, { error: 'invalid_grant' })
+        current = `rt${n + 1}`
+        return json(200, { access_token: `at${n}`, expires_in: 3600, refresh_token: current })
+      })
+      return { s, tokenCalls: () => n }
+    }
+
+    it('two calls refused with 401 at once share one refresh', async () => {
+      const { s, tokenCalls } = rotating()
+      s.client.connected({ accessToken: 'old', expiresAt: 10 ** 12, refreshToken: 'rt' })
+      await expect(Promise.all([s.client.devices(), s.client.devices()])).resolves.toEqual([[], []])
+      expect(tokenCalls()).toBe(1)
+      expect(s.client.state).toBe('connected')
+      expect(s.onExpired).not.toHaveBeenCalled()
+      expect(s.saved()).toBe('rt2')
+    })
+
+    it('two calls without an access token share one refresh', async () => {
+      const { s, tokenCalls } = rotating()
+      await expect(Promise.all([s.client.devices(), s.client.devices(), s.client.devices()])).resolves.toEqual([[], [], []])
+      expect(tokenCalls()).toBe(1)
+      expect(s.client.state).toBe('connected')
+      expect(s.onExpired).not.toHaveBeenCalled()
+    })
+  })
+
+  it('a rotated refresh token that cannot be saved is logged, without the token', async () => {
+    const s = setup((url) => (url.includes('devices') ? json(200, { devices: [] }) : undefined))
+    s.store.save.mockReturnValue(false)
+    s.fetch.mockImplementationOnce(async () =>
+      json(200, { access_token: 'atX', expires_in: 3600, refresh_token: 'rt-new-secret' })
+    )
+    const err = vi.spyOn(console, 'error').mockImplementation(() => {})
+    await s.client.devices()
+    expect(err).toHaveBeenCalled()
+    expect(JSON.stringify(err.mock.calls)).not.toContain('rt-new-secret')
+    err.mockRestore()
+  })
+
   it('without a token it is not connected', async () => {
     const s = setup(() => undefined, null)
     expect(s.client.state).toBe('disconnected')

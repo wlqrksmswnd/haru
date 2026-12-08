@@ -36,7 +36,8 @@ export class TokenStore {
       this.io.write(this.file, this.crypt.encrypt(refresh))
       return true
     } catch (e) {
-      console.error('[haru] saving google token failed:', e)
+      // the file name says whose token (google-token.bin, spotify-token.bin); never the token
+      console.error(`[haru] saving ${this.file.split(/[\\/]/).pop()} failed:`, e)
       return false
     }
   }

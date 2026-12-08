@@ -23,6 +23,8 @@ export class SpotifyClient {
   private refresh: string | null
   private access: { token: string; expiresAt: number } | null = null
   private expired = false
+  /** The refresh in flight, shared by every call that needs a token meanwhile. */
+  private refreshing: Promise<string> | null = null
 
   constructor(
     private readonly deps: {
@@ -125,23 +127,44 @@ export class SpotifyClient {
     await this.call('PUT', `/me/player/repeat?state=${on ? 'context' : 'off'}`)
   }
 
-  private async token(force: boolean): Promise<string> {
+  /**
+   * A usable access token. `rejected`: the token a 401 just refused; a fresher one already in
+   * hand is used instead of refreshing again.
+   */
+  private async token(rejected?: string): Promise<string> {
     if (this.expired) throw new SpotifyError('disconnected')
     if (!this.refresh) throw new SpotifyError('notConnected')
     const a = this.access
-    if (!force && a && a.expiresAt - EARLY_MS > this.deps.now()) return a.token
+    const fresh = a && a.expiresAt - EARLY_MS > this.deps.now()
+    if (a && fresh && a.token !== rejected) return a.token
+    // One refresh at a time: Spotify rotates the refresh token, so a second request with the
+    // old one would get invalid_grant and look like a lost connection.
+    if (!this.refreshing) {
+      this.refreshing = this.refreshAccess().finally(() => {
+        this.refreshing = null
+      })
+    }
+    return this.refreshing
+  }
+
+  private async refreshAccess(): Promise<string> {
+    const refresh = this.refresh
+    if (!refresh) throw new SpotifyError('notConnected')
     const clientId = this.deps.clientId()
     if (!clientId) throw new SpotifyError('notConnected')
     try {
-      const t = await refreshSpotify(this.deps.fetch, clientId, this.refresh, this.deps.now())
+      const t = await refreshSpotify(this.deps.fetch, clientId, refresh, this.deps.now())
       this.access = { token: t.accessToken, expiresAt: t.expiresAt }
-      if (t.refreshToken && t.refreshToken !== this.refresh) {
+      if (t.refreshToken && t.refreshToken !== refresh && this.refresh === refresh) {
         this.refresh = t.refreshToken
-        this.deps.store.save(t.refreshToken)
+        if (!this.deps.store.save(t.refreshToken)) {
+          console.error('[haru] spotify: the new refresh token could not be saved; connect again after a restart')
+        }
       }
       return t.accessToken
     } catch (e) {
-      if (e instanceof SpotifyError && e.code === 'disconnected') {
+      // (not when the user disconnected or reconnected while it was in flight)
+      if (e instanceof SpotifyError && e.code === 'disconnected' && this.refresh === refresh) {
         this.expired = true
         this.access = null
         this.deps.onExpired()
@@ -151,8 +174,9 @@ export class SpotifyClient {
   }
 
   private async call(method: string, pathAndQuery: string, body?: unknown): Promise<unknown> {
+    let rejected: string | undefined
     for (let attempt = 0; ; attempt++) {
-      const token = await this.token(attempt > 0)
+      const token = await this.token(rejected)
       const headers: Record<string, string> = { authorization: `Bearer ${token}` }
       if (body !== undefined) headers['content-type'] = 'application/json'
       const res = await this.deps.fetch(`${API}${pathAndQuery}`, {
@@ -160,7 +184,10 @@ export class SpotifyClient {
         headers,
         ...(body !== undefined ? { body: JSON.stringify(body) } : {})
       })
-      if (res.status === 401 && attempt === 0) continue
+      if (res.status === 401 && attempt === 0) {
+        rejected = token
+        continue
+      }
       const text = await res.text()
       if (!res.ok) {
         let reason = ''
