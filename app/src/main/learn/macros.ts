@@ -157,6 +157,12 @@ export function stepLabel(i: ExecIntent): string {
       return `${i.integration} ${i.tool}`
     case 'pressControl':
       return `${i.control} ${i.action === 'on' ? '켜기' : i.action === 'off' ? '끄기' : '누르기'}`
+    case 'spotifyPlay':
+      return `'${i.query}' 틀기`
+    case 'spotifyNow':
+      return '지금 나오는 곡 보기'
+    case 'spotifySet':
+      return `${i.op === 'shuffle' ? '셔플' : '반복'} ${i.on ? '켜기' : '끄기'}`
     case 'docker':
       return i.op === 'list' ? '컨테이너 보기' : `${i.name} 컨테이너 ${i.op === 'start' ? '켜기' : '끄기'}`
     case 'media':

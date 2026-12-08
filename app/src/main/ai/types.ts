@@ -35,6 +35,8 @@ export type AiContext = {
   descriptions?: Record<string, string>
   /** Google is connected: the event/mail tools are offered. today: "2026-12-05 토요일" */
   google?: { today: string }
+  /** Spotify is connected: the `spotify` bundle may be offered (stage 3.5-8). */
+  spotify?: boolean
   /** "기억해" rules, newest first, in the user's own words; the interpreter sends the relevant ones. */
   rules?: string[]
   /** When the sentence was said (ms): reminders count from it. Set by the orchestrator. */

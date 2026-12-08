@@ -48,6 +48,7 @@ import { exposeIntegration, integrationsFor } from './integrations/toolExpose'
 import { judgeTool } from './integrations/toolPolicy'
 import { summarizeResult } from './integrations/present'
 import { askOrRun } from './safety/policy'
+import { NOT_CONNECTED as SPOTIFY_NOT_CONNECTED, type SpotifyService } from './spotify/service'
 
 export type HaruState = 'idle' | 'listening' | 'working'
 export type AliasKind = 'app' | 'project'
@@ -127,6 +128,13 @@ export type Deps = {
   typeText?: (text: string) => Promise<TypeResult>
   /** Presses a named button or toggle with UI Automation (stage 3.5-7). */
   pressControl?: (i: PressIntent) => Promise<ToolOutcome>
+  /**
+   * Spotify's Web API (stage 3.5-8); absent = never connected. play and set answer "not connected"
+   * themselves; a set that fails (no Premium, no device) leaves the press to pressControl.
+   */
+  spotify?: Pick<SpotifyService, 'connected' | 'play' | 'nowPlaying' | 'set'>
+  /** Whether a Start-menu shortcut has exactly this name: "넷플릭스 틀어줘" starts that app, no search. */
+  appNamed?: (name: string) => Promise<boolean>
   /** Opens a KakaoTalk or Discord room and types the message, never sending (stage 3.5-7). */
   chatMessage?: (i: ChatIntent) => Promise<Presentation>
   /** Starts the long dictation listen (VoiceClient.dictate); false when voice is busy or not ready. */
@@ -310,6 +318,8 @@ const said = (text: string): string =>
 const NO_DESKTOP = '창을 다룰 수 없어요'
 const NO_TYPING = '글을 넣을 수 없어요'
 const NO_PRESSING = '버튼을 누를 수 없어요'
+/** "이 노래 뭐야" with no song known from Spotify: a miss, so a screen question may answer it. */
+const SONG_UNKNOWN = '지금 나오는 곡을 모르겠어요'
 const NO_CHAT = '대화방에 글을 넣을 수 없어요'
 /** Another app-control flow is running (final review, ruling 13). */
 const appBusy = (): ToolOutcome => ({ present: bubble(BUSY_TEXT) })
@@ -363,7 +373,10 @@ const NO_PROJECT = new Set<string>([
   'delegate',
   'agentStatus',
   'agentCancel',
-  'integrationCall'
+  'integrationCall',
+  'spotifyPlay',
+  'spotifyNow',
+  'spotifySet'
 ])
 /** Google commands carry a title and a date: no one-slot phrase template fits them, and the
  * history keeps no sentence for them. */
@@ -409,7 +422,9 @@ const NOT_LEARNED = new Set<string>([
   'chatMessage',
   // the values may be a note or a message, the sentence says what is in the user's service:
   // only the kind and the integration are kept, and it is never learned (design 3.6)
-  'integrationCall'
+  'integrationCall',
+  // an op and on/off: no one-slot template holds them
+  'spotifySet'
 ])
 
 /** A miss of these says what was looked for: other commands as candidates would only hide it. */
@@ -437,6 +452,16 @@ const fixedReminder = (intents: ExecIntent[]): boolean =>
   intents.some((i) => i.kind === 'setReminder' && i.inMs === undefined)
 
 const isMiss = (o: ToolOutcome): boolean => 'present' in o && o.miss === true
+
+/** "스포티파이에서 셔플 켜": Spotify's shuffle or repeat turned on or off, which its API can do; else null. */
+function spotifyToggle(i: PressIntent): 'shuffle' | 'repeat' | null {
+  const k = (s: string): string => s.replace(/\s+/g, '').toLowerCase()
+  if (i.action === 'press' || !i.app || !['스포티파이', 'spotify'].includes(k(i.app))) return null
+  const c = k(i.control)
+  if (c === '셔플' || c === 'shuffle') return 'shuffle'
+  if (c === '반복' || c === '반복재생' || c === 'repeat') return 'repeat'
+  return null
+}
 const resultOf = (o: ToolOutcome): HistoryResult =>
   'confirm' in o ? 'asked' : o.miss ? 'miss' : 'ok'
 /** The value a command acted on, for the history (port, app name or spoken project). */
@@ -825,15 +850,16 @@ export class Orchestrator {
    * first app/project miss they gave (or null), for the AI or the miss message.
    */
   /**
-   * `heard`: the wake word was heard or the hotkey pressed. Without it a learned closeApp phrase
-   * does not run, the same rule transcriptRoute keeps for "○○ 꺼줘" (a video's speech).
+   * `heard`: the wake word was heard or the hotkey pressed. Without it a learned phrase of the kinds
+   * transcriptRoute never runs without the wake word (closeApp's "○○ 꺼줘", Spotify's "○○ 틀어줘")
+   * does not run either: it may be a video's speech.
    */
   private async viaLearned(u: Utterance, heard: boolean): Promise<true | ToolOutcome | null> {
     const l = this.deps.learning
     if (!l) return null
     let firstMiss: ToolOutcome | null = null
     for (const m of this.safely(() => l.match(u.text)) ?? []) {
-      if (!heard && m.intent.kind === 'closeApp') continue
+      if (!heard && NEVER_WITHOUT_WAKE.has(m.intent.kind)) continue
       const o = await this.run(m.intent)
       if (isMiss(o)) {
         firstMiss ??= o
@@ -2031,13 +2057,41 @@ export class Orchestrator {
         }, appBusy)
       }
       case 'pressControl': {
-        const pressControl = d.pressControl
-        if (!pressControl) return { present: bubble(NO_PRESSING) }
-        // a card's yes or choice presses later: it takes the lock then
-        return this.appControl.tryRun(
-          async () => this.appControl.guardOutcome(await pressControl(intent), appBusy),
-          appBusy
-        )
+        // Spotify's shuffle or repeat: the API when connected (no window flashes); without Premium
+        // or a device it misses and the button is pressed as before (stage 3.5-8)
+        const op = spotifyToggle(intent)
+        if (op && d.spotify?.connected()) {
+          const o = await d.spotify.set(op, intent.action === 'on')
+          if (!isMiss(o)) return o
+        }
+        return this.press(intent)
+      }
+      case 'spotifyPlay':
+        // "넷플릭스 틀어줘" with that app installed: the app, no search
+        if (d.appNamed && (await d.appNamed(intent.query))) return d.launchApp(intent.query)
+        return d.spotify ? d.spotify.play(intent.query, intent.want) : { present: bubble(SPOTIFY_NOT_CONNECTED) }
+      case 'spotifyNow': {
+        const o = d.spotify ? await d.spotify.nowPlaying() : null
+        // not connected or nothing playing: the next stage answers (a screen question on a video)
+        if (!o) return { present: bubble(SONG_UNKNOWN), miss: true }
+        if ('present' in o && o.present.kind === 'card' && !how.step) {
+          const [song, artist] = o.present.rows
+          const copyText = artist ? `${artist.value} - ${song?.value ?? ''}` : (song?.value ?? '')
+          this.lastAnswer = { copyText, urls: [], shown: o.present }
+        }
+        return o
+      }
+      case 'spotifySet': {
+        const o = d.spotify ? await d.spotify.set(intent.op, intent.on) : null
+        if (o && !isMiss(o)) return o
+        // a routine step never presses a window's button (it may not be Spotify's moment)
+        if (how.step) return o ?? { present: bubble(SPOTIFY_NOT_CONNECTED) }
+        return this.press({
+          kind: 'pressControl',
+          app: 'Spotify',
+          control: intent.op === 'shuffle' ? '셔플' : '반복',
+          action: intent.on ? 'on' : 'off'
+        })
       }
       case 'integrationCall':
         // never under the app-control lock: other sentences are heard while a server answers
@@ -2088,6 +2142,17 @@ export class Orchestrator {
         }
       }
     }
+  }
+
+  /** A control pressed with UI Automation: one app-control flow at a time (final review, ruling 13). */
+  private press(intent: PressIntent): Promise<ToolOutcome> {
+    const pressControl = this.deps.pressControl
+    if (!pressControl) return Promise.resolve({ present: bubble(NO_PRESSING) })
+    // a card's yes or choice presses later: it takes the lock then
+    return this.appControl.tryRun(
+      async () => this.appControl.guardOutcome(await pressControl(intent), appBusy),
+      appBusy
+    )
   }
 
   /** The integration and its cached tool an AI call names; null when not available now. */

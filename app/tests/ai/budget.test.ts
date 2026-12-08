@@ -17,7 +17,7 @@ const MAX_PROMPT_CHARS = 29_000
  * (stage 3.5-8: 10 tools, 6,000 characters each).
  */
 const MAX_PROMPT_CHARS_ALL = 45_000
-const ALL: Bundle[] = ['window', 'media', 'web', 'docker', 'file', 'watch', 'gcal', 'screen', 'ui']
+const ALL: Bundle[] = ['window', 'media', 'web', 'docker', 'file', 'watch', 'gcal', 'screen', 'ui', 'spotify']
 
 /** An integration whose server reports more and bigger tools than the caps let through. */
 function fullIntegration(name: string): ExposedIntegration {

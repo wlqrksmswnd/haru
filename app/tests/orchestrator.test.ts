@@ -3818,3 +3818,155 @@ describe('integrations (stage 3.5-8)', () => {
     expect(presented).toContainEqual(bubble('종료했어요'))
   })
 })
+
+describe('Spotify (stage 3.5-8)', () => {
+  const playIntent: Intent = { kind: 'spotifyPlay', query: '아이유 좋은 날', want: 'any' }
+  const fakeSpotify = (connected = true) => ({
+    connected: vi.fn(() => connected),
+    play: vi.fn(async (): Promise<ToolOutcome> => ({ present: bubble('▶ IU - 좋은 날'), ok: true })),
+    nowPlaying: vi.fn(async (): Promise<ToolOutcome | null> => null),
+    set: vi.fn(async (op: 'shuffle' | 'repeat', on: boolean): Promise<ToolOutcome> => ({
+      present: bubble(`${op} ${on}`),
+      ok: true
+    }))
+  })
+  const shuffleOn: Intent = { kind: 'pressControl', app: '스포티파이', control: '셔플', action: 'on' }
+  const pressed = () => vi.fn(async (): Promise<ToolOutcome> => ({ present: bubble('셔플을 켰어요(버튼)') }))
+
+  test('"아이유 좋은 날 틀어줘" plays through the service: ▶ bubble', async () => {
+    const spotify = fakeSpotify()
+    const { orch, presented } = setup({ spotify }, playIntent)
+    await orch.handleTranscript('아이유 좋은 날 틀어줘')
+    expect(spotify.play).toHaveBeenCalledWith('아이유 좋은 날', 'any')
+    expect(presented).toEqual([bubble('▶ IU - 좋은 날')])
+  })
+
+  test('never connected: the not-connected line', async () => {
+    const { orch, presented } = setup({}, playIntent)
+    await orch.handleTranscript('아이유 좋은 날 틀어줘')
+    expect(presented).toEqual([bubble("Spotify를 연결하면 곡을 골라 틀 수 있어요. 트레이 'Spotify 연결'")])
+  })
+
+  test('a query that is an installed app\'s name starts the app ("넷플릭스 틀어줘")', async () => {
+    const spotify = fakeSpotify()
+    const appNamed = vi.fn(async (n: string) => n === '넷플릭스')
+    const launchApp = vi.fn(async (): Promise<ToolOutcome> => ({ present: bubble('넷플릭스 켰어요'), ok: true }))
+    const { orch, presented } = setup({ spotify, appNamed, launchApp }, { kind: 'spotifyPlay', query: '넷플릭스', want: 'any' })
+    await orch.handleTranscript('넷플릭스 틀어줘')
+    expect(launchApp).toHaveBeenCalledWith('넷플릭스')
+    expect(spotify.play).not.toHaveBeenCalled()
+    expect(presented).toEqual([bubble('넷플릭스 켰어요')])
+  })
+
+  test('the candidate card: "2번" plays the second', async () => {
+    const spotify = fakeSpotify()
+    const second = vi.fn(async (): Promise<ToolOutcome> => ({ present: bubble('▶ IU - Good Day'), ok: true }))
+    const prompt: Presentation = { kind: 'card', title: "'아이유' 무엇을 틀까요?", rows: [] }
+    spotify.play.mockResolvedValueOnce({
+      confirm: { prompt, run: async () => bubble('몇 번인지 골라 주세요'), choices: [vi.fn(), second] }
+    })
+    const { orch, presented, deps } = setup({ spotify }, { kind: 'spotifyPlay', query: '아이유', want: 'any' })
+    await orch.handleTranscript('아이유 틀어줘')
+    expect(presented).toEqual([prompt])
+    vi.mocked(deps.match).mockReturnValueOnce({ kind: 'choose', index: 1 })
+    await orch.handleTranscript('2번')
+    expect(second).toHaveBeenCalled()
+    expect(presented[1]).toEqual(bubble('▶ IU - Good Day'))
+  })
+
+  test('connected: "스포티파이에서 셔플 켜" uses the API, no button pressed', async () => {
+    const spotify = fakeSpotify()
+    const pressControl = pressed()
+    const { orch, presented } = setup({ spotify, pressControl }, shuffleOn)
+    await orch.handleTranscript('스포티파이에서 셔플 켜')
+    expect(spotify.set).toHaveBeenCalledWith('shuffle', true)
+    expect(pressControl).not.toHaveBeenCalled()
+    expect(presented).toEqual([bubble('shuffle true')])
+  })
+
+  test('not connected: the button is pressed as before, the API never asked', async () => {
+    const spotify = fakeSpotify(false)
+    const pressControl = pressed()
+    const { orch } = setup({ spotify, pressControl }, shuffleOn)
+    await orch.handleTranscript('스포티파이에서 셔플 켜')
+    expect(spotify.set).not.toHaveBeenCalled()
+    expect(pressControl).toHaveBeenCalledWith(shuffleOn)
+  })
+
+  test('connected without Premium (set misses): the button is pressed', async () => {
+    const spotify = fakeSpotify()
+    spotify.set.mockResolvedValueOnce({ present: bubble('곡을 골라 틀려면 Spotify Premium이 필요해요'), miss: true })
+    const pressControl = pressed()
+    const { orch, presented } = setup({ spotify, pressControl }, shuffleOn)
+    await orch.handleTranscript('스포티파이에서 셔플 켜')
+    expect(spotify.set).toHaveBeenCalledWith('shuffle', true)
+    expect(pressControl).toHaveBeenCalledWith(shuffleOn)
+    expect(presented).toEqual([bubble('셔플을 켰어요(버튼)')])
+  })
+
+  test('another app\'s 셔플, or a plain press, is never the API', async () => {
+    const spotify = fakeSpotify()
+    const pressControl = pressed()
+    const { orch, deps } = setup({ spotify, pressControl })
+    vi.mocked(deps.match).mockReturnValueOnce({ kind: 'pressControl', app: '멜론', control: '셔플', action: 'on' })
+    await orch.handleTranscript('멜론에서 셔플 켜')
+    vi.mocked(deps.match).mockReturnValueOnce({ kind: 'pressControl', app: 'Spotify', control: 'Shuffle', action: 'press' })
+    await orch.handleTranscript('스포티파이에서 셔플 눌러')
+    expect(spotify.set).not.toHaveBeenCalled()
+    expect(pressControl).toHaveBeenCalledTimes(2)
+  })
+
+  test("the AI's spotifySet falls back to the button the same way", async () => {
+    const spotify = fakeSpotify()
+    spotify.set.mockResolvedValueOnce({ present: bubble('Spotify 앱을 켜 주세요'), miss: true })
+    const pressControl = pressed()
+    const { orch } = aiSetup([{ kind: 'intent', intent: { kind: 'spotifySet', op: 'repeat', on: false } }], { spotify, pressControl })
+    await orch.handleTranscript('반복 재생 꺼 줄래 스포티파이')
+    expect(spotify.set).toHaveBeenCalledWith('repeat', false)
+    expect(pressControl).toHaveBeenCalledWith({ kind: 'pressControl', app: 'Spotify', control: '반복', action: 'off' })
+  })
+
+  test('"이 노래 뭐야": the song card, its copy button copies "가수 - 곡"', async () => {
+    const spotify = fakeSpotify()
+    const card: Presentation = {
+      kind: 'card',
+      title: '지금 나오는 곡',
+      rows: [
+        { label: '곡', value: '좋은 날' },
+        { label: '가수', value: 'IU' }
+      ],
+      actions: [{ id: 'copy', label: '복사' }]
+    }
+    spotify.nowPlaying.mockResolvedValueOnce({ present: card })
+    const { orch, presented, deps } = setup({ spotify }, { kind: 'spotifyNow' })
+    await orch.handleTranscript('이 노래 뭐야')
+    expect(presented).toEqual([card])
+    await orch.handleAction('copy')
+    expect(deps.copy).toHaveBeenCalledWith('IU - 좋은 날')
+  })
+
+  test.each([
+    ['not connected', undefined],
+    ['nothing playing', 'none']
+  ])('"이 노래 뭐야", %s: a miss, no card, the AI is asked next', async (_, which) => {
+    const askScreen: AiResult = { kind: 'intent', intent: { kind: 'askScreen', question: '이 노래 뭐야', where: false } }
+    const { orch, interpret, presented } = aiSetup([askScreen], {
+      ...(which ? { spotify: fakeSpotify() } : {}),
+      match: vi.fn((): Intent => ({ kind: 'spotifyNow' }))
+    })
+    await orch.handleTranscript('이 노래 뭐야')
+    expect(interpret).toHaveBeenCalledTimes(1)
+    expect(presented.some((p) => p.kind === 'card' && p.title === '지금 나오는 곡')).toBe(false)
+  })
+
+  test('a learned spotifyPlay phrase never runs from speech without the wake word', async () => {
+    const spotify = fakeSpotify()
+    const { orch } = learnSetup([], { spotify }, {
+      matches: { '아이유 좀 플레이해': [{ key: 'query|{} 플레이해', intent: { kind: 'spotifyPlay', query: '아이유', want: 'any' } }] }
+    })
+    await orch.handleTranscript('아이유 좀 플레이해', { ai: false, source: 'wake' })
+    expect(spotify.play).not.toHaveBeenCalled()
+    await orch.handleTranscript('아이유 좀 플레이해', { ai: true, source: 'wake' })
+    expect(spotify.play).toHaveBeenCalledWith('아이유', 'any')
+  })
+})

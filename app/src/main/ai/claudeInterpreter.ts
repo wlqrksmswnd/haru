@@ -356,7 +356,7 @@ export function createClaudeInterpreter(make: () => Pick<Anthropic, 'messages'>)
       }
       const model = opts.model ?? MODEL
       const big = model !== MODEL
-      const bundles = bundlesFor(text, ctx.google !== undefined)
+      const bundles = bundlesFor(text, ctx.google !== undefined, ctx.spotify === true)
       // The breakpoint on the system block caches tools + system (they render first). 1h, not 5m:
       // spoken commands are often more than five minutes apart.
       // Sonnet only on escalation, which is rare: a 1h write (2x) would cost more than the call.

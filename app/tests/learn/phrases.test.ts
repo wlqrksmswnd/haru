@@ -289,3 +289,14 @@ test('openFolder is learned with the folder name as a project slot (stage 3.5-3)
   const m = matchPhrases('다운로드 폴더 열어줘', one('블로그 폴더 열어줘', { kind: 'openFolder', folder: null, name: '블로그' }))
   expect(m[0]?.intent).toEqual({ kind: 'openFolder', folder: 'downloads', name: '다운로드' })
 })
+
+// ── stage 3.5-8: Spotify
+test('spotifyPlay learns the query as its slot, keeps want, and never takes a device', () => {
+  const book = one('뉴진스 플리 좀 틀어봐', { kind: 'spotifyPlay', query: '뉴진스', want: 'playlist' })
+  expect(Object.values(book)[0]).toMatchObject({ template: '{} 플리 틀어', slot: 'query', want: 'playlist' })
+  expect(intents('아이유 플리 틀어줘', book)).toEqual([{ kind: 'spotifyPlay', query: '아이유', want: 'playlist' }])
+  expect(intents('에어컨 플리 틀어줘', book)).toEqual([])
+  expect(intents('플리 틀어줘', book)).toEqual([])
+  const now = one('지금 듣는 거 누구 노래야', { kind: 'spotifyNow' })
+  expect(intents('지금 듣는 거 누구 노래야', now)).toEqual([{ kind: 'spotifyNow' }])
+})

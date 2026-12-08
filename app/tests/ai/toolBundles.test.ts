@@ -309,3 +309,46 @@ describe('ui bundle (stage 3.5-7)', () => {
     expect(parseResponse(use('chatMessage', { app: 'kakao', to: '', message: '안녕' }), ctx, 'x')).toEqual({ kind: 'unknown' })
   })
 })
+
+describe('spotify bundle (stage 3.5-8)', () => {
+  test('only when Spotify is connected, for its words', () => {
+    expect(bundlesFor('멜로망스 선물 좀 플레이해 줄래 스포티파이에서')).not.toContain('spotify')
+    expect(bundlesFor('멜로망스 선물 좀 플레이해 줄래 스포티파이에서', false, true)).toContain('spotify')
+    for (const t of ['뉴진스 플레이리스트', '이 곡 누가 불렀어', '아이유 앨범 들려줄래'])
+      expect(bundlesFor(t, false, true), t).toContain('spotify')
+    expect(bundlesFor('크롬 켜줘', false, true)).not.toContain('spotify')
+  })
+  test('interpret sends the spotify tools only with ctx.spotify', async () => {
+    const bodies: Record<string, unknown>[] = []
+    const client = {
+      messages: {
+        create: async (body: Record<string, unknown>) => {
+          bodies.push(body)
+          return msg([{ type: 'text', text: '모르겠음' }])
+        }
+      }
+    } as unknown as Pick<Anthropic, 'messages'>
+    const ai = createClaudeInterpreter(() => client)
+    await ai.interpret('아이유 노래 좀 플레이해', ctx)
+    await ai.interpret('아이유 노래 좀 플레이해', { ...ctx, spotify: true })
+    expect(names(bodies[0].tools as unknown[])).not.toContain('spotifyPlay')
+    expect(names(bodies[1].tools as unknown[])).toEqual(expect.arrayContaining(['spotifyPlay', 'spotifyNow', 'spotifySet']))
+    expect((bodies[1].tools as { name: string; strict?: boolean }[]).filter((t) => t.name.startsWith('spotify') && t.strict)).toEqual([])
+  })
+  test('bundleIntent checks every value', () => {
+    expect(bundleIntent('spotifyPlay', { query: ' 아이유 ', want: 'artist' })).toEqual({
+      kind: 'intent',
+      intent: { kind: 'spotifyPlay', query: '아이유', want: 'artist' }
+    })
+    expect(bundleIntent('spotifyPlay', { query: '아이유', want: 'album' })).toEqual({ kind: 'unknown' })
+    expect(bundleIntent('spotifyPlay', { query: '', want: 'any' })).toEqual({ kind: 'unknown' })
+    expect(bundleIntent('spotifyPlay', { query: '에어컨', want: 'any' })).toEqual({ kind: 'unknown' })
+    expect(bundleIntent('spotifyNow', {})).toEqual({ kind: 'intent', intent: { kind: 'spotifyNow' } })
+    expect(bundleIntent('spotifySet', { op: 'repeat', on: false })).toEqual({
+      kind: 'intent',
+      intent: { kind: 'spotifySet', op: 'repeat', on: false }
+    })
+    expect(bundleIntent('spotifySet', { op: 'volume', on: true })).toEqual({ kind: 'unknown' })
+    expect(bundleIntent('spotifySet', { op: 'shuffle', on: 'yes' })).toEqual({ kind: 'unknown' })
+  })
+})

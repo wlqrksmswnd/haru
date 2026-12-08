@@ -90,7 +90,7 @@ import {
   type Config,
   type Memory
 } from './store/jsonStore'
-import { APP_ALIASES, findShortcut, launchAppTool, listShortcutNames } from './tools/apps'
+import { APP_ALIASES, findShortcut, hasShortcutNamed, launchAppTool, listShortcutNames } from './tools/apps'
 import { createWindowTools, toDisplays, type Win } from './tools/windows'
 import { createDockerTools } from './tools/docker'
 import { DevServerManager, realSpawner } from './tools/devServer'
@@ -925,7 +925,9 @@ function start(): void {
       projects: byUse(projectNames(), used.projects),
       descriptions: descriptionsOf(listProjects(config.get().projectRoots), memory.get()),
       rules: ruleBook.list(),
-      ...(g ? { google: g } : {})
+      ...(g ? { google: g } : {}),
+      // the spotify tool bundle only when it can do something (stage 3.5-8)
+      ...(spotify?.connected() ? { spotify: true } : {})
     }
   }
   // Whisper hint words: the apps and projects used most, by the names the user says.
@@ -1121,6 +1123,9 @@ function start(): void {
     openUrl: openWebUrl,
     showClaude: () => showClaudeTool(exec),
     google: google.tools,
+    ...(spotify ? { spotify } : {}),
+    appNamed: (name) =>
+      hasShortcutNamed(name, config.get().shortcutDirs, memory.get().appAliases[normalizeAlias(name)]),
     desktop,
     docker: createDockerTools(exec, { safeMode: () => config.get().safeMode }),
     files: createFileTools({
