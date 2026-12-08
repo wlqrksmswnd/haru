@@ -172,6 +172,10 @@ export type McpAction = { op: 'mcp'; integration: string; tool: string; keys: st
 type IntegrationCall = Extract<ExecIntent, { kind: 'integrationCall' }>
 
 const bubble = (text: string): Presentation => ({ kind: 'bubble', text })
+/** How `run` was asked: see its comment. */
+type RunHow = { said?: string; step?: true; noAi?: true }
+/** A macro or routine step that would ask first is not run. */
+const STEP_SKIPPED = '확인이 필요해서 건너뛰었어요 — 따로 말해 주세요'
 /** The values shown on an integration call's confirm card are cut here. */
 const INTEGRATION_ARGS_SHOWN = 300
 const NO_KEY = 'AI 키가 없어서 이 말은 못 알아들어요 (ANTHROPIC_API_KEY)'
@@ -653,7 +657,7 @@ export class Orchestrator {
     // rules read nothing else: a macro named "서버" must not take over "서버 켜줘".
     const macro = this.deps.macros ? this.safely(() => this.deps.macros!.find(text)) : null
     if (macro && namesOnly(intent, macro)) {
-      return this.guarded(() => this.runMacro(macro, opts.source ?? 'hotkey'))
+      return this.guarded(() => this.runMacro(macro, opts.source ?? 'hotkey', opts.ai !== false))
     }
     // "그럼 이건?" soon after a screen answer: another screen question (never a learned phrase's sentence)
     if (intent === null && opts.ai !== false && this.screenFollowUp(text, lastScreen)) {
@@ -1014,7 +1018,7 @@ export class Orchestrator {
     const learn = (): string | null =>
       mayLearn ? this.learnPhrase(text, intent, spokenName) : null
     if (intent.kind !== 'launchApp' && intent.kind !== 'openProject') {
-      let o = await this.run(intent, text) // ports and servers: same cards as by rule
+      let o = await this.run(intent, { said: text }) // ports and servers: same cards as by rule
       this.log(u, 'ai', resultOf(o), intent)
       if ('confirm' in o) {
         this.show(o)
@@ -1023,7 +1027,7 @@ export class Orchestrator {
       }
       const key = this.didWork(intent, o) ? learn() : null
       if (key) o = withNote(o, this.learnedNote(text))
-      this.show(o)
+      this.showLate(o)
       return this.justLearned(key, o)
     }
     const kind: AliasKind = intent.kind === 'launchApp' ? 'app' : 'project'
@@ -1198,9 +1202,9 @@ export class Orchestrator {
   }
 
   /** Runs every step in order; one that misses or asks first does not stop the rest. */
-  private async runMacro(macro: Macro, source: SpeechSource): Promise<void> {
+  private async runMacro(macro: Macro, source: SpeechSource, allowAi: boolean): Promise<void> {
     this.pending = null
-    const rows = await this.runSteps(macro.steps)
+    const rows = await this.runSteps(macro.steps, allowAi)
     const l = this.deps.learning
     if (l) this.safely(() => l.record({ text: macro.name, source, by: 'rule', kind: 'macro', result: 'ok' }))
     this.notify({ kind: 'card', title: `'${macro.name}' 실행했어요`, rows })
@@ -1246,13 +1250,20 @@ export class Orchestrator {
   }
 
   /** Runs every step in order; one that misses or asks first does not stop the rest. */
-  private async runSteps(steps: ExecIntent[]): Promise<CardRow[]> {
+  /** `allowAi`: false for a macro heard without the wake word (no AI call at all). */
+  private async runSteps(steps: ExecIntent[], allowAi = true): Promise<CardRow[]> {
     const rows: CardRow[] = []
     for (const [n, step] of steps.entries()) {
       let result: string
       try {
-        const o = await this.run(step)
-        result = 'confirm' in o ? '확인이 필요해서 건너뛰었어요 — 따로 말해 주세요' : presentationText(o.present)
+        const o = await this.run(step, allowAi ? { step: true } : { step: true, noAi: true })
+        result =
+          'confirm' in o
+            ? STEP_SKIPPED
+            : // an integration's answer is in the card's rows; its title is only the label
+              step.kind === 'integrationCall' && o.present.kind === 'card'
+              ? o.present.rows.map((r) => r.value).join(' ')
+              : presentationText(o.present)
       } catch (e) {
         result = `문제가 생겼어요: ${e instanceof Error ? e.message : String(e)}`
       }
@@ -1882,7 +1893,7 @@ export class Orchestrator {
     if (key && pending.learnText) o = withNote(o, this.learnedNote(pending.learnText))
     // A picked candidate that needs confirming: its card can forget what the pick taught.
     if (byChoice && 'confirm' in o) return this.showConfirmWithForget(o.confirm, byChoice)
-    this.show(o)
+    this.showLate(o)
     this.justLearned(key ?? byChoice, o)
   }
 
@@ -1928,10 +1939,12 @@ export class Orchestrator {
 
   /** Runs the intent and returns what to show; nothing is shown yet. */
   /**
-   * `said`: the sentence, when the user asked for this just now (not a macro or routine step):
-   * an integration's answer is fitted to it, and its waiting bubble may replace what is shown.
+   * `how.said`: the sentence the user said just now; an integration's answer is fitted to it.
+   * `how.step`: a macro or routine step, run unattended (stage 3.5-8): an integration call that
+   * is no longer a read is skipped, its waiting bubble never replaces a card, and with `noAi`
+   * (a macro heard without the wake word) its result is shown without the AI summary.
    */
-  private async run(intent: ExecIntent, said?: string): Promise<ToolOutcome> {
+  private async run(intent: ExecIntent, how: RunHow = {}): Promise<ToolOutcome> {
     const d = this.deps
     this.lastRunProject = null
     switch (intent.kind) {
@@ -2028,7 +2041,7 @@ export class Orchestrator {
       }
       case 'integrationCall':
         // never under the app-control lock: other sentences are heard while a server answers
-        return this.integrationCall(intent, said)
+        return this.integrationCall(intent, how)
       case 'dictate':
         if (!d.dictate || !d.typeText) return { present: bubble(NO_DICTATION) }
         return d.dictate() ? { present: bubble(DICTATING), ok: true } : { present: bubble('듣고 있어요') }
@@ -2097,7 +2110,8 @@ export class Orchestrator {
    * once, the rest ask first (safe mode). The result goes to one AI call without tools for a
    * short answer, never back to the interpreter, and is kept nowhere.
    */
-  private async integrationCall(i: IntegrationCall, said?: string): Promise<ToolOutcome> {
+  private async integrationCall(i: IntegrationCall, how: RunHow): Promise<ToolOutcome> {
+    const said = how.said
     const m = this.deps.integrations
     const found = this.integrationTool(i)
     if (!m || !found) return { present: bubble(`${i.integration} 연동을 쓸 수 없어요`), miss: true }
@@ -2106,10 +2120,13 @@ export class Orchestrator {
     if (verdict === 'block') {
       return { present: bubble(`보내기·결제는 하루가 하지 않아요. ${spec.label}에서 직접 해 주세요`) }
     }
+    // A step was a read when it was saved; hints or readOnlyTools may have changed since. Nobody
+    // is there to answer a card, and with safe mode off askOrRun would change something unasked.
+    if (how.step && verdict !== 'read') return { present: bubble(STEP_SKIPPED) }
     const exec = async (): Promise<ToolOutcome> => {
       const waiting = bubble(`${spec.label} 연동을 켜는 중이에요`)
-      // unattended (a routine): a confirm card on screen must not be replaced
-      const onWaiting = (): void => (said === undefined ? this.notifyWhenFree(waiting) : this.notify(waiting))
+      // unattended (a macro or routine step): a confirm card on screen must not be replaced
+      const onWaiting = (): void => (how.step ? this.notifyWhenFree(waiting) : this.notify(waiting))
       const r = await m.call(spec.name, i.tool, i.args, onWaiting)
       const log = this.deps.logAction
       if (verdict !== 'read' && log) {
@@ -2123,7 +2140,9 @@ export class Orchestrator {
         this.safely(() => log(entry))
       }
       if (!r.ok) return { present: bubble(r.message) }
-      const answer = plainText(await summarizeResult(this.deps.askText ?? null, said ?? stepLabel(i), spec.label, r.text))
+      // no AI for a macro heard without the wake word: the result's beginning as it is
+      const ask = how.noAi ? null : (this.deps.askText ?? null)
+      const answer = plainText(await summarizeResult(ask, said ?? stepLabel(i), spec.label, r.text))
       const card: Presentation = {
         kind: 'card',
         title: spec.label,
@@ -2136,7 +2155,7 @@ export class Orchestrator {
         holdMs: ANSWER_HOLD_MS,
         dismiss: true
       }
-      if (said !== undefined) this.lastAnswer = { copyText: answer, urls: [], shown: card }
+      if (!how.step) this.lastAnswer = { copyText: answer, urls: [], shown: card }
       return { present: card, ok: true }
     }
     if (verdict === 'read') return exec()
@@ -2150,6 +2169,15 @@ export class Orchestrator {
       ]
     }
     return askOrRun(verdict === 'askDelete' ? 'delete' : 'integrationChange', this.deps.safeMode?.() ?? true, prompt, exec)
+  }
+
+  /**
+   * A result that took a while (an integration call may take 40 seconds): when a card came up
+   * meanwhile and waits for an answer, the result waits for it instead of cancelling it.
+   */
+  private showLate(o: ToolOutcome): void {
+    if ('present' in o && !this.isFree()) return this.notifyWhenFree(o.present)
+    this.show(o)
   }
 
   private show(o: ToolOutcome): void {

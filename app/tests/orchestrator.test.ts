@@ -3735,8 +3735,35 @@ describe('integrations (stage 3.5-8)', () => {
       await orch.handleAction('yes')
       expect(routines.list()).toMatchObject([{ steps: [{ kind: 'integrationCall', tool: 'get_weather' }] }])
       clock.t = new Date(2026, 11, 7, 9, 0).getTime()
+      const spy = vi.spyOn(orch, 'notifyWhenFree')
       await orch.checkRoutines()
       expect(integrations.call).toHaveBeenCalledWith('weather', 'get_weather', { city: '서울' }, expect.any(Function))
+      // the answer, not only the card's title, reaches the routine's row
+      expect(spy).toHaveBeenLastCalledWith(
+        expect.objectContaining({ rows: [{ label: '1', value: 'weather get_weather — 서울은 맑고 3도예요' }] })
+      )
+    })
+
+    // fix round 1: a step saved as a read whose tool no longer is one is never run unattended
+    test('a saved step that is no longer a read is skipped, even with safe mode off', async () => {
+      const clock = { t: new Date(2026, 11, 6, 12, 0).getTime() }
+      let saved: import('../src/main/routine/routines').Routine[] = []
+      const routines = new RoutineBook({ get: () => saved, set: (r) => (saved = r) }, () => clock.t)
+      const { orch, integrations, logAction } = intSetup({ now: () => clock.t, routines, safeMode: () => false })
+      routines.add({
+        days: [0, 1, 2, 3, 4, 5, 6],
+        time: '09:00',
+        steps: [{ kind: 'integrationCall', integration: 'notes', tool: 'create_note', args: { title: 'x' } }],
+        label: '매일 09:00'
+      })
+      const spy = vi.spyOn(orch, 'notifyWhenFree')
+      clock.t = new Date(2026, 11, 7, 9, 0).getTime()
+      await orch.checkRoutines()
+      expect(integrations.call).not.toHaveBeenCalled()
+      expect(logAction).not.toHaveBeenCalled()
+      expect(spy).toHaveBeenLastCalledWith(
+        expect.objectContaining({ rows: [{ label: '1', value: 'notes create_note — 확인이 필요해서 건너뛰었어요 — 따로 말해 주세요' }] })
+      )
     })
 
     test('a changing tool is refused as a step', async () => {
@@ -3746,5 +3773,48 @@ describe('integrations (stage 3.5-8)', () => {
       expect(presented.at(-1)).toEqual(bubble('확인이 필요한 명령(notes create_note)은 루틴에 넣을 수 없어요'))
       expect(routines.list()).toEqual([])
     })
+  })
+
+  // fix round 1: a macro heard without the wake word makes no AI call, not even the summary
+  test('a macro without the wake word shows a read step raw, without the AI summary', async () => {
+    const macro = {
+      name: '아침 준비',
+      steps: [{ kind: 'integrationCall' as const, integration: 'weather', tool: 'get_weather', args: {} }],
+      at: 0
+    }
+    const macros = { find: (t: string) => (t.includes('아침 준비') ? macro : null), list: () => [macro], save: vi.fn(), remove: vi.fn() }
+    const { orch, presented, integrations, askText, interpret } = intSetup({ macros })
+    await orch.handleTranscript('아침 준비', { ai: false, source: 'wake' })
+    expect(integrations.call).toHaveBeenCalledTimes(1)
+    expect(askText).not.toHaveBeenCalled()
+    expect(interpret).not.toHaveBeenCalled()
+    expect(presented.at(-1)).toMatchObject({
+      kind: 'card',
+      title: "'아침 준비' 실행했어요",
+      rows: [{ label: '1', value: 'weather get_weather — 서울 맑음 3도' }]
+    })
+  })
+
+  // fix round 1: a slow result must not cancel a confirm card raised while it was waited for
+  test('a late result waits for a confirm card that came up meanwhile', async () => {
+    let release = (): void => {}
+    const gate = new Promise<void>((r) => (release = r))
+    const run = vi.fn(async () => bubble('종료했어요'))
+    const prompt: Presentation = { kind: 'card', title: '종료할까요?', rows: [], actions: [{ id: 'yes', label: '네' }, { id: 'no', label: '아니요' }] }
+    const { orch, presented, integrations } = intSetup({ killPort: vi.fn(async () => ({ confirm: { prompt, run } })) })
+    integrations.call.mockImplementationOnce(async () => {
+      await gate
+      return { ok: true, text: '맑음' }
+    })
+    const slow = orch.handleTranscript('내일 날씨 어때')
+    await vi.waitFor(() => expect(integrations.call).toHaveBeenCalled())
+    await orch.handleTranscript('3000번 포트 꺼줘')
+    expect(presented.at(-1)).toBe(prompt)
+    release()
+    await slow
+    expect(presented.at(-1)).toBe(prompt)
+    await orch.handleTranscript('응')
+    expect(run).toHaveBeenCalledTimes(1)
+    expect(presented).toContainEqual(bubble('종료했어요'))
   })
 })
