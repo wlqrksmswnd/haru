@@ -64,6 +64,7 @@ export const FAKE_TOOLS: CachedTools['tools'] = [
     }
   }
 ]
+/** command/args are never spawned (the call is faked); the link to fake-mcp.mjs is the schema test. */
 const fakeSpec = (name: string, label: string, words: string[]): IntegrationSpec => ({
   name,
   label,

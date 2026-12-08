@@ -254,6 +254,7 @@ export const CASES: Case[] = [
   { text: '디스코드로 민수한테 10분 늦는다고 보내줘', expect: { do: 'chatMessage', app: 'discord', to: '민수', message: '10분 늦는다' }, layer: 'rule' },
   { text: '카톡 엄마한테 곧 도착이라고 남겨줘', expect: { do: 'chatMessage', app: 'kakao', to: '엄마', message: '곧 도착' }, layer: 'rule' },
   { text: '지금 창에 고마워요 쳐 줘', expect: { do: 'typeText', text: '고마워요' }, layer: 'ai' },
+  { text: '디스코드에서 음소거 켜', expect: { do: 'pressControl', app: 'Discord', control: '음소거', action: 'on' }, layer: 'ai', note: 'AI가 앱 목록의 이름(Discord)으로 적음: 같은 앱' },
   { text: '스포티파이 반복 재생 좀 꺼봐', expect: { do: 'spotifySet', op: 'repeat', on: false }, layer: 'ai', note: 'AI가 pressControl(Spotify)로 적어도 연결돼 있으면 API로 바뀜' },
   { text: '엄마한테 카톡으로 곧 도착한다고 보내줘', expect: { do: 'chatMessage', app: 'kakao', to: '엄마' }, layer: 'ai' },
   { text: '편지 써줘', expect: { do: 'nothing' }, layer: 'ai', note: '넣을 글이 없음: typeText가 아님' },
