@@ -2,6 +2,8 @@ import type { IntegrationKeys } from './keyStore'
 
 /** The little the key window needs from a BrowserWindow (so tests need no Electron). */
 export type KeyWin = {
+  /** Identity of its webContents: only IPC from it is answered. */
+  webContents: unknown
   focus(): void
   isDestroyed(): boolean
   onClosed(cb: () => void): void
@@ -36,6 +38,11 @@ const asObject = (v: unknown): Record<string, unknown> =>
  * back: `haru:keys:list` answers name, label and whether a key exists.
  */
 export function createKeyWindow(deps: KeyWindowDeps): { open: () => void } {
+  let win: KeyWin | null = null
+  /** The overlay loads the same preload: only the key window itself may call these. */
+  const own = (e: unknown): boolean =>
+    win !== null && !win.isDestroyed() && asObject(e).sender === win.webContents
+
   const listed = (name: unknown): name is string =>
     typeof name === 'string' && deps.names().some((n) => n.name === name)
 
@@ -60,24 +67,24 @@ export function createKeyWindow(deps: KeyWindowDeps): { open: () => void } {
   deps.ipc.removeHandler('haru:keys:list')
   deps.ipc.removeHandler('haru:keys:set')
   deps.ipc.removeHandler('haru:keys:remove')
-  deps.ipc.handle(
-    'haru:keys:list',
-    (): KeyListItem[] => deps.names().map((n) => ({ name: n.name, label: n.label, hasKey: hasKey(n.name) }))
+  deps.ipc.handle('haru:keys:list', (e): KeyListItem[] =>
+    own(e) ? deps.names().map((n) => ({ name: n.name, label: n.label, hasKey: hasKey(n.name) })) : []
   )
-  deps.ipc.handle('haru:keys:set', (_e, arg): KeyReply => {
+  deps.ipc.handle('haru:keys:set', (e, arg): KeyReply => {
+    if (!own(e)) return { ok: false, error: '키 창에서만 쓸 수 있어요' }
     const { name, key } = asObject(arg)
     if (!listed(name)) return { ok: false, error: '키를 넣을 수 없는 연동이에요' }
     const trimmed = typeof key === 'string' ? key.trim() : ''
     if (trimmed === '') return { ok: false, error: '키를 적어 주세요' }
     return guarded(name, () => deps.keys.set(name, trimmed))
   })
-  deps.ipc.handle('haru:keys:remove', (_e, arg): KeyReply => {
+  deps.ipc.handle('haru:keys:remove', (e, arg): KeyReply => {
+    if (!own(e)) return { ok: false, error: '키 창에서만 쓸 수 있어요' }
     const { name } = asObject(arg)
     if (!listed(name)) return { ok: false, error: '키를 지울 수 없는 연동이에요' }
     return guarded(name, () => deps.keys.remove(name))
   })
 
-  let win: KeyWin | null = null
   return {
     open: () => {
       if (win && !win.isDestroyed()) return win.focus()

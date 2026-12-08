@@ -719,6 +719,7 @@ function start(): void {
         void win.loadFile(path.join(__dirname, '../renderer/keys.html'))
       }
       return {
+        webContents: win.webContents,
         focus: () => win.focus(),
         isDestroyed: () => win.isDestroyed(),
         onClosed: (cb) => void win.on('closed', cb)

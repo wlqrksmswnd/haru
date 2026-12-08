@@ -201,6 +201,29 @@ describe('IntegrationManager', () => {
     expect(s.connected[2].kind === 'http' && s.connected[2].headers.Authorization).toBe('Bearer new-key')
   })
 
+  test('stopAll during restart(name) waiting for an in-flight start: nothing is started afterwards', async () => {
+    let release!: (c: McpConnection) => void
+    const late = fakeConn({ pid: 7 })
+    const s = setup({
+      specs: [notes],
+      connect: (_spec, onSpawn) =>
+        new Promise((r) => {
+          onSpawn(7)
+          release = r
+        })
+    })
+    const starting = s.m.startAll()
+    await vi.advanceTimersByTimeAsync(0)
+    const restarting = s.m.restart('notes')
+    await vi.advanceTimersByTimeAsync(0)
+    await s.m.stopAll()
+    release(late)
+    await vi.advanceTimersByTimeAsync(0)
+    await Promise.all([starting, restarting])
+    expect(s.connected).toHaveLength(1) // restart did not spawn a second server
+    expect(late.closed).toBe(true) // the late one was closed by the generation check
+  })
+
   test('restart(name) wakes a resting integration and stays down without a key', async () => {
     const s = setup({
       specs: [linear],

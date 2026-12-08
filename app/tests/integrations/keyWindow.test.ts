@@ -20,6 +20,7 @@ function setup(opts: { names?: { name: string; label: string }[]; keys?: Partial
   const createWindow = vi.fn(() => {
     let closed: (() => void) | null = null
     const w = {
+      webContents: { id: windows.length },
       focus: vi.fn(),
       isDestroyed: () => false,
       onClosed: (cb: () => void) => void (closed = cb),
@@ -35,7 +36,9 @@ function setup(opts: { names?: { name: string; label: string }[]; keys?: Partial
     createWindow,
     ipc
   })
-  const call = (c: string, arg?: unknown): unknown => handlers.get(c)!({}, arg)
+  kw.open()
+  const call = (c: string, arg?: unknown, sender: unknown = windows[0].webContents): unknown =>
+    handlers.get(c)!({ sender }, arg)
   return { kw, call, keys, onChanged, createWindow, windows, handlers }
 }
 
@@ -43,12 +46,24 @@ describe('key window', () => {
   it('opens a window once and focuses it on the second open', () => {
     const s = setup()
     s.kw.open()
-    s.kw.open()
     expect(s.createWindow).toHaveBeenCalledTimes(1)
     expect(s.windows[0].focus).toHaveBeenCalledTimes(1)
     s.windows[0].closeIt()
     s.kw.open()
     expect(s.createWindow).toHaveBeenCalledTimes(2)
+  })
+
+  it('answers nobody but the key window (the overlay shares the preload)', () => {
+    const s = setup()
+    const overlay = { id: 'overlay' }
+    expect(s.call('haru:keys:list', undefined, overlay)).toEqual([])
+    expect(s.call('haru:keys:set', { name: 'notion', key: 'k' }, overlay)).toMatchObject({ ok: false })
+    expect(s.call('haru:keys:remove', { name: 'linear' }, overlay)).toMatchObject({ ok: false })
+    expect(s.keys.set).not.toHaveBeenCalled()
+    expect(s.keys.remove).not.toHaveBeenCalled()
+    expect(s.onChanged).not.toHaveBeenCalled()
+    s.windows[0].closeIt()
+    expect(s.call('haru:keys:list')).toEqual([])
   })
 
   it('list never carries a key value', () => {

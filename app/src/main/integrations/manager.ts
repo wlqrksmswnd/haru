@@ -243,15 +243,19 @@ export class IntegrationManager {
 
   /** A new or removed key: only this integration is stopped and started again (resting ones too). */
   async restart(name: string): Promise<void> {
+    const gen = this.generation
     const s = this.state(name)
+    // A start in flight used the old key: let it finish, then take its server down
+    if (s.starting) await s.starting.catch(() => {})
+    // stopAll (game mode, quit) ran meanwhile: it took everything down, nothing is started again
+    if (gen !== this.generation) return
     s.resting = null
     s.crashes = []
     s.lastError = null
-    // A start in flight used the old key: let it finish, then take its server down
-    if (s.starting) await s.starting.catch(() => {})
     const conn = s.conn
     s.conn = null
     if (conn) await this.kill(conn)
+    if (gen !== this.generation) return
     const spec = this.spec(name)
     const r = spec ? this.ready(spec) : null
     if (spec && r) await this.start(spec, r, s).catch(() => {})
