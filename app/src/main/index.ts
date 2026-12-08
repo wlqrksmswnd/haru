@@ -294,6 +294,9 @@ function start(): void {
   config.update(() => {})
   // Undo the first stage-4 build's F7 listen / F8 hide keys (back to F8 listen, 2026-12-06).
   config.update(migrateHotkeys)
+  // Before trayItems: the first refreshTray() below already asks hasIntegrations()
+  const parsedIntegrations = (): ReturnType<typeof parseIntegrations> =>
+    parseIntegrations(config.get().integrations)
   // Never throws: a throw in the voice line handler would swallow the `ready` event.
   const wakeSettings = (): WakeSettings => {
     try {
@@ -698,8 +701,6 @@ function start(): void {
   // ── MCP integrations (stage 3.5-8): started after the voice is ready, tool lists cached. ──
   const integrationKeys = new IntegrationKeys(crypt, secretIo, path.join(userData, 'integration-keys.bin'))
   const mcpSpawner = guardMcpSpawner(realMcpSpawner, actionLog)
-  const parsedIntegrations = (): ReturnType<typeof parseIntegrations> =>
-    parseIntegrations(config.get().integrations)
   integrations = new IntegrationManager({
     specs: () => parsedIntegrations().specs,
     problems: () => parsedIntegrations().problems,
