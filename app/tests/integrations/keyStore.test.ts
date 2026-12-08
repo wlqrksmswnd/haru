@@ -40,9 +40,20 @@ describe('IntegrationKeys', () => {
     expect(keys.get('a')).toBeNull()
   })
 
-  it('treats a corrupt file as empty', () => {
+  it('reads a corrupt file as no key but never overwrites it', () => {
     const { files, keys } = setup()
-    files.set('k.bin', Buffer.from('%%%not-base64-json', 'utf8'))
+    const bad = Buffer.from('%%%not-base64-json', 'utf8')
+    files.set('k.bin', bad)
     expect(keys.get('a')).toBeNull()
+    expect(() => keys.set('a', 'b')).toThrow('저장된 연동 키를 읽지 못했어요')
+    expect(() => keys.remove('a')).toThrow('저장된 연동 키를 읽지 못했어요')
+    expect(files.get('k.bin')).toBe(bad)
+    expect(files.get('k.bin')!.equals(Buffer.from('%%%not-base64-json', 'utf8'))).toBe(true)
+  })
+
+  it('rejects an empty key', () => {
+    const { files, keys } = setup()
+    expect(() => keys.set('a', '')).toThrow()
+    expect(files.size).toBe(0)
   })
 })
