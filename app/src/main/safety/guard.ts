@@ -1,6 +1,7 @@
 import type { Exec } from '../shell'
 import type { Spawner } from '../tools/devServer'
 import type { HostSpawner } from '../tools/desktopHost'
+import type { McpSpawner } from '../integrations/mcpSpawner'
 import type { ActionLog } from './actionLog'
 import { classifyCommand } from './policy'
 
@@ -52,6 +53,32 @@ export function guardHostSpawner(spawn: HostSpawner, log: Recorder, by: By): Hos
     }
     const child = spawn(file, args)
     safeRecord(log, { by, command, class: 'ask', result: 'ok' })
+    return child
+  }
+}
+
+/**
+ * MCP servers (integrations/mcpSpawner.ts): judged and logged like the desktop helper. Only the
+ * command line is logged: keys live in `env`, which never reaches actions.jsonl.
+ */
+export function guardMcpSpawner(spawn: McpSpawner, log: Recorder): McpSpawner {
+  return (file, args, opts) => {
+    const verdict = classifyCommand(file, args)
+    const command = [file, ...args].join(' ')
+    const cwd = opts.cwd
+    if (verdict.class === 'block') {
+      safeRecord(log, { by: 'haru', command, cwd, class: 'block', result: 'blocked' })
+      return {
+        pid: undefined,
+        write: () => {},
+        onLine: () => {},
+        onErrLine: () => {},
+        onExit: (cb) => cb(126),
+        kill: () => {}
+      }
+    }
+    const child = spawn(file, args, opts)
+    safeRecord(log, { by: 'haru', command, cwd, class: 'ask', result: 'ok' })
     return child
   }
 }

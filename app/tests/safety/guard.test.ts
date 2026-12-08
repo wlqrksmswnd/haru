@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'vitest'
-import { guardExec, guardHostSpawner, guardSpawner } from '../../src/main/safety/guard'
+import { guardExec, guardHostSpawner, guardMcpSpawner, guardSpawner } from '../../src/main/safety/guard'
 import { hostArgs } from '../../src/main/tools/desktopHost'
 import type { ActionEntry } from '../../src/main/safety/actionLog'
 import { runPowerShell, type Exec, type ExecResult } from '../../src/main/shell'
@@ -124,5 +124,43 @@ describe('guardHostSpawner', () => {
     c.onExit((x) => (code = x))
     expect(code).toBe(126)
     expect(f.logged[0]).toMatchObject({ class: 'block', result: 'blocked' })
+  })
+})
+
+describe('guardMcpSpawner', () => {
+  const child = {
+    pid: 9,
+    write: () => {},
+    onLine: () => {},
+    onErrLine: () => {},
+    onExit: () => {},
+    kill: () => {}
+  }
+
+  test('an MCP server starts and is logged without its env', () => {
+    const f = fakes()
+    const spawned: unknown[] = []
+    const g = guardMcpSpawner((...a) => (spawned.push(a), child), f.log)
+    const opts = { cwd: 'C:\work', env: { FAKE_KEY: 'sk-test-SECRET' } }
+    expect(g('cmd.exe', ['/d', '/s', '/c', 'npx', '-y', 'x'], opts)).toBe(child)
+    expect(spawned).toEqual([['cmd.exe', ['/d', '/s', '/c', 'npx', '-y', 'x'], opts]])
+    expect(f.logged).toEqual([
+      { by: 'haru', command: 'cmd.exe /d /s /c npx -y x', cwd: 'C:\work', class: 'ask', result: 'ok' }
+    ])
+    expect(JSON.stringify(f.logged)).not.toContain('sk-test-SECRET')
+  })
+
+  test('a blocked command never starts', () => {
+    const f = fakes()
+    let n = 0
+    const g = guardMcpSpawner(() => (n++, child), f.log)
+    const c = g('powershell.exe', ['-Command', 'Format-Volume'], { env: { FAKE_KEY: 'sk-test-SECRET' } })
+    expect(n).toBe(0)
+    expect(c.pid).toBeUndefined()
+    let code: number | null = 0
+    c.onExit((x) => (code = x))
+    expect(code).toBe(126)
+    expect(f.logged[0]).toMatchObject({ class: 'block', result: 'blocked' })
+    expect(JSON.stringify(f.logged)).not.toContain('sk-test-SECRET')
   })
 })
