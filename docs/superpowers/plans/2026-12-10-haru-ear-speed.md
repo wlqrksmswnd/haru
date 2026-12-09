@@ -8,6 +8,8 @@
 
 **Tech Stack:** Python 3(faster-whisper, sherpa-onnx, pytest), TypeScript/Electron(vitest). 새 의존성 없음.
 
+**실행 방식:** 서브에이전트 방식(superpowers:subagent-driven-development) 추천(2026-12-10, 사용자가 기록을 요청). 이유: Task 6이 Task 3·4의 인터페이스에 기대고, 미리 실행이 틀리면 엉뚱한 명령이 실행되므로 태스크마다 따로 검토한다. 구현은 아직 시작하지 않았다.
+
 **Spec:** `docs/superpowers/specs/2026-12-10-haru-brain-design.md` 5.9(재기, ① 실시간 글로 미리 실행, ② 음성 준비 시간 재기, ⑦ 빠른 길 비율), 5.16(귀), 6절 ①.
 
 ## Global Constraints
