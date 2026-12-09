@@ -1,5 +1,7 @@
 # 3.6단계 ⓪ 뇌·기억 시험(spike) Implementation Plan
 
+> **취소 (2026-12-09 사용자 결정)**: Hermes·Honcho를 쓰지 않기로 하고 3.6단계 설계를 새로 쓴다. 남의 부품을 붙이면 시간이 더 들고 하루의 차별점이 줄어들기 때문이다. 이 시험은 하지 않았다. 새 설계에서도 지키는 것: 하루는 단순 AI가 아니라 에이전트처럼 일한다.
+
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** 이 PC에서 Hermes Agent를 실제로 띄워 3.6단계 설계가 ⓪에 맡긴 질문에 답하고, **같은 문장·같은 도구로 "하루가 직접 도는 가벼운 도구 반복"(비교군)과 속도·비용·정확도를 비교**해 뇌를 Hermes로 할지 직접 만들지 정한다.
