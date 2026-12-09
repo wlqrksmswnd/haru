@@ -15,6 +15,7 @@ import { parseDeleteEvent, parseMoveEvent } from '../google/eventEdit'
 import { isTaskQuery, parseAddTask } from '../google/tasks'
 import { parseScreenQuestion } from './screenParse'
 import { endsAsQuestion, parseChat, parseDictate, parsePress, parseTypeText } from './appInputParse'
+import { parseSpotify } from './spotifyParse'
 
 // "음": Whisper often writes a short "응" that way (PC test 2026-12-05)
 const YES = /^(응|음|어|네|예|넵|그래|좋아|맞아|웅)(\s*(그래|좋아|해|해줘))?$/
@@ -327,6 +328,12 @@ export function matchIntent(text: string, now: Date = new Date()): Intent | null
   if (volume) return { kind: 'volume', ...volume }
   const media = parseMedia(t)
   if (media) return { kind: 'media', op: media }
+
+  // Spotify, after the media keys ("노래 틀어줘", "다음 곡 틀어줘" stay keys) and the site rules
+  // (stage 3.5-8). Devices, videos, sites and app names one also 틀다 are left as they were.
+  const spotify = parseSpotify(t)
+  // a question plays and presses nothing ("이 노래 뭐야?" is the question it is)
+  if (spotify && !(spotify.kind !== 'spotifyNow' && endsAsQuestion(text))) return spotify
 
   // Windows: "크롬 왼쪽, VS Code 오른쪽", "크롬 최대화해줘" (stage 3.5-2)
   const placements = parseArrange(t)

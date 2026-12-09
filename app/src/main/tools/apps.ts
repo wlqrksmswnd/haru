@@ -79,6 +79,24 @@ export async function findShortcut(
   return null
 }
 
+/**
+ * Whether a shortcut is named exactly this (or its alias, or a learned one), ignoring case: "넷플릭스
+ * 틀어줘" with a 넷플릭스 app is the app, not a song (stage 3.5-8). Unlike findShortcut no prefix or
+ * part of a name counts, or "Word 틀어줘" would start any "Microsoft Word …".
+ */
+export async function hasShortcutNamed(name: string, dirs: string[], learned?: string): Promise<boolean> {
+  const key = (s: string): string => s.replace(/\s+/g, '').toLowerCase()
+  const needles = new Set(
+    [learned && aliasOf(learned), learned, aliasOf(name), name].filter((s): s is string => !!s).map(key)
+  )
+  const files: string[] = []
+  for (const dir of dirs) await walkLnk(dir, files)
+  return files.some((f) => {
+    const base = path.basename(f, path.extname(f))
+    return !INSTALLER.test(base) && needles.has(key(base))
+  })
+}
+
 const MAX_SHORTCUT_NAMES = 300
 
 /** Shortcut names (no extension) the AI may choose from: no installers, no duplicates, sorted. */

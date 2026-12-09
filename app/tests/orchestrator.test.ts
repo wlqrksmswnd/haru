@@ -6,6 +6,7 @@ import type { Project } from '../src/main/context/projects'
 import { TimerBook, type TimerEntry } from '../src/main/routine/timers'
 import { RoutineBook } from '../src/main/routine/routines'
 import { HOLD_MS } from '../src/main/commands/types'
+import { SpotifyService } from '../src/main/spotify/service'
 
 const bubble = (text: string): Presentation => ({ kind: 'bubble', text })
 const proj: Project = { name: 'blog', path: 'C:\\p\\blog' }
@@ -3514,5 +3515,533 @@ describe('one app-control flow at a time', () => {
     expect(presented.at(-1)).toEqual(bubble(BUSY))
     typing.open()
     await other
+  })
+})
+
+describe('integrations (stage 3.5-8)', () => {
+  type Spec = import('../src/main/integrations/config').IntegrationSpec
+  type Tool = import('../src/main/integrations/config').CachedTools['tools'][number]
+  const mk = (name: string, label: string, words: string[]): Spec => ({
+    name,
+    label,
+    words,
+    readOnlyTools: [],
+    enabled: true,
+    kind: 'stdio',
+    command: 'node',
+    args: [],
+    env: {}
+  })
+  const obj = { type: 'object', properties: { title: { type: 'string' } } }
+  const notes = mk('notes', '노트', ['노트'])
+  const weather = mk('weather', '날씨', ['날씨'])
+  const notesTools: Tool[] = [
+    { name: 'create_note', description: '메모 만들기', inputSchema: obj },
+    { name: 'send_message', description: '보내기', inputSchema: obj, readOnlyHint: true }
+  ]
+  const weatherTools: Tool[] = [{ name: 'get_weather', description: '날씨', inputSchema: obj, readOnlyHint: true }]
+  const call = (integration: string, tool: string, args: Record<string, unknown>) => ({
+    kind: 'intent' as const,
+    intent: { kind: 'integrationCall' as const, integration, tool, args }
+  })
+
+  function intSetup(over: Partial<Deps> = {}) {
+    const integrations = {
+      available: vi.fn(() => [
+        { spec: notes, tools: notesTools },
+        { spec: weather, tools: weatherTools }
+      ]),
+      call: vi.fn(
+        async (
+          _n: string,
+          _t: string,
+          _a: Record<string, unknown>,
+          _w: () => void
+        ): Promise<import('../src/main/integrations/manager').CallResult> => ({ ok: true, text: '서울 맑음 3도' })
+      ),
+      markSchemaRejected: vi.fn()
+    }
+    const interpret = vi.fn(async (): Promise<import('../src/main/ai/types').AiResult> => call('weather', 'get_weather', { city: '서울' }))
+    const askText = vi.fn(async () => '서울은 맑고 3도예요')
+    const logAction = vi.fn()
+    const record = vi.fn()
+    const learn = vi.fn(() => 'k')
+    const s = setup({
+      match: (t) => matchIntentReal(t),
+      integrations,
+      askText,
+      logAction,
+      ai: { interpreter: { interpret }, context: async () => ({ apps: [], projects: [] }) },
+      learning: {
+        match: () => [],
+        learn,
+        used: vi.fn(),
+        forget: vi.fn(),
+        candidates: async () => [],
+        record,
+        stats: () => ({ phrases: 0, noAiRate: null })
+      },
+      ...over
+    })
+    return { ...s, integrations, interpret, askText, logAction, record, learn }
+  }
+
+  test('the sentence names an integration: its tools ride along in the AI context', async () => {
+    const { orch, interpret } = intSetup()
+    await orch.handleTranscript('내일 날씨 어때')
+    const ctx = interpret.mock.calls[0][1] as import('../src/main/ai/types').AiContext
+    expect(ctx.integrations?.map((i) => i.name)).toEqual(['weather'])
+    expect(ctx.integrations?.[0].tools.map((t) => t.name)).toEqual(['x_weather_get_weather'])
+  })
+
+  test('a sentence naming none carries no integration tools', async () => {
+    const { orch, interpret } = intSetup()
+    interpret.mockResolvedValueOnce({ kind: 'unknown' })
+    await orch.handleTranscript('오늘 기분 어때')
+    const ctx = interpret.mock.calls[0][1] as import('../src/main/ai/types').AiContext
+    expect(ctx.integrations ?? []).toEqual([])
+  })
+
+  test('a read tool runs at once: a card titled with the label, summarized, copyable', async () => {
+    const { orch, presented, integrations, askText, logAction, record, learn, deps } = intSetup()
+    await orch.handleTranscript('내일 날씨 어때')
+    expect(integrations.call).toHaveBeenCalledWith('weather', 'get_weather', { city: '서울' }, expect.any(Function))
+    expect(askText).toHaveBeenCalledWith(expect.any(String), expect.stringContaining('서울 맑음 3도'), 400)
+    expect(presented.at(-1)).toMatchObject({
+      kind: 'card',
+      title: '날씨',
+      rows: [{ label: '', value: '서울은 맑고 3도예요' }],
+      actions: [{ id: 'copy', label: '복사' }]
+    })
+    expect(logAction).not.toHaveBeenCalled()
+    expect(record).toHaveBeenCalledWith(
+      expect.objectContaining({ text: null, kind: 'integrationCall', integration: 'weather', by: 'ai' })
+    )
+    expect(JSON.stringify(record.mock.calls)).not.toContain('서울')
+    expect(learn).not.toHaveBeenCalled()
+    await orch.handleAction('copy')
+    expect(deps.copy).toHaveBeenCalledWith('서울은 맑고 3도예요')
+  })
+
+  test('starting the server shows the waiting bubble first', async () => {
+    const { orch, presented, integrations } = intSetup()
+    integrations.call.mockImplementationOnce(async (_n, _t, _a, onWaiting) => {
+      onWaiting()
+      return { ok: true, text: '맑음' }
+    })
+    await orch.handleTranscript('내일 날씨 어때')
+    expect(presented).toContainEqual(bubble('날씨 연동을 켜는 중이에요'))
+    expect(presented.at(-1)).toMatchObject({ kind: 'card', title: '날씨' })
+  })
+
+  test('a changing tool asks first; "응" runs it; actions.jsonl gets the keys, never the values', async () => {
+    const { orch, presented, integrations, interpret, logAction, record } = intSetup()
+    interpret.mockResolvedValue(call('notes', 'create_note', { title: '장보기 목록' }))
+    await orch.handleTranscript('노트에 장보기 목록 메모 만들어줘')
+    expect(integrations.call).not.toHaveBeenCalled()
+    expect(presented.at(-1)).toMatchObject({
+      kind: 'card',
+      title: '노트: create_note을(를) 실행할까요?',
+      rows: [{ value: '{"title":"장보기 목록"}' }],
+      actions: [{ id: 'yes' }, { id: 'no' }]
+    })
+    await orch.handleTranscript('응')
+    expect(integrations.call).toHaveBeenCalledWith('notes', 'create_note', { title: '장보기 목록' }, expect.any(Function))
+    expect(logAction).toHaveBeenCalledWith({ op: 'mcp', integration: 'notes', tool: 'create_note', keys: ['title'], result: 'ok' })
+    expect(JSON.stringify(logAction.mock.calls)).not.toContain('장보기')
+    expect(record).toHaveBeenCalledWith(expect.objectContaining({ text: null, kind: 'integrationCall', integration: 'notes' }))
+    expect(presented.at(-1)).toMatchObject({ kind: 'card', title: '노트' })
+  })
+
+  test('the values on the confirm card are cut to 300 characters', async () => {
+    const { orch, presented, interpret } = intSetup()
+    interpret.mockResolvedValue(call('notes', 'create_note', { title: '가'.repeat(400) }))
+    await orch.handleTranscript('노트에 메모 만들어줘')
+    const card = presented.at(-1) as Extract<Presentation, { kind: 'card' }>
+    expect([...card.rows[0].value].length).toBe(300)
+  })
+
+  test('safe mode off: a changing tool runs at once', async () => {
+    const { orch, integrations, interpret, logAction } = intSetup({ safeMode: () => false })
+    interpret.mockResolvedValue(call('notes', 'create_note', { title: 'x' }))
+    integrations.call.mockResolvedValueOnce({ ok: false, reason: 'failed', message: '노트 서버 오류' })
+    await orch.handleTranscript('노트에 메모 만들어줘')
+    expect(integrations.call).toHaveBeenCalledTimes(1)
+    expect(logAction).toHaveBeenCalledWith({ op: 'mcp', integration: 'notes', tool: 'create_note', keys: ['title'], result: 'fail' })
+  })
+
+  test('a blocked tool never runs, safe mode or not', async () => {
+    const { orch, presented, integrations, interpret, logAction } = intSetup({ safeMode: () => false })
+    interpret.mockResolvedValue(call('notes', 'send_message', { title: 'x' }))
+    await orch.handleTranscript('노트로 메시지 보내줘')
+    expect(presented.at(-1)).toEqual(bubble('보내기·결제는 하루가 하지 않아요. 노트에서 직접 해 주세요'))
+    expect(integrations.call).not.toHaveBeenCalled()
+    expect(logAction).not.toHaveBeenCalled()
+  })
+
+  test('a call that times out says so', async () => {
+    const { orch, presented, integrations, askText } = intSetup()
+    integrations.call.mockResolvedValueOnce({ ok: false, reason: 'timeout', message: '날씨이(가) 답하지 않아요' })
+    await orch.handleTranscript('내일 날씨 어때')
+    expect(presented.at(-1)).toEqual(bubble('날씨이(가) 답하지 않아요'))
+    expect(askText).not.toHaveBeenCalled()
+  })
+
+  test('a tool of an integration not available is like an unknown sentence', async () => {
+    const { orch, presented, integrations, interpret } = intSetup()
+    integrations.available.mockReturnValue([{ spec: notes, tools: notesTools }])
+    interpret.mockResolvedValue(call('weather', 'get_weather', {}))
+    await orch.handleTranscript('내일 날씨 어때')
+    expect(integrations.call).not.toHaveBeenCalled()
+    expect(presented.at(-1)).toEqual(bubble('아직 모르는 명령이에요: 내일 날씨 어때'))
+  })
+
+  test('without the manager an integration call is like an unknown sentence', async () => {
+    const { orch, presented, interpret } = intSetup({ integrations: undefined })
+    interpret.mockResolvedValue(call('weather', 'get_weather', {}))
+    await orch.handleTranscript('내일 날씨 어때')
+    expect(presented.at(-1)).toEqual(bubble('아직 모르는 명령이에요: 내일 날씨 어때'))
+  })
+
+  test('integrations the API refused rest', async () => {
+    const { orch, integrations, interpret } = intSetup()
+    interpret.mockResolvedValueOnce({ kind: 'unknown', rejectedIntegrations: ['weather'] })
+    await orch.handleTranscript('내일 날씨 어때')
+    expect(integrations.markSchemaRejected).toHaveBeenCalledWith('weather', false)
+  })
+
+  test('two integrations refused together both rest, marked as one of the two', async () => {
+    const { orch, integrations, interpret } = intSetup()
+    interpret.mockResolvedValueOnce({ kind: 'unknown', rejectedIntegrations: ['weather', 'notes'] })
+    await orch.handleTranscript('내일 날씨 어때')
+    expect(integrations.markSchemaRejected).toHaveBeenCalledWith('weather', true)
+    expect(integrations.markSchemaRejected).toHaveBeenCalledWith('notes', true)
+  })
+
+  test('without the wake word nothing calls an integration', async () => {
+    const { orch, integrations, interpret, presented } = intSetup()
+    interpret.mockResolvedValue(call('notes', 'create_note', { title: 'x' }))
+    await orch.handleTranscript('노트에 메모 만들어줘', { ai: false, source: 'wake' })
+    expect(interpret).not.toHaveBeenCalled()
+    expect(integrations.call).not.toHaveBeenCalled()
+    expect(presented).toEqual([bubble('아직 모르는 명령이에요: 노트에 메모 만들어줘')])
+  })
+
+  describe('routines', () => {
+    function routineInt() {
+      const clock = { t: new Date(2026, 11, 6, 12, 0).getTime() }
+      let saved: import('../src/main/routine/routines').Routine[] = []
+      const routines = new RoutineBook({ get: () => saved, set: (r) => (saved = r) }, () => clock.t)
+      const s = intSetup({ match: (t) => matchIntentReal(t, new Date(clock.t)), now: () => clock.t, routines })
+      return { ...s, routines, clock }
+    }
+
+    test('a read tool is a routine step, and runs at its time', async () => {
+      const { orch, presented, routines, interpret, integrations, clock } = routineInt()
+      await orch.handleTranscript('매일 9시마다 날씨 보여줘')
+      expect(interpret).toHaveBeenCalledWith('날씨 보여줘', expect.objectContaining({ integrations: [expect.objectContaining({ name: 'weather' })] }))
+      expect(presented.at(-1)).toMatchObject({ kind: 'card', title: '매일 09:00마다 이렇게 할까요?' })
+      await orch.handleAction('yes')
+      expect(routines.list()).toMatchObject([{ steps: [{ kind: 'integrationCall', tool: 'get_weather' }] }])
+      clock.t = new Date(2026, 11, 7, 9, 0).getTime()
+      const spy = vi.spyOn(orch, 'notifyWhenFree')
+      await orch.checkRoutines()
+      expect(integrations.call).toHaveBeenCalledWith('weather', 'get_weather', { city: '서울' }, expect.any(Function))
+      // the answer, not only the card's title, reaches the routine's row
+      expect(spy).toHaveBeenLastCalledWith(
+        expect.objectContaining({ rows: [{ label: '1', value: 'weather get_weather — 서울은 맑고 3도예요' }] })
+      )
+    })
+
+    // fix round 1: a step saved as a read whose tool no longer is one is never run unattended
+    test('a saved step that is no longer a read is skipped, even with safe mode off', async () => {
+      const clock = { t: new Date(2026, 11, 6, 12, 0).getTime() }
+      let saved: import('../src/main/routine/routines').Routine[] = []
+      const routines = new RoutineBook({ get: () => saved, set: (r) => (saved = r) }, () => clock.t)
+      const { orch, integrations, logAction } = intSetup({ now: () => clock.t, routines, safeMode: () => false })
+      routines.add({
+        days: [0, 1, 2, 3, 4, 5, 6],
+        time: '09:00',
+        steps: [{ kind: 'integrationCall', integration: 'notes', tool: 'create_note', args: { title: 'x' } }],
+        label: '매일 09:00'
+      })
+      const spy = vi.spyOn(orch, 'notifyWhenFree')
+      clock.t = new Date(2026, 11, 7, 9, 0).getTime()
+      await orch.checkRoutines()
+      expect(integrations.call).not.toHaveBeenCalled()
+      expect(logAction).not.toHaveBeenCalled()
+      expect(spy).toHaveBeenLastCalledWith(
+        expect.objectContaining({ rows: [{ label: '1', value: 'notes create_note — 확인이 필요해서 건너뛰었어요 — 따로 말해 주세요' }] })
+      )
+    })
+
+    test('a changing tool is refused as a step', async () => {
+      const { orch, presented, routines, interpret } = routineInt()
+      interpret.mockResolvedValue(call('notes', 'create_note', { title: 'x' }))
+      await orch.handleTranscript('매일 9시마다 노트에 메모 만들어줘')
+      expect(presented.at(-1)).toEqual(bubble('확인이 필요한 명령(notes create_note)은 루틴에 넣을 수 없어요'))
+      expect(routines.list()).toEqual([])
+    })
+  })
+
+  // fix round 1: a macro heard without the wake word makes no AI call, not even the summary
+  test('a macro without the wake word shows a read step raw, without the AI summary', async () => {
+    const macro = {
+      name: '아침 준비',
+      steps: [{ kind: 'integrationCall' as const, integration: 'weather', tool: 'get_weather', args: {} }],
+      at: 0
+    }
+    const macros = { find: (t: string) => (t.includes('아침 준비') ? macro : null), list: () => [macro], save: vi.fn(), remove: vi.fn() }
+    const { orch, presented, integrations, askText, interpret } = intSetup({ macros })
+    await orch.handleTranscript('아침 준비', { ai: false, source: 'wake' })
+    expect(integrations.call).toHaveBeenCalledTimes(1)
+    expect(askText).not.toHaveBeenCalled()
+    expect(interpret).not.toHaveBeenCalled()
+    expect(presented.at(-1)).toMatchObject({
+      kind: 'card',
+      title: "'아침 준비' 실행했어요",
+      rows: [{ label: '1', value: 'weather get_weather — 서울 맑음 3도' }]
+    })
+  })
+
+  // fix round 1: a slow result must not cancel a confirm card raised while it was waited for
+  test('a late result waits for a confirm card that came up meanwhile', async () => {
+    let release = (): void => {}
+    const gate = new Promise<void>((r) => (release = r))
+    const run = vi.fn(async () => bubble('종료했어요'))
+    const prompt: Presentation = { kind: 'card', title: '종료할까요?', rows: [], actions: [{ id: 'yes', label: '네' }, { id: 'no', label: '아니요' }] }
+    const { orch, presented, integrations } = intSetup({ killPort: vi.fn(async () => ({ confirm: { prompt, run } })) })
+    integrations.call.mockImplementationOnce(async () => {
+      await gate
+      return { ok: true, text: '맑음' }
+    })
+    const slow = orch.handleTranscript('내일 날씨 어때')
+    await vi.waitFor(() => expect(integrations.call).toHaveBeenCalled())
+    await orch.handleTranscript('3000번 포트 꺼줘')
+    expect(presented.at(-1)).toBe(prompt)
+    release()
+    await slow
+    expect(presented.at(-1)).toBe(prompt)
+    await orch.handleTranscript('응')
+    expect(run).toHaveBeenCalledTimes(1)
+    expect(presented).toContainEqual(bubble('종료했어요'))
+  })
+})
+
+describe('Spotify (stage 3.5-8)', () => {
+  const playIntent: Intent = { kind: 'spotifyPlay', query: '아이유 좋은 날', want: 'any' }
+  const fakeSpotify = (connected = true) => ({
+    connected: vi.fn(() => connected),
+    configured: vi.fn(() => true),
+    play: vi.fn(async (): Promise<ToolOutcome> => ({ present: bubble('▶ IU - 좋은 날'), ok: true })),
+    nowPlaying: vi.fn(async (): Promise<ToolOutcome | null> => null),
+    set: vi.fn(async (op: 'shuffle' | 'repeat', on: boolean): Promise<ToolOutcome> => ({
+      present: bubble(`${op} ${on}`),
+      ok: true
+    }))
+  })
+  const shuffleOn: Intent = { kind: 'pressControl', app: '스포티파이', control: '셔플', action: 'on' }
+  const pressed = () => vi.fn(async (): Promise<ToolOutcome> => ({ present: bubble('셔플을 켰어요(버튼)') }))
+
+  test('"아이유 좋은 날 틀어줘" plays through the service: ▶ bubble', async () => {
+    const spotify = fakeSpotify()
+    const { orch, presented } = setup({ spotify }, playIntent)
+    await orch.handleTranscript('아이유 좋은 날 틀어줘')
+    expect(spotify.play).toHaveBeenCalledWith('아이유 좋은 날', 'any')
+    expect(presented).toEqual([bubble('▶ IU - 좋은 날')])
+  })
+
+  test('never connected: the not-connected line', async () => {
+    const { orch, presented } = setup({}, playIntent)
+    await orch.handleTranscript('아이유 좋은 날 틀어줘')
+    expect(presented).toEqual([bubble("Spotify를 연결하면 곡을 골라 틀 수 있어요. 트레이 'Spotify 연결'")])
+  })
+
+  test('a query that is an installed app\'s name starts the app ("넷플릭스 틀어줘")', async () => {
+    const spotify = fakeSpotify()
+    const appNamed = vi.fn(async (n: string) => n === '넷플릭스')
+    const launchApp = vi.fn(async (): Promise<ToolOutcome> => ({ present: bubble('넷플릭스 켰어요'), ok: true }))
+    const { orch, presented } = setup({ spotify, appNamed, launchApp }, { kind: 'spotifyPlay', query: '넷플릭스', want: 'any' })
+    await orch.handleTranscript('넷플릭스 틀어줘')
+    expect(launchApp).toHaveBeenCalledWith('넷플릭스')
+    expect(spotify.play).not.toHaveBeenCalled()
+    expect(presented).toEqual([bubble('넷플릭스 켰어요')])
+  })
+
+  // final review M1: no client id walks no Start menu
+  test('never set up: no shortcut scan, no search', async () => {
+    const spotify = fakeSpotify()
+    spotify.configured.mockReturnValue(false)
+    const appNamed = vi.fn(async () => false)
+    const { orch } = setup({ spotify, appNamed }, playIntent)
+    await orch.handleTranscript('아이유 좋은 날 틀어줘')
+    expect(appNamed).not.toHaveBeenCalled()
+    expect(spotify.play).not.toHaveBeenCalled()
+  })
+
+  test('the candidate card: "2번" plays the second', async () => {
+    const spotify = fakeSpotify()
+    const second = vi.fn(async (): Promise<ToolOutcome> => ({ present: bubble('▶ IU - Good Day'), ok: true }))
+    const prompt: Presentation = { kind: 'card', title: "'아이유' 무엇을 틀까요?", rows: [] }
+    spotify.play.mockResolvedValueOnce({
+      confirm: { prompt, run: async () => bubble('몇 번인지 골라 주세요'), choices: [vi.fn(), second] }
+    })
+    const { orch, presented, deps } = setup({ spotify }, { kind: 'spotifyPlay', query: '아이유', want: 'any' })
+    await orch.handleTranscript('아이유 틀어줘')
+    expect(presented).toEqual([prompt])
+    vi.mocked(deps.match).mockReturnValueOnce({ kind: 'choose', index: 1 })
+    await orch.handleTranscript('2번')
+    expect(second).toHaveBeenCalled()
+    expect(presented[1]).toEqual(bubble('▶ IU - Good Day'))
+  })
+
+  test('connected: "스포티파이에서 셔플 켜" uses the API, no button pressed', async () => {
+    const spotify = fakeSpotify()
+    const pressControl = pressed()
+    const { orch, presented } = setup({ spotify, pressControl }, shuffleOn)
+    await orch.handleTranscript('스포티파이에서 셔플 켜')
+    expect(spotify.set).toHaveBeenCalledWith('shuffle', true)
+    expect(pressControl).not.toHaveBeenCalled()
+    expect(presented).toEqual([bubble('shuffle true')])
+  })
+
+  test('not connected: the button is pressed as before, the API never asked', async () => {
+    const spotify = fakeSpotify(false)
+    const pressControl = pressed()
+    const { orch } = setup({ spotify, pressControl }, shuffleOn)
+    await orch.handleTranscript('스포티파이에서 셔플 켜')
+    expect(spotify.set).not.toHaveBeenCalled()
+    expect(pressControl).toHaveBeenCalledWith(shuffleOn)
+  })
+
+  test('connected without Premium (set misses): the button is pressed', async () => {
+    const spotify = fakeSpotify()
+    spotify.set.mockResolvedValueOnce({ present: bubble('곡을 골라 틀려면 Spotify Premium이 필요해요'), miss: true })
+    const pressControl = pressed()
+    const { orch, presented } = setup({ spotify, pressControl }, shuffleOn)
+    await orch.handleTranscript('스포티파이에서 셔플 켜')
+    expect(spotify.set).toHaveBeenCalledWith('shuffle', true)
+    expect(pressControl).toHaveBeenCalledWith(shuffleOn)
+    expect(presented).toEqual([bubble('셔플을 켰어요(버튼)')])
+  })
+
+  test('another app\'s 셔플, or a plain press, is never the API', async () => {
+    const spotify = fakeSpotify()
+    const pressControl = pressed()
+    const { orch, deps } = setup({ spotify, pressControl })
+    vi.mocked(deps.match).mockReturnValueOnce({ kind: 'pressControl', app: '멜론', control: '셔플', action: 'on' })
+    await orch.handleTranscript('멜론에서 셔플 켜')
+    vi.mocked(deps.match).mockReturnValueOnce({ kind: 'pressControl', app: 'Spotify', control: 'Shuffle', action: 'press' })
+    await orch.handleTranscript('스포티파이에서 셔플 눌러')
+    expect(spotify.set).not.toHaveBeenCalled()
+    expect(pressControl).toHaveBeenCalledTimes(2)
+  })
+
+  test("the AI's spotifySet falls back to the button the same way", async () => {
+    const spotify = fakeSpotify()
+    spotify.set.mockResolvedValueOnce({ present: bubble('Spotify 앱을 켜 주세요'), miss: true })
+    const pressControl = pressed()
+    const { orch } = aiSetup([{ kind: 'intent', intent: { kind: 'spotifySet', op: 'repeat', on: false } }], { spotify, pressControl })
+    await orch.handleTranscript('반복 재생 꺼 줄래 스포티파이')
+    expect(spotify.set).toHaveBeenCalledWith('repeat', false)
+    expect(pressControl).toHaveBeenCalledWith({ kind: 'pressControl', app: 'Spotify', control: '반복', action: 'off' })
+  })
+
+  test('"이 노래 뭐야": the song card, its copy button copies "가수 - 곡"', async () => {
+    const spotify = fakeSpotify()
+    const card: Presentation = {
+      kind: 'card',
+      title: '지금 나오는 곡',
+      rows: [
+        { label: '곡', value: '좋은 날' },
+        { label: '가수', value: 'IU' }
+      ],
+      actions: [{ id: 'copy', label: '복사' }]
+    }
+    spotify.nowPlaying.mockResolvedValueOnce({ present: card })
+    const { orch, presented, deps } = setup({ spotify }, { kind: 'spotifyNow' })
+    await orch.handleTranscript('이 노래 뭐야')
+    expect(presented).toEqual([card])
+    await orch.handleAction('copy')
+    expect(deps.copy).toHaveBeenCalledWith('IU - 좋은 날')
+  })
+
+  test.each([
+    ['not connected', undefined],
+    ['nothing playing', 'none']
+  ])('"이 노래 뭐야", %s: a miss, no card, the AI is asked next', async (_, which) => {
+    const askScreen: AiResult = { kind: 'intent', intent: { kind: 'askScreen', question: '이 노래 뭐야', where: false } }
+    const { orch, interpret, presented } = aiSetup([askScreen], {
+      ...(which ? { spotify: fakeSpotify() } : {}),
+      match: vi.fn((): Intent => ({ kind: 'spotifyNow' }))
+    })
+    await orch.handleTranscript('이 노래 뭐야')
+    expect(interpret).toHaveBeenCalledTimes(1)
+    expect(presented.some((p) => p.kind === 'card' && p.title === '지금 나오는 곡')).toBe(false)
+  })
+
+  test('a learned spotifyPlay phrase never runs from speech without the wake word', async () => {
+    const spotify = fakeSpotify()
+    const { orch } = learnSetup([], { spotify }, {
+      matches: { '아이유 좀 플레이해': [{ key: 'query|{} 플레이해', intent: { kind: 'spotifyPlay', query: '아이유', want: 'any' } }] }
+    })
+    await orch.handleTranscript('아이유 좀 플레이해', { ai: false, source: 'wake' })
+    expect(spotify.play).not.toHaveBeenCalled()
+    await orch.handleTranscript('아이유 좀 플레이해', { ai: true, source: 'wake' })
+    expect(spotify.play).toHaveBeenCalledWith('아이유', 'any')
+  })
+})
+
+describe('Spotify through the real service (fix round 1)', () => {
+  /** A SpotifyService with no token saved and nothing on the network. */
+  const service = (clientId: string) => {
+    const fetch = vi.fn(async () => new Response(null, { status: 404 }))
+    const s = new SpotifyService({
+      dir: 'U',
+      fetch,
+      listen: vi.fn(),
+      openExternal: vi.fn(),
+      io: { read: () => null, write: vi.fn(), remove: vi.fn() },
+      crypt: { available: () => true, encrypt: (t: string) => Buffer.from(t), decrypt: (b: Buffer) => b.toString() },
+      now: () => 0,
+      sleep: async () => {},
+      hostname: () => 'PC',
+      launchSpotify: async () => {},
+      clientId: () => clientId,
+      notify: vi.fn(),
+      onChange: vi.fn()
+    })
+    return { s, fetch }
+  }
+  const play: Intent = { kind: 'spotifyPlay', query: '아이유 좋은 날', want: 'any' }
+
+  // final review I1: never set up, the sentence goes exactly as if the Spotify rule did not exist
+  test('no spotifyClientId: the AI reads the sentence as before; its unknown is the ordinary one', async () => {
+    const { s, fetch } = service('')
+    const { orch, interpret, presented } = aiSetup([], { spotify: s, match: vi.fn(() => play) })
+    await orch.handleTranscript('아이유 좋은 날 틀어줘')
+    expect(interpret).toHaveBeenCalled()
+    expect(interpret).toHaveBeenCalledWith('아이유 좋은 날 틀어줘', expect.anything())
+    expect(fetch).not.toHaveBeenCalled()
+    expect(presented).toEqual([bubble('아직 모르는 명령이에요: 아이유 좋은 날 틀어줘')])
+  })
+
+  test('no spotifyClientId and no AI key: never the Spotify line; history says unknown, not miss', async () => {
+    const { s } = service('')
+    const { orch, presented, learning } = learnSetup([{ kind: 'error', reason: 'noKey' }, { kind: 'error', reason: 'noKey' }], { spotify: s, match: vi.fn(() => play) })
+    await orch.handleTranscript('아이유 좋은 날 틀어줘')
+    await orch.handleTranscript('아이유 좋은 날 틀어줘')
+    expect(presented.some((p) => p.kind === 'bubble' && p.text.includes('Spotify'))).toBe(false)
+    expect(presented.at(-1)).toEqual(bubble('아직 모르는 명령이에요: 아이유 좋은 날 틀어줘'))
+    const results = learning.record.mock.calls.map((c) => (c[0] as { result: string }).result)
+    expect(results).not.toContain('miss')
+  })
+
+  test('a client id but not connected: the not-connected line, no AI', async () => {
+    const { s } = service('cid')
+    const { orch, interpret, presented } = aiSetup([], { spotify: s, match: vi.fn(() => play) })
+    await orch.handleTranscript('아이유 좋은 날 틀어줘')
+    expect(interpret).not.toHaveBeenCalled()
+    expect(presented).toEqual([bubble("Spotify를 연결하면 곡을 골라 틀 수 있어요. 트레이 'Spotify 연결'")])
   })
 })

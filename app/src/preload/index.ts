@@ -27,7 +27,15 @@ const haru = {
   menu: (): void => ipcRenderer.send('haru:menu'),
   panels: (open: boolean): void => ipcRenderer.send('haru:panels', open),
   action: (id: ActionId): void => ipcRenderer.send('haru:action', id),
-  setInteractive: (on: boolean): void => ipcRenderer.send('haru:interactive', on)
+  setInteractive: (on: boolean): void => ipcRenderer.send('haru:interactive', on),
+  /** The integration key window (keys.html). Key values only go in, never come back. */
+  keys: {
+    list: (): Promise<{ name: string; label: string; hasKey: boolean }[]> => ipcRenderer.invoke('haru:keys:list'),
+    set: (name: string, key: string): Promise<{ ok: true } | { ok: false; error: string }> =>
+      ipcRenderer.invoke('haru:keys:set', { name, key }),
+    remove: (name: string): Promise<{ ok: true } | { ok: false; error: string }> =>
+      ipcRenderer.invoke('haru:keys:remove', { name })
+  }
 }
 
 contextBridge.exposeInMainWorld('haru', haru)

@@ -42,6 +42,13 @@ import { polishDictation } from './ai/polish'
 import { cleanForTyping, typeResultPresentation, type TypeResult } from './tools/typing'
 import { BUSY_TEXT, OneAtATime } from './tools/appControlLock'
 import type { PressIntent } from './tools/uiControl'
+import type { CachedTools, IntegrationSpec } from './integrations/config'
+import type { IntegrationManager } from './integrations/manager'
+import { exposeIntegration, integrationsFor } from './integrations/toolExpose'
+import { judgeTool } from './integrations/toolPolicy'
+import { summarizeResult } from './integrations/present'
+import { askOrRun } from './safety/policy'
+import { NOT_CONNECTED as SPOTIFY_NOT_CONNECTED, type SpotifyService } from './spotify/service'
 
 export type HaruState = 'idle' | 'listening' | 'working'
 export type AliasKind = 'app' | 'project'
@@ -121,6 +128,14 @@ export type Deps = {
   typeText?: (text: string) => Promise<TypeResult>
   /** Presses a named button or toggle with UI Automation (stage 3.5-7). */
   pressControl?: (i: PressIntent) => Promise<ToolOutcome>
+  /**
+   * Spotify's Web API (stage 3.5-8); absent = never connected. play and set answer "not connected"
+   * themselves; a set that fails (no Premium, no device) leaves the press to pressControl.
+   * Not `configured()` (no client id): the play rule is as if it did not exist (final review I1).
+   */
+  spotify?: Pick<SpotifyService, 'connected' | 'configured' | 'play' | 'nowPlaying' | 'set'>
+  /** Whether a Start-menu shortcut has exactly this name: "넷플릭스 틀어줘" starts that app, no search. */
+  appNamed?: (name: string) => Promise<boolean>
   /** Opens a KakaoTalk or Discord room and types the message, never sending (stage 3.5-7). */
   chatMessage?: (i: ChatIntent) => Promise<Presentation>
   /** Starts the long dictation listen (VoiceClient.dictate); false when voice is busy or not ready. */
@@ -148,6 +163,12 @@ export type Deps = {
   claudeNotifyOn?: () => boolean
   /** The background agent (stage 3.5-5); without it those sentences say they can't. */
   agent?: AgentTools
+  /** MCP integrations (stage 3.5-8); without it an integration call is like an unknown sentence. */
+  integrations?: Pick<IntegrationManager, 'available' | 'call' | 'markSchemaRejected'>
+  /** Safe mode (config.safeMode): a changing integration call asks first. On when not given. */
+  safeMode?: () => boolean
+  /** actions.jsonl for integration calls that are not reads: the argument names, never values. */
+  logAction?: (e: McpAction) => void
   present: (p: Presentation) => void
   setState: (s: HaruState) => void
   now?: () => number
@@ -155,7 +176,17 @@ export type Deps = {
   schedule?: (fn: () => void, ms: number) => void
 }
 
+/** One line of actions.jsonl for an integration call that is not a read (design 3.4). */
+export type McpAction = { op: 'mcp'; integration: string; tool: string; keys: string[]; result: 'ok' | 'fail' }
+type IntegrationCall = Extract<ExecIntent, { kind: 'integrationCall' }>
+
 const bubble = (text: string): Presentation => ({ kind: 'bubble', text })
+/** How `run` was asked: see its comment. */
+type RunHow = { said?: string; step?: true; noAi?: true }
+/** A macro or routine step that would ask first is not run. */
+const STEP_SKIPPED = '확인이 필요해서 건너뛰었어요 — 따로 말해 주세요'
+/** The values shown on an integration call's confirm card are cut here. */
+const INTEGRATION_ARGS_SHOWN = 300
 const NO_KEY = 'AI 키가 없어서 이 말은 못 알아들어요 (ANTHROPIC_API_KEY)'
 /** A deferred notice shows this long after the card it waited for was answered. */
 export const FLUSH_DELAY_MS = 5_000
@@ -288,6 +319,8 @@ const said = (text: string): string =>
 const NO_DESKTOP = '창을 다룰 수 없어요'
 const NO_TYPING = '글을 넣을 수 없어요'
 const NO_PRESSING = '버튼을 누를 수 없어요'
+/** "이 노래 뭐야" with no song known from Spotify: a miss, so a screen question may answer it. */
+const SONG_UNKNOWN = '지금 나오는 곡을 모르겠어요'
 const NO_CHAT = '대화방에 글을 넣을 수 없어요'
 /** Another app-control flow is running (final review, ruling 13). */
 const appBusy = (): ToolOutcome => ({ present: bubble(BUSY_TEXT) })
@@ -340,7 +373,11 @@ const NO_PROJECT = new Set<string>([
   'stopWatch',
   'delegate',
   'agentStatus',
-  'agentCancel'
+  'agentCancel',
+  'integrationCall',
+  'spotifyPlay',
+  'spotifyNow',
+  'spotifySet'
 ])
 /** Google commands carry a title and a date: no one-slot phrase template fits them, and the
  * history keeps no sentence for them. */
@@ -383,7 +420,12 @@ const NOT_LEARNED = new Set<string>([
   // the names are of a screen: only the kind is kept
   'pressControl',
   // the person and the message are the user's own: only the kind is kept
-  'chatMessage'
+  'chatMessage',
+  // the values may be a note or a message, the sentence says what is in the user's service:
+  // only the kind and the integration are kept, and it is never learned (design 3.6)
+  'integrationCall',
+  // an op and on/off: no one-slot template holds them
+  'spotifySet'
 ])
 
 /** A miss of these says what was looked for: other commands as candidates would only hide it. */
@@ -401,8 +443,8 @@ function spanText(ms: number): string {
 }
 
 /** "포트 끄기, 일정 저장" when some steps ask first (they cannot run unattended), else null. */
-function confirmSteps(intents: ExecIntent[]): string | null {
-  const asks = intents.filter(isConfirmStep)
+function confirmSteps(intents: ExecIntent[], readsOnly: (i: IntegrationCall) => boolean): string | null {
+  const asks = intents.filter((i) => isConfirmStep(i, readsOnly))
   return asks.length ? [...new Set(asks.map(confirmStepLabel))].join(', ') : null
 }
 
@@ -411,6 +453,16 @@ const fixedReminder = (intents: ExecIntent[]): boolean =>
   intents.some((i) => i.kind === 'setReminder' && i.inMs === undefined)
 
 const isMiss = (o: ToolOutcome): boolean => 'present' in o && o.miss === true
+
+/** "스포티파이에서 셔플 켜": Spotify's shuffle or repeat turned on or off, which its API can do; else null. */
+function spotifyToggle(i: PressIntent): 'shuffle' | 'repeat' | null {
+  const k = (s: string): string => s.replace(/\s+/g, '').toLowerCase()
+  if (i.action === 'press' || !i.app || !['스포티파이', 'spotify'].includes(k(i.app))) return null
+  const c = k(i.control)
+  if (c === '셔플' || c === 'shuffle') return 'shuffle'
+  if (c === '반복' || c === '반복재생' || c === 'repeat') return 'repeat'
+  return null
+}
 const resultOf = (o: ToolOutcome): HistoryResult =>
   'confirm' in o ? 'asked' : o.miss ? 'miss' : 'ok'
 /** The value a command acted on, for the history (port, app name or spoken project). */
@@ -587,7 +639,7 @@ export class Orchestrator {
       return
     }
     const source = opts.source ?? 'hotkey'
-    const intent = this.deps.match(text)
+    const intent = this.matchRule(text)
     // whatever is said next ends a screen follow-up; a screen question sets it again
     const lastScreen = this.lastScreen
     this.lastScreen = null
@@ -631,7 +683,7 @@ export class Orchestrator {
     // rules read nothing else: a macro named "서버" must not take over "서버 켜줘".
     const macro = this.deps.macros ? this.safely(() => this.deps.macros!.find(text)) : null
     if (macro && namesOnly(intent, macro)) {
-      return this.guarded(() => this.runMacro(macro, opts.source ?? 'hotkey'))
+      return this.guarded(() => this.runMacro(macro, opts.source ?? 'hotkey', opts.ai !== false))
     }
     // "그럼 이건?" soon after a screen answer: another screen question (never a learned phrase's sentence)
     if (intent === null && opts.ai !== false && this.screenFollowUp(text, lastScreen)) {
@@ -708,6 +760,19 @@ export class Orchestrator {
       if (allowAsk && !plainMiss && (await this.offerCandidates(u))) return
       this.showUnknown(u, miss)
     }, u)
+  }
+
+  /**
+   * The rules' reading. Spotify never set up (no client id): a play sentence is read as if the
+   * Spotify rule did not exist. No later rule reads a 틀어/들려/재생해 sentence (they were null on
+   * main), so that is null: the learned phrases and the AI get it as before, and no "Spotify를
+   * 연결하면…" line comes up for someone who never wanted Spotify.
+   */
+  private matchRule(text: string): Intent | null {
+    const intent = this.deps.match(text)
+    const sp = this.deps.spotify
+    if (intent?.kind === 'spotifyPlay' && sp && !this.safely(() => sp.configured())) return null
+    return intent
   }
 
   /**
@@ -799,15 +864,16 @@ export class Orchestrator {
    * first app/project miss they gave (or null), for the AI or the miss message.
    */
   /**
-   * `heard`: the wake word was heard or the hotkey pressed. Without it a learned closeApp phrase
-   * does not run, the same rule transcriptRoute keeps for "○○ 꺼줘" (a video's speech).
+   * `heard`: the wake word was heard or the hotkey pressed. Without it a learned phrase of the kinds
+   * transcriptRoute never runs without the wake word (closeApp's "○○ 꺼줘", Spotify's "○○ 틀어줘")
+   * does not run either: it may be a video's speech.
    */
   private async viaLearned(u: Utterance, heard: boolean): Promise<true | ToolOutcome | null> {
     const l = this.deps.learning
     if (!l) return null
     let firstMiss: ToolOutcome | null = null
     for (const m of this.safely(() => l.match(u.text)) ?? []) {
-      if (!heard && m.intent.kind === 'closeApp') continue
+      if (!heard && NEVER_WITHOUT_WAKE.has(m.intent.kind)) continue
       const o = await this.run(m.intent)
       if (isMiss(o)) {
         firstMiss ??= o
@@ -922,11 +988,27 @@ export class Orchestrator {
     model?: string,
     force?: 'delegate'
   ): Promise<AiResult> {
-    const at = { ...ctx, now: this.now() }
+    const at: AiContext = { ...ctx, now: this.now() }
+    // Stage 3.5-8: the tools of the integrations this sentence names (at most two) ride along
+    const m = this.deps.integrations
+    const available = m ? (this.safely(() => m.available()) ?? []) : []
+    if (available.length > 0) {
+      const exposed = available.map((a) => exposeIntegration(a.spec, a.tools).exposed)
+      const picked = integrationsFor(text, exposed, available.map((a) => a.spec))
+      if (picked.length > 0) at.integrations = picked
+    }
     const opts = { ...(model ? { model } : {}), ...(force ? { force } : {}) }
     const r = Object.keys(opts).length > 0 ? await ai.interpreter.interpret(text, at, opts) : await ai.interpreter.interpret(text, at)
     if (r.usage) (u.ai ??= []).push({ model: r.usage.model, ms: r.usage.ms, usd: r.usage.usd })
     if (model) console.log('[haru] escalated to', model, r.kind)
+    // The API refused these integrations' tool schemas: they rest until restarted from the tray
+    // (two on the request: which one was refused is not known, both rest saying so)
+    const rejected = r.rejectedIntegrations ?? []
+    if (m) for (const name of rejected) this.safely(() => m.markSchemaRejected(name, rejected.length > 1))
+    // A call of an integration or tool not available now is like a sentence nobody understood
+    if (r.kind === 'intent' && r.intent.kind === 'integrationCall' && !this.integrationTool(r.intent)) {
+      return { kind: 'unknown' }
+    }
     return r
   }
 
@@ -978,7 +1060,7 @@ export class Orchestrator {
     const learn = (): string | null =>
       mayLearn ? this.learnPhrase(text, intent, spokenName) : null
     if (intent.kind !== 'launchApp' && intent.kind !== 'openProject') {
-      let o = await this.run(intent) // ports and servers: same cards as by rule
+      let o = await this.run(intent, { said: text }) // ports and servers: same cards as by rule
       this.log(u, 'ai', resultOf(o), intent)
       if ('confirm' in o) {
         this.show(o)
@@ -987,7 +1069,7 @@ export class Orchestrator {
       }
       const key = this.didWork(intent, o) ? learn() : null
       if (key) o = withNote(o, this.learnedNote(text))
-      this.show(o)
+      this.showLate(o)
       return this.justLearned(key, o)
     }
     const kind: AliasKind = intent.kind === 'launchApp' ? 'app' : 'project'
@@ -1142,7 +1224,7 @@ export class Orchestrator {
     if (typeof intents === 'string') {
       return this.notify(bubble(`'${intents}'${eul(intents)} 알아듣지 못해서 묶음을 만들지 않았어요`))
     }
-    const asks = confirmSteps(intents)
+    const asks = confirmSteps(intents, (i) => this.integrationReads(i))
     if (asks) return this.notify(bubble(`확인이 필요한 명령(${asks})은 묶을 수 없어요`))
     if (fixedReminder(intents)) return this.notify(bubble('시각을 정한 알림은 묶을 수 없어요'))
     const prompt: Presentation = {
@@ -1162,9 +1244,9 @@ export class Orchestrator {
   }
 
   /** Runs every step in order; one that misses or asks first does not stop the rest. */
-  private async runMacro(macro: Macro, source: SpeechSource): Promise<void> {
+  private async runMacro(macro: Macro, source: SpeechSource, allowAi: boolean): Promise<void> {
     this.pending = null
-    const rows = await this.runSteps(macro.steps)
+    const rows = await this.runSteps(macro.steps, allowAi)
     const l = this.deps.learning
     if (l) this.safely(() => l.record({ text: macro.name, source, by: 'rule', kind: 'macro', result: 'ok' }))
     this.notify({ kind: 'card', title: `'${macro.name}' 실행했어요`, rows })
@@ -1189,7 +1271,7 @@ export class Orchestrator {
       this.safely(() => l.record({ text: name, source: u.source, by: 'ai', kind, result: 'ok', ai: u.ai }))
     }
     for (const step of steps) {
-      const read = this.deps.match(step)
+      const read = this.matchRule(step)
       let intent: ExecIntent | null = read && isExec(read) ? read : null
       // "물 마시라고 알려줘" in a routine: a reminder at the routine's own time
       const notice = !intent && kind === 'defineRoutine' ? parseNotice(step) : null
@@ -1210,13 +1292,20 @@ export class Orchestrator {
   }
 
   /** Runs every step in order; one that misses or asks first does not stop the rest. */
-  private async runSteps(steps: ExecIntent[]): Promise<CardRow[]> {
+  /** `allowAi`: false for a macro heard without the wake word (no AI call at all). */
+  private async runSteps(steps: ExecIntent[], allowAi = true): Promise<CardRow[]> {
     const rows: CardRow[] = []
     for (const [n, step] of steps.entries()) {
       let result: string
       try {
-        const o = await this.run(step)
-        result = 'confirm' in o ? '확인이 필요해서 건너뛰었어요 — 따로 말해 주세요' : presentationText(o.present)
+        const o = await this.run(step, allowAi ? { step: true } : { step: true, noAi: true })
+        result =
+          'confirm' in o
+            ? STEP_SKIPPED
+            : // an integration's answer is in the card's rows; its title is only the label
+              step.kind === 'integrationCall' && o.present.kind === 'card'
+              ? o.present.rows.map((r) => r.value).join(' ')
+              : presentationText(o.present)
       } catch (e) {
         result = `문제가 생겼어요: ${e instanceof Error ? e.message : String(e)}`
       }
@@ -1239,7 +1328,7 @@ export class Orchestrator {
     if (typeof intents === 'string') {
       return this.notify(bubble(`'${intents}'${eul(intents)} 알아듣지 못해서 루틴을 만들지 않았어요`))
     }
-    const asks = confirmSteps(intents)
+    const asks = confirmSteps(intents, (i) => this.integrationReads(i))
     if (asks) return this.notify(bubble(`확인이 필요한 명령(${asks})은 루틴에 넣을 수 없어요`))
     if (fixedReminder(intents)) return this.notify(bubble('시각을 정한 알림은 루틴에 넣을 수 없어요'))
     const prompt: Presentation = {
@@ -1578,7 +1667,8 @@ export class Orchestrator {
   }
 
   /** History fields for a command: its value and the project it ran on. */
-  private detail(intent: ExecIntent): Pick<HistoryEntry, 'value' | 'project'> {
+  private detail(intent: ExecIntent): Pick<HistoryEntry, 'value' | 'project' | 'integration'> {
+    if (intent.kind === 'integrationCall') return { integration: intent.integration }
     const value = valueOf(intent)
     const project = NO_PROJECT.has(intent.kind) ? null : this.lastRunProject
     return { ...(value !== undefined ? { value } : {}), ...(project ? { project } : {}) }
@@ -1845,7 +1935,7 @@ export class Orchestrator {
     if (key && pending.learnText) o = withNote(o, this.learnedNote(pending.learnText))
     // A picked candidate that needs confirming: its card can forget what the pick taught.
     if (byChoice && 'confirm' in o) return this.showConfirmWithForget(o.confirm, byChoice)
-    this.show(o)
+    this.showLate(o)
     this.justLearned(key ?? byChoice, o)
   }
 
@@ -1890,7 +1980,13 @@ export class Orchestrator {
   }
 
   /** Runs the intent and returns what to show; nothing is shown yet. */
-  private async run(intent: ExecIntent): Promise<ToolOutcome> {
+  /**
+   * `how.said`: the sentence the user said just now; an integration's answer is fitted to it.
+   * `how.step`: a macro or routine step, run unattended (stage 3.5-8): an integration call that
+   * is no longer a read is skipped, its waiting bubble never replaces a card, and with `noAi`
+   * (a macro heard without the wake word) its result is shown without the AI summary.
+   */
+  private async run(intent: ExecIntent, how: RunHow = {}): Promise<ToolOutcome> {
     const d = this.deps
     this.lastRunProject = null
     switch (intent.kind) {
@@ -1977,14 +2073,50 @@ export class Orchestrator {
         }, appBusy)
       }
       case 'pressControl': {
-        const pressControl = d.pressControl
-        if (!pressControl) return { present: bubble(NO_PRESSING) }
-        // a card's yes or choice presses later: it takes the lock then
-        return this.appControl.tryRun(
-          async () => this.appControl.guardOutcome(await pressControl(intent), appBusy),
-          appBusy
-        )
+        // Spotify's shuffle or repeat: the API when connected (no window flashes); without Premium
+        // or a device it misses and the button is pressed as before (stage 3.5-8)
+        const op = spotifyToggle(intent)
+        if (op && d.spotify?.connected()) {
+          const o = await d.spotify.set(op, intent.action === 'on')
+          if (!isMiss(o)) return o
+        }
+        return this.press(intent)
       }
+      case 'spotifyPlay': {
+        const sp = d.spotify
+        if (!sp) return { present: bubble(SPOTIFY_NOT_CONNECTED) }
+        // never set up: play() says so (a miss) without the Start-menu walk below
+        if (!this.safely(() => sp.configured())) return sp.play(intent.query, intent.want)
+        // "넷플릭스 틀어줘" with that app installed: the app, no search
+        if (d.appNamed && (await d.appNamed(intent.query))) return d.launchApp(intent.query)
+        return sp.play(intent.query, intent.want)
+      }
+      case 'spotifyNow': {
+        const o = d.spotify ? await d.spotify.nowPlaying() : null
+        // not connected or nothing playing: the next stage answers (a screen question on a video)
+        if (!o) return { present: bubble(SONG_UNKNOWN), miss: true }
+        if ('present' in o && o.present.kind === 'card' && !how.step) {
+          const [song, artist] = o.present.rows
+          const copyText = artist ? `${artist.value} - ${song?.value ?? ''}` : (song?.value ?? '')
+          this.lastAnswer = { copyText, urls: [], shown: o.present }
+        }
+        return o
+      }
+      case 'spotifySet': {
+        const o = d.spotify ? await d.spotify.set(intent.op, intent.on) : null
+        if (o && !isMiss(o)) return o
+        // a routine step never presses a window's button (it may not be Spotify's moment)
+        if (how.step) return o ?? { present: bubble(SPOTIFY_NOT_CONNECTED) }
+        return this.press({
+          kind: 'pressControl',
+          app: 'Spotify',
+          control: intent.op === 'shuffle' ? '셔플' : '반복',
+          action: intent.on ? 'on' : 'off'
+        })
+      }
+      case 'integrationCall':
+        // never under the app-control lock: other sentences are heard while a server answers
+        return this.integrationCall(intent, how)
       case 'dictate':
         if (!d.dictate || !d.typeText) return { present: bubble(NO_DICTATION) }
         return d.dictate() ? { present: bubble(DICTATING), ok: true } : { present: bubble('듣고 있어요') }
@@ -2031,6 +2163,107 @@ export class Orchestrator {
         }
       }
     }
+  }
+
+  /** A control pressed with UI Automation: one app-control flow at a time (final review, ruling 13). */
+  private press(intent: PressIntent): Promise<ToolOutcome> {
+    const pressControl = this.deps.pressControl
+    if (!pressControl) return Promise.resolve({ present: bubble(NO_PRESSING) })
+    // a card's yes or choice presses later: it takes the lock then
+    return this.appControl.tryRun(
+      async () => this.appControl.guardOutcome(await pressControl(intent), appBusy),
+      appBusy
+    )
+  }
+
+  /** The integration and its cached tool an AI call names; null when not available now. */
+  private integrationTool(i: IntegrationCall): { spec: IntegrationSpec; tool: CachedTools['tools'][number] } | null {
+    const m = this.deps.integrations
+    const entry = m ? this.safely(() => m.available())?.find((a) => a.spec.name === i.integration) : undefined
+    if (!entry || (entry.spec.tools && !entry.spec.tools.includes(i.tool))) return null
+    const tool = entry.tools.find((t) => t.name === i.tool)
+    return tool ? { spec: entry.spec, tool } : null
+  }
+
+  /** Whether a macro or routine may hold this integration call: only a read (design 3.6). */
+  private integrationReads(i: IntegrationCall): boolean {
+    const found = this.integrationTool(i)
+    return found !== null && judgeTool(found.tool, found.spec) === 'read'
+  }
+
+  /**
+   * An integration's tool (stage 3.5-8, design 3.4/3.5): blocked ones never run, reads run at
+   * once, the rest ask first (safe mode). The result goes to one AI call without tools for a
+   * short answer, never back to the interpreter, and is kept nowhere.
+   */
+  private async integrationCall(i: IntegrationCall, how: RunHow): Promise<ToolOutcome> {
+    const said = how.said
+    const m = this.deps.integrations
+    const found = this.integrationTool(i)
+    if (!m || !found) return { present: bubble(`${i.integration} 연동을 쓸 수 없어요`), miss: true }
+    const { spec, tool } = found
+    const verdict = judgeTool(tool, spec)
+    if (verdict === 'block') {
+      return { present: bubble(`보내기·결제는 하루가 하지 않아요. ${spec.label}에서 직접 해 주세요`) }
+    }
+    // A step was a read when it was saved; hints or readOnlyTools may have changed since. Nobody
+    // is there to answer a card, and with safe mode off askOrRun would change something unasked.
+    if (how.step && verdict !== 'read') return { present: bubble(STEP_SKIPPED) }
+    const exec = async (): Promise<ToolOutcome> => {
+      const waiting = bubble(`${spec.label} 연동을 켜는 중이에요`)
+      // unattended (a macro or routine step): a confirm card on screen must not be replaced
+      const onWaiting = (): void => (how.step ? this.notifyWhenFree(waiting) : this.notify(waiting))
+      const r = await m.call(spec.name, i.tool, i.args, onWaiting)
+      const log = this.deps.logAction
+      if (verdict !== 'read' && log) {
+        const entry: McpAction = {
+          op: 'mcp',
+          integration: spec.name,
+          tool: i.tool,
+          keys: Object.keys(i.args),
+          result: r.ok ? 'ok' : 'fail'
+        }
+        this.safely(() => log(entry))
+      }
+      if (!r.ok) return { present: bubble(r.message) }
+      // no AI for a macro heard without the wake word: the result's beginning as it is
+      const ask = how.noAi ? null : (this.deps.askText ?? null)
+      const answer = plainText(await summarizeResult(ask, said ?? stepLabel(i), spec.label, r.text))
+      const card: Presentation = {
+        kind: 'card',
+        title: spec.label,
+        rows: answer
+          .split('\n')
+          .map((l) => l.trim())
+          .filter((l) => l !== '')
+          .map((value) => ({ label: '', value })),
+        actions: [{ id: 'copy', label: '복사' }],
+        holdMs: ANSWER_HOLD_MS,
+        dismiss: true
+      }
+      if (!how.step) this.lastAnswer = { copyText: answer, urls: [], shown: card }
+      return { present: card, ok: true }
+    }
+    if (verdict === 'read') return exec()
+    const prompt: Presentation = {
+      kind: 'card',
+      title: `${spec.label}: ${i.tool}을(를) 실행할까요?`,
+      rows: [{ label: '값', value: [...JSON.stringify(i.args)].slice(0, INTEGRATION_ARGS_SHOWN).join('') }],
+      actions: [
+        { id: 'yes', label: '실행' },
+        { id: 'no', label: '취소' }
+      ]
+    }
+    return askOrRun(verdict === 'askDelete' ? 'delete' : 'integrationChange', this.deps.safeMode?.() ?? true, prompt, exec)
+  }
+
+  /**
+   * A result that took a while (an integration call may take 40 seconds): when a card came up
+   * meanwhile and waits for an answer, the result waits for it instead of cancelling it.
+   */
+  private showLate(o: ToolOutcome): void {
+    if ('present' in o && !this.isFree()) return this.notifyWhenFree(o.present)
+    this.show(o)
   }
 
   private show(o: ToolOutcome): void {

@@ -121,6 +121,14 @@ export type Intent =
   | { kind: 'chatMessage'; app: 'kakao' | 'discord'; to: string; message: string; indirect: boolean }
   /** "받아써줘" (stage 3.5-7): one long listen, polished and typed into the window listening started in. */
   | { kind: 'dictate' }
+  /** "노션에서 회의록 찾아줘" (stage 3.5-8): an MCP integration's tool, chosen by the AI. `tool`: the server's own name. */
+  | { kind: 'integrationCall'; integration: string; tool: string; args: Record<string, unknown> }
+  /** "아이유 좋은 날 틀어줘" (stage 3.5-8): a Spotify search played; want: a song, an artist's songs or a playlist. */
+  | { kind: 'spotifyPlay'; query: string; want: 'any' | 'playlist' | 'artist' }
+  /** "지금 나오는 노래 뭐야": the song Spotify plays; nothing known → the next stage (a screen question). */
+  | { kind: 'spotifyNow' }
+  /** Spotify's shuffle or repeat through the API (the AI's; the rules say pressControl, switched when connected). */
+  | { kind: 'spotifySet'; op: 'shuffle' | 'repeat'; on: boolean }
 export type ChatIntent = Extract<Intent, { kind: 'chatMessage' }>
 export type CardRow = { label: string; value: string }
 /**

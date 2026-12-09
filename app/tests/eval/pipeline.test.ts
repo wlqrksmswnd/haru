@@ -1,5 +1,7 @@
 import { describe, expect, test } from 'vitest'
 import { CASES } from '../../eval/cases'
+import { TOOLS } from '../../eval/fixtures/fake-mcp.mjs'
+import { INTEGRATIONS } from '../../eval/fixture'
 import { describe as show, runCase } from '../../eval/harness'
 
 /**
@@ -46,6 +48,18 @@ describe('eval set without AI', () => {
       expect(r.correct).toBe(false)
     })
   }
+
+  test('the fixture integrations store the same tools as fake-mcp.mjs', () => {
+    for (const { tools } of INTEGRATIONS) {
+      expect(tools.map((t) => t.name)).toEqual(TOOLS.map((t: { name: string }) => t.name))
+      for (const t of tools) {
+        const fake = TOOLS.find((x: { name: string }) => x.name === t.name)
+        expect(t.description).toBe(fake.description)
+        expect(t.inputSchema).toEqual(fake.inputSchema)
+        expect(t.readOnlyHint).toBe(fake.annotations?.readOnlyHint)
+      }
+    }
+  })
 
   test('no duplicate sentences with the same options', () => {
     const keys = CASES.map(

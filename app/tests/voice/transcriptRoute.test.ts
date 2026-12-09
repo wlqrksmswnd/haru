@@ -207,6 +207,12 @@ test('without a wake word, pressing a control is dropped (a video must not press
   expect(routeTranscript('하루야 저장 버튼 눌러줘', 'wake')).toMatchObject({ kind: 'handle', text: '저장 버튼 눌러줘' })
 })
 
+test('without a wake word, Spotify sentences are dropped (a video must not start music)', () => {
+  expect(routeTranscript('아이유 좋은 날 틀어줘', 'wake')).toEqual({ kind: 'ignore', reason: 'no wake word, not a command' })
+  expect(routeTranscript('지금 나오는 노래 뭐야', 'wake')).toEqual({ kind: 'ignore', reason: 'no wake word, not a command' })
+  expect(routeTranscript('하루야 아이유 좋은 날 틀어줘', 'wake')).toMatchObject({ kind: 'handle', text: '아이유 좋은 날 틀어줘' })
+})
+
 test('without a wake word, a chat message is dropped (a video must not open a chat room)', () => {
   expect(routeTranscript('디스코드로 민수한테 10분 늦는다고 보내줘', 'wake')).toEqual({ kind: 'ignore', reason: 'no wake word, not a command' })
   expect(routeTranscript('디스코드로 민수한테 10분 늦는다고 보내줘', 'followup', () => false, true)).toMatchObject({ kind: 'ignore' })
@@ -225,4 +231,13 @@ test('no wake word: every kind of the shared set is ignored', () => {
   for (const said of ['답장 좋아', '저장 버튼 눌러줘', '디스코드로 민수한테 늦는다고 보내줘', '받아써줘']) {
     expect(routeTranscript(said, 'wake')).toEqual({ kind: 'ignore', reason: 'no wake word, not a command' })
   }
+})
+
+// stage 3.5-8: a video saying "노트에 메모 만들어줘" must not write into the user's notes
+test('integration calls never run without the wake word', async () => {
+  const { NEVER_WITHOUT_WAKE } = await import('../../src/main/voice/transcriptRoute')
+  expect(NEVER_WITHOUT_WAKE.has('integrationCall')).toBe(true)
+  expect(routeTranscript('노트에 메모 만들어줘', 'wake')).toEqual({ kind: 'ignore', reason: 'no wake word, not a command' })
+  expect(routeTranscript('노트에 메모 만들어줘', 'followup', () => false, true)).toMatchObject({ kind: 'ignore' })
+  expect(routeTranscript('하루야 노트에 메모 만들어줘', 'wake')).toMatchObject({ kind: 'handle', ai: true })
 })

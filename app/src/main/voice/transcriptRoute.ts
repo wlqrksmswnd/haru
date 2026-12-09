@@ -48,7 +48,13 @@ export const NEVER_WITHOUT_WAKE: ReadonlySet<Intent['kind']> = new Set<Intent['k
   // a video saying "디스코드로 민수한테 …보내줘" must not open a chat room and type
   'chatMessage',
   // a video saying "받아써줘" would start a long listen that types into the window in front
-  'dictate'
+  'dictate',
+  // a video saying "노트에 메모 만들어줘" must not write into the user's services (stage 3.5-8)
+  'integrationCall',
+  // a video saying "아이유 좋은 날 틀어줘" must not start music, change the user's player or ask it
+  'spotifyPlay',
+  'spotifyNow',
+  'spotifySet'
 ])
 
 /**

@@ -25,6 +25,8 @@ export type HistoryEntry = {
   kind?: string
   value?: string | number
   project?: string
+  /** An integration call (stage 3.5-8): the integration's name only, never the tool's values. */
+  integration?: string
   result: HistoryResult
   /** The AI calls this sentence took (two when escalated to a bigger model). */
   ai?: AiSpend[]

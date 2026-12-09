@@ -244,9 +244,51 @@ test('volume and media keys (stage 3.5-2)', () => {
   // unchanged
   expect(matchIntent('테스트 멈춰')).toEqual({ kind: 'stopTests' })
   expect(matchIntent('스포티파이 틀어줘')).toBeNull() // the AI: launchApp (eval set)
-  expect(matchIntent('아이유 좋은 날 틀어줘')).toBeNull() // the Spotify plan's, the AI for now
+  expect(matchIntent('아이유 좋은 날 틀어줘')).toEqual({ kind: 'spotifyPlay', query: '아이유 좋은 날', want: 'any' })
   expect(matchIntent('볼륨 200으로')).toBeNull() // outside 0..100
   expect(matchIntent('서버 멈춰')).toEqual({ kind: 'stopServer' })
+})
+
+test('Spotify by rule (stage 3.5-8): after the media keys and sites, devices and apps left alone', () => {
+  expect(matchIntent('아이유 좋은 날 틀어줘.')).toEqual({ kind: 'spotifyPlay', query: '아이유 좋은 날', want: 'any' })
+  expect(matchIntent('스포티파이에서 뉴진스 플레이리스트 틀어줘')).toEqual({ kind: 'spotifyPlay', query: '뉴진스', want: 'playlist' })
+  expect(matchIntent('지금 나오는 노래 뭐야?')).toEqual({ kind: 'spotifyNow' })
+  // as before
+  expect(matchIntent('노래 틀어줘')).toEqual({ kind: 'media', op: 'playPause' })
+  expect(matchIntent('다음 곡 틀어줘')).toEqual({ kind: 'media', op: 'next' })
+  expect(matchIntent('이거 뭐야')).toEqual({ kind: 'askScreen', question: '이거 뭐야', where: false })
+  expect(matchIntent('스포티파이에서 셔플 켜')).toEqual({ kind: 'pressControl', app: '스포티파이', control: '셔플', action: 'on' })
+  for (const t of ['유튜브에서 아이유 틀어줘', '스포티파이 틀어줘', '에어컨 틀어줘', '티비 틀어줘', '영화 틀어줘', '유튜브 틀어줘', '넷플릭스 틀어줘']) {
+    expect(matchIntent(t), t).toBeNull()
+  }
+  // a question presses nothing
+  expect(matchIntent('스포티파이 셔플 켜?')?.kind).not.toBe('pressControl')
+  expect(matchIntent('아이유 좋은 날 틀어줘?')?.kind).not.toBe('spotifyPlay')
+  expect(matchIntent('이 노래 뭐야?')).toEqual({ kind: 'spotifyNow' })
+})
+
+// final review I3: 들려·재생해 only with a music word or Spotify; these were null on main
+test.each([
+  '오늘 날씨 들려줘',
+  '농담 하나 들려줘',
+  '이야기 하나 들려줘',
+  '재밌는 얘기 들려줘',
+  '회의 녹음 들려줘',
+  '녹음 파일 재생해줘',
+  '그 파일 재생해줘',
+  '웹툰 들려줘'
+])('%s → null as on main (not Spotify)', (said) => {
+  expect(matchIntent(said)).toBeNull()
+})
+
+test.each([
+  ['아이유 노래 들려줘', '아이유', 'artist'],
+  ['뉴진스 플레이리스트 재생해줘', '뉴진스', 'playlist'],
+  ['스포티파이에서 뉴진스 들려줘', '뉴진스', 'any'],
+  ['Spotify로 아이유 좋은 날 재생해줘', '아이유 좋은 날', 'any'],
+  ['아이유 좋은 날 틀어줘', '아이유 좋은 날', 'any']
+])('%s → spotifyPlay (a music word, Spotify or 틀어)', (said, query, want) => {
+  expect(matchIntent(said)).toEqual({ kind: 'spotifyPlay', query, want })
 })
 
 test('clipboard (stage 3.5-2)', () => {

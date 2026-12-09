@@ -11,8 +11,15 @@ import type { JsonStore, Memory } from '../store/jsonStore'
 export type Macro = { name: string; steps: ExecIntent[]; at: number }
 
 export const MAX_MACROS = 30
-/** Commands that ask first (a card in the middle of a macro would stall it): never in a macro. */
-export function isConfirmStep(i: ExecIntent): boolean {
+type IntegrationCall = Extract<ExecIntent, { kind: 'integrationCall' }>
+
+/**
+ * Commands that ask first (a card in the middle of a macro would stall it): never in a macro.
+ * `readsOnly`: whether an integration call is judged a read (stage 3.5-8); without it every
+ * integration call counts as asking.
+ */
+export function isConfirmStep(i: ExecIntent, readsOnly?: (i: IntegrationCall) => boolean): boolean {
+  if (i.kind === 'integrationCall') return !(readsOnly?.(i) ?? false)
   return (
     i.kind === 'killPort' ||
     i.kind === 'addEvent' ||
@@ -46,6 +53,7 @@ export function confirmStepLabel(i: ExecIntent): string {
   if (i.kind === 'pressControl') return '버튼 누르기'
   if (i.kind === 'chatMessage') return '메시지 입력'
   if (i.kind === 'dictate') return '받아쓰기'
+  if (i.kind === 'integrationCall') return stepLabel(i)
   return '일정 저장'
 }
 /** Words after the name that only say "do it": "집중 모드 켜줘", "집중 모드를 시작해". */
@@ -145,8 +153,16 @@ export function stepLabel(i: ExecIntent): string {
       return '받아쓰기'
     case 'chatMessage':
       return '메시지 입력'
+    case 'integrationCall':
+      return `${i.integration} ${i.tool}`
     case 'pressControl':
       return `${i.control} ${i.action === 'on' ? '켜기' : i.action === 'off' ? '끄기' : '누르기'}`
+    case 'spotifyPlay':
+      return `'${i.query}' 틀기`
+    case 'spotifyNow':
+      return '지금 나오는 곡 보기'
+    case 'spotifySet':
+      return `${i.op === 'shuffle' ? '셔플' : '반복'} ${i.on ? '켜기' : '끄기'}`
     case 'docker':
       return i.op === 'list' ? '컨테이너 보기' : `${i.name} 컨테이너 ${i.op === 'start' ? '켜기' : '끄기'}`
     case 'media':

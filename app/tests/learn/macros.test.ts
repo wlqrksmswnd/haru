@@ -108,3 +108,11 @@ test('isConfirmStep: a chat message cannot be a macro step', () => {
   expect(isConfirmStep(i)).toBe(true)
   expect(confirmStepLabel(i)).toBe('메시지 입력')
 })
+
+test('isConfirmStep: an integration call is a step only when judged a read', () => {
+  const i = { kind: 'integrationCall' as const, integration: 'notes', tool: 'create_note', args: {} }
+  expect(isConfirmStep(i)).toBe(true)
+  expect(isConfirmStep(i, () => false)).toBe(true)
+  expect(isConfirmStep(i, () => true)).toBe(false)
+  expect(confirmStepLabel(i)).toBe('notes create_note')
+})

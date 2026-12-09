@@ -7,6 +7,10 @@ import {
   systemPrompt
 } from '../../src/main/ai/claudeInterpreter'
 import type { AiContext } from '../../src/main/ai/types'
+import { SONNET } from '../../src/main/ai/models'
+import { bundleTools, type Bundle } from '../../src/main/ai/toolBundles'
+import { exposeIntegration } from '../../src/main/integrations/toolExpose'
+import type { IntegrationSpec } from '../../src/main/integrations/config'
 
 const ctx: AiContext = { apps: ['Discord', 'Google Chrome'], projects: ['Haru', 'playlist-maker'] }
 
@@ -694,5 +698,99 @@ describe('delegate (stage 3.5-5)', () => {
     expect(parseResponse(msg([toolUse('delegate', {})]), ctx, 'x')).toEqual({ kind: 'unknown' })
     const long = parseResponse(msg([toolUse('delegate', { task: 'x'.repeat(900), folders: Array(9).fill('a') })]), ctx, 'x')
     expect(long.kind === 'intent' && long.intent.kind === 'delegate' && [long.intent.task.length, long.intent.folders.length]).toEqual([500, 5])
+  })
+})
+
+describe('integration tools (stage 3.5-8)', () => {
+  const ALL_BUNDLES: Bundle[] = ['window', 'media', 'web', 'docker', 'file', 'watch', 'gcal', 'screen', 'ui']
+  const spec = (name: string, label: string): IntegrationSpec =>
+    ({ name, label, words: [label], readOnlyTools: [], enabled: true, kind: 'stdio', command: 'node', args: [], env: {} }) as IntegrationSpec
+  const searchTool = {
+    name: 'search',
+    description: '페이지 찾기',
+    inputSchema: { type: 'object', properties: { query: { type: 'string' } }, required: ['query'] }
+  }
+  const notion = exposeIntegration(spec('notion', '노션'), [searchTool]).exposed
+  const linear = exposeIntegration(spec('linear', '리니어'), [searchTool]).exposed
+  const withInt: AiContext = { ...ctx, integrations: [notion] }
+  const isX = (t: { name?: string }) => typeof t.name === 'string' && t.name.startsWith('x_')
+
+  it('integration tools sit after the bundle tools and before web search', () => {
+    for (const model of [undefined, SONNET]) {
+      const tools = buildTools({ ...ctx, integrations: [notion, linear] }, model, ALL_BUNDLES) as { name: string }[]
+      const names = tools.map((t) => t.name)
+      const firstX = names.indexOf('x_notion_search')
+      expect(names.slice(firstX)).toEqual(['x_notion_search', 'x_linear_search', 'web_search'])
+      const bundleNames = bundleTools(ALL_BUNDLES).map((t) => t.name)
+      expect(names.slice(firstX - bundleNames.length, firstX)).toEqual(bundleNames)
+    }
+  })
+
+  it('without integrations the tools are exactly what they were (cached prefix kept)', () => {
+    for (const model of [undefined, SONNET]) {
+      const plain = JSON.stringify(buildTools(ctx, model, ALL_BUNDLES))
+      expect(JSON.stringify(buildTools({ ...ctx, integrations: [] }, model, ALL_BUNDLES))).toBe(plain)
+      const carried = buildTools({ ...ctx, integrations: [notion, linear] }, model, ALL_BUNDLES)
+      expect(JSON.stringify(carried.filter((t) => !isX(t)))).toBe(plain)
+    }
+  })
+
+  it('the system prompt tells when to use integration tools', () => {
+    expect(systemPrompt().split('\n')).toContain(
+      '14) [이름]으로 시작하는 연동 도구는 사용자가 그 서비스를 말했을 때만 쓴다. 같은 일을 하는 연동 도구가 있으면 웹 검색보다 먼저 쓴다.'
+    )
+  })
+
+  it('tool_use x_notion_search → integrationCall with the original tool name', () => {
+    expect(parseResponse(msg([toolUse('x_notion_search', { query: '회의록' })]), withInt, 'x')).toEqual({
+      kind: 'intent',
+      intent: { kind: 'integrationCall', integration: 'notion', tool: 'search', args: { query: '회의록' } }
+    })
+  })
+
+  it('an x_ name not offered, or input that is not an object, → unknown', () => {
+    expect(parseResponse(msg([toolUse('x_linear_search', { query: 'a' })]), withInt, 'x')).toEqual({ kind: 'unknown' })
+    expect(parseResponse(msg([toolUse('x_notion_search', { query: 'a' })]), ctx, 'x')).toEqual({ kind: 'unknown' })
+    const arr = { type: 'tool_use', id: 't', name: 'x_notion_search', input: ['a'] }
+    expect(parseResponse(msg([arr]), withInt, 'x')).toEqual({ kind: 'unknown' })
+  })
+
+  const bad = () => new Anthropic.BadRequestError(400, {}, 'tools.30.input_schema: bad', new Headers())
+
+  it('a 400 with integration tools → sent again without them, rejectedIntegrations on success', async () => {
+    const { client, calls } = fakeClient(bad(), msg([text('답이에요.')]))
+    const r = await createClaudeInterpreter(() => client).interpret('노션 찾아줘', withInt)
+    expect(r).toMatchObject({ kind: 'answer', rejectedIntegrations: ['notion'] })
+    expect(calls).toHaveLength(2)
+    expect((calls[0].body.tools as { name?: string }[]).some(isX)).toBe(true)
+    expect((calls[1].body.tools as { name?: string }[]).some(isX)).toBe(false)
+  })
+
+  it('names both integrations when two were carried', async () => {
+    const { client } = fakeClient(bad(), msg([text('답이에요.')]))
+    const r = await createClaudeInterpreter(() => client).interpret('노션 리니어', { ...ctx, integrations: [notion, linear] })
+    expect(r.rejectedIntegrations).toEqual(['notion', 'linear'])
+  })
+
+  it('a second 400 → the error, no rejectedIntegrations', async () => {
+    const { client, calls } = fakeClient(bad(), bad())
+    const r = await createClaudeInterpreter(() => client).interpret('노션 찾아줘', withInt)
+    expect(r).toMatchObject({ kind: 'error', reason: 'failed' })
+    expect(r.rejectedIntegrations).toBeUndefined()
+    expect(calls).toHaveLength(2)
+  })
+
+  it('a 400 without integration tools is not retried', async () => {
+    const { client, calls } = fakeClient(bad())
+    const r = await createClaudeInterpreter(() => client).interpret('x', ctx)
+    expect(r).toMatchObject({ kind: 'error', reason: 'failed' })
+    expect(calls).toHaveLength(1)
+  })
+
+  it('other errors with integration tools are not retried', async () => {
+    const { client, calls } = fakeClient(new Error('network down'))
+    const r = await createClaudeInterpreter(() => client).interpret('노션', withInt)
+    expect(r).toMatchObject({ kind: 'error', reason: 'failed' })
+    expect(calls).toHaveLength(1)
   })
 })

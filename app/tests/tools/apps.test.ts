@@ -3,7 +3,7 @@ import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { fakeExec } from '../helpers'
-import { APP_ALIASES, findShortcut, launchAppTool, listShortcutNames } from '../../src/main/tools/apps'
+import { APP_ALIASES, findShortcut, hasShortcutNamed, launchAppTool, listShortcutNames } from '../../src/main/tools/apps'
 
 let tmp: string
 beforeEach(async () => {
@@ -171,4 +171,14 @@ test('"VS 코드" finds VS Code (aliases ignore spaces and case)', async () => {
   await writeFile(path.join(tmp, 'Visual Studio Code.lnk'), '')
   for (const said of ['VS 코드', 'vs코드', '브이에스 코드'])
     expect(await findShortcut(said, [tmp])).toBe(path.join(tmp, 'Visual Studio Code.lnk'))
+})
+
+test('hasShortcutNamed: the whole name or its alias only, never a part (stage 3.5-8)', async () => {
+  await writeFile(path.join(tmp, '넷플릭스.lnk'), '')
+  await writeFile(path.join(tmp, 'Discord.lnk'), '')
+  await writeFile(path.join(tmp, 'Microsoft Word 2016.lnk'), '')
+  expect(await hasShortcutNamed('넷플릭스', [tmp])).toBe(true)
+  expect(await hasShortcutNamed('디코', [tmp])).toBe(true)
+  expect(await hasShortcutNamed('word', [tmp])).toBe(false)
+  expect(await hasShortcutNamed('아이유 좋은 날', [tmp])).toBe(false)
 })

@@ -6,6 +6,7 @@ import type { RuleEntry } from '../learn/rules'
 import type { Macro } from '../learn/macros'
 import type { TimerEntry } from '../routine/timers'
 import type { Routine } from '../routine/routines'
+import type { CachedTools } from '../integrations/config'
 
 export type Config = {
   /** Listen (talk to Haru). */
@@ -23,6 +24,10 @@ export type Config = {
   wakeThreshold: number
   /** Ask before new risky actions (stage 3.5 safety). Blocked commands stay blocked either way. */
   safeMode: boolean
+  /** MCP integrations as the user wrote them (stage 3.5-8); read with parseIntegrations. */
+  integrations: unknown[]
+  /** Public client id of the user's own Spotify app (not a secret). */
+  spotifyClientId: string
 }
 
 export const DEFAULT_CONFIG = (home: string): Config => ({
@@ -36,7 +41,9 @@ export const DEFAULT_CONFIG = (home: string): Config => ({
   shortcutDirs: defaultShortcutDirs(),
   wakeWordEnabled: true,
   wakeThreshold: 0.5,
-  safeMode: true
+  safeMode: true,
+  integrations: [],
+  spotifyClientId: ''
 })
 
 /**
@@ -102,6 +109,8 @@ export type Memory = {
   timers: TimerEntry[]
   /** Routines: commands on chosen days at a time (stage 3.5-4). */
   routines: Routine[]
+  /** Tool lists fetched from each integration server, so the AI request can carry them (stage 3.5-8). */
+  integrationTools: Record<string, CachedTools>
 }
 
 export const DEFAULT_MEMORY: Memory = {
@@ -118,7 +127,8 @@ export const DEFAULT_MEMORY: Memory = {
   google: null,
   games: { include: [], exclude: [] },
   timers: [],
-  routines: []
+  routines: [],
+  integrationTools: {}
 }
 
 export class JsonStore<T extends object> {

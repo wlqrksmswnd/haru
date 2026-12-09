@@ -14,6 +14,7 @@ import {
   Tray
 } from 'electron'
 import fs from 'node:fs'
+import os from 'node:os'
 import http from 'node:http'
 import type { AddressInfo } from 'node:net'
 import path from 'node:path'
@@ -71,7 +72,13 @@ import type { Look } from './overlay'
 import { createOverlayWindow, initialLayout, OverlayMover } from './overlayWindow'
 import { realExec } from './shell'
 import { ActionLog } from './safety/actionLog'
-import { guardExec, guardHostSpawner, guardSpawner } from './safety/guard'
+import { guardExec, guardHostSpawner, guardMcpSpawner, guardSpawner } from './safety/guard'
+import { parseIntegrations, usesKey } from './integrations/config'
+import { createKeyWindow, KEY_WINDOW } from './integrations/keyWindow'
+import { IntegrationKeys } from './integrations/keyStore'
+import { connect } from './integrations/mcpConnection'
+import { realMcpSpawner } from './integrations/mcpSpawner'
+import { firstStart, IntegrationManager, INTEGRATIONS_PAUSED } from './integrations/manager'
 import {
   DEFAULT_CONFIG,
   DEFAULT_MEMORY,
@@ -83,7 +90,7 @@ import {
   type Config,
   type Memory
 } from './store/jsonStore'
-import { APP_ALIASES, findShortcut, launchAppTool, listShortcutNames } from './tools/apps'
+import { APP_ALIASES, findShortcut, hasShortcutNamed, launchAppTool, listShortcutNames } from './tools/apps'
 import { createWindowTools, toDisplays, type Win } from './tools/windows'
 import { createDockerTools } from './tools/docker'
 import { DevServerManager, realSpawner } from './tools/devServer'
@@ -96,6 +103,8 @@ import { openProjectTool } from './tools/vscode'
 import { guessName } from './commands/fuzzyName'
 import type { Listen } from './google/oauth'
 import { GoogleService } from './google/service'
+import { SPOTIFY_PORT } from './spotify/oauth'
+import { SpotifyService } from './spotify/service'
 import { FollowUp } from './voice/followUp'
 import { buildHints } from './voice/hints'
 import { routeTranscript } from './voice/transcriptRoute'
@@ -111,6 +120,12 @@ import {
   type VoiceEvent,
   type WakeSettings
 } from './voice/voiceClient'
+
+// Dev only: HARU_DATA_DIR points Haru at a throwaway data folder. This must run before anything
+// calls app.getPath('userData'); a packaged build never honours it.
+if (!app.isPackaged && process.env.HARU_DATA_DIR) {
+  app.setPath('userData', process.env.HARU_DATA_DIR)
+}
 
 // The renderer may be served from http://localhost in dev, where file:// images are blocked,
 // so the user's character image is served through this scheme instead.
@@ -131,6 +146,8 @@ let voice: VoiceClient | null = null
 let orchestrator: Orchestrator | null = null
 let notifyServer: NotifyServer | null = null
 let google: GoogleService | null = null
+let spotify: SpotifyService | null = null
+let integrations: IntegrationManager | null = null
 /** The background agent (stage 3.5-5); its hook comes in through notifyServer. */
 let agentRunner: AgentRunner | null = null
 /** The front-window sampling for "recently viewed project"; stopped on quit. */
@@ -160,20 +177,26 @@ function openWebUrl(url: string): void {
   }
 }
 
-/** The Google sign-in's one-shot listener on 127.0.0.1 (port chosen by the OS). */
-const listenLoopback: Listen = (handler) =>
-  new Promise((resolve, reject) => {
-    const srv = http.createServer((req, res) => {
-      handler(new URL(req.url ?? '/', 'http://127.0.0.1'), (status, html) => {
-        res.writeHead(status, { 'content-type': 'text/html; charset=utf-8' })
-        res.end(html)
+/**
+ * A sign-in's one-shot listener on 127.0.0.1: Google's on a port chosen by the OS (0), Spotify's
+ * on its fixed port (a busy port rejects with EADDRINUSE).
+ */
+const listenLoopbackOn =
+  (port: number): Listen =>
+  (handler) =>
+    new Promise((resolve, reject) => {
+      const srv = http.createServer((req, res) => {
+        handler(new URL(req.url ?? '/', 'http://127.0.0.1'), (status, html) => {
+          res.writeHead(status, { 'content-type': 'text/html; charset=utf-8' })
+          res.end(html)
+        })
       })
+      srv.once('error', reject)
+      srv.listen(port, '127.0.0.1', () =>
+        resolve({ port: (srv.address() as AddressInfo).port, close: () => srv.close() })
+      )
     })
-    srv.once('error', reject)
-    srv.listen(0, '127.0.0.1', () =>
-      resolve({ port: (srv.address() as AddressInfo).port, close: () => srv.close() })
-    )
-  })
+const listenLoopback = listenLoopbackOn(0)
 
 /** Walking the Start Menu on every AI call is slow; shortcuts rarely change. */
 const SHORTCUT_NAMES_TTL_MS = 60_000
@@ -271,6 +294,9 @@ function start(): void {
   config.update(() => {})
   // Undo the first stage-4 build's F7 listen / F8 hide keys (back to F8 listen, 2026-12-06).
   config.update(migrateHotkeys)
+  // Before trayItems: the first refreshTray() below already asks hasIntegrations()
+  const parsedIntegrations = (): ReturnType<typeof parseIntegrations> =>
+    parseIntegrations(config.get().integrations)
   // Never throws: a throw in the voice line handler would swallow the `ready` event.
   const wakeSettings = (): WakeSettings => {
     try {
@@ -319,11 +345,57 @@ function start(): void {
     googleState: () => google?.state ?? 'disconnected',
     googleEmail: () => google?.email ?? null,
     onGoogleConnect: () => void google?.connect(),
-    onGoogleDisconnect: () => void google?.disconnect()
+    onGoogleDisconnect: () => void google?.disconnect(),
+    spotifyState: () => spotify?.state ?? 'disconnected',
+    onSpotifyConnect: () => void spotify?.connect(),
+    onSpotifyDisconnect: () => void spotify?.disconnect(),
+    hasIntegrations: () => parsedIntegrations().specs.length > 0,
+    onIntegrationStatus: () => {
+      const lines = integrations?.statusLines() ?? []
+      notify({
+        kind: 'log',
+        title: '연동 상태',
+        lines: lines.length ? lines : ['설정한 연동이 없어요'],
+        running: false
+      })
+    },
+    onIntegrationKeys: () => integrationKeyWindow.open(),
+    onIntegrationRestart: () => {
+      // game mode: nothing is started and resting ones stay resting (design 3.2)
+      if (integrations?.paused()) return notify(bubble(INTEGRATIONS_PAUSED))
+      notify(bubble('연동을 다시 켜는 중이에요'))
+      void integrations?.restartAll().then(
+        (r) => notify(bubble(r === 'paused' ? INTEGRATIONS_PAUSED : '연동을 다시 켰어요')),
+        (err) => console.error('[haru] integrations restart failed:', err)
+      )
+    }
   }
   const refreshTray = (): void =>
     tray?.setContextMenu(buildTrayMenu({ tray: trayItems, state: menuState(), actions: menuActions }))
   const memory = new JsonStore<Memory>(path.join(userData, 'memory.json'), DEFAULT_MEMORY)
+
+  // Files encrypted with DPAPI (Google token, integration keys): never written in plain text.
+  const secretIo = {
+    read: (p: string): Buffer | null => {
+      try {
+        return fs.readFileSync(p)
+      } catch {
+        return null
+      }
+    },
+    write: (p: string, b: Buffer): void => {
+      fs.mkdirSync(path.dirname(p), { recursive: true })
+      fs.writeFileSync(p, b)
+    },
+    remove: (p: string): void => fs.rmSync(p, { force: true }),
+    exists: (p: string): boolean => fs.existsSync(p),
+    list: (dir: string): string[] => fs.readdirSync(dir)
+  }
+  const crypt = {
+    available: (): boolean => safeStorage.isEncryptionAvailable(),
+    encrypt: (t: string): Buffer => safeStorage.encryptString(t),
+    decrypt: (b: Buffer): string => safeStorage.decryptString(b)
+  }
 
   // ── Google (Gmail, Calendar): the user's own OAuth client, the token encrypted with DPAPI. ──
   google = new GoogleService({
@@ -331,27 +403,8 @@ function start(): void {
     fetch: (url, init) => fetch(url, init),
     listen: listenLoopback,
     openExternal: openWebUrl,
-    io: {
-      read: (p) => {
-        try {
-          return fs.readFileSync(p)
-        } catch {
-          return null
-        }
-      },
-      write: (p, b) => {
-        fs.mkdirSync(path.dirname(p), { recursive: true })
-        fs.writeFileSync(p, b)
-      },
-      remove: (p) => fs.rmSync(p, { force: true }),
-      exists: (p) => fs.existsSync(p),
-      list: (dir) => fs.readdirSync(dir)
-    },
-    crypt: {
-      available: () => safeStorage.isEncryptionAvailable(),
-      encrypt: (t) => safeStorage.encryptString(t),
-      decrypt: (b) => safeStorage.decryptString(b)
-    },
+    io: secretIo,
+    crypt,
     now: () => Date.now(),
     timers: {
       set: (fn, ms) => setTimeout(fn, ms),
@@ -481,6 +534,8 @@ function start(): void {
     if (change === 'on') {
       announceReady = false
       voice?.pause() // the Python process ends: VRAM, RAM and the microphone are given back
+      // MCP servers use CPU, memory and network; the next call after game mode starts them again
+      void integrations?.stopAll()
       send('haru:heard', null) // a recording cut short sends nothing more
       setState('idle')
       notify(bubble('게임 모드: 쉬는 중이에요'))
@@ -626,6 +681,92 @@ function start(): void {
   const actionLog = new ActionLog(path.join(app.getPath('userData'), 'actions.jsonl'))
   const exec = guardExec(realExec, actionLog, 'haru')
   const spawner = guardSpawner(realSpawner, actionLog, 'haru')
+
+  // ── Spotify (stage 3.5-8): the user's own app (config spotifyClientId), PKCE, token with DPAPI. ──
+  spotify = new SpotifyService({
+    dir: userData,
+    fetch: (url, init) => fetch(url, init),
+    listen: listenLoopbackOn(SPOTIFY_PORT),
+    openExternal: openWebUrl,
+    io: secretIo,
+    crypt,
+    now: () => Date.now(),
+    sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
+    hostname: () => os.hostname(),
+    launchSpotify: () =>
+      launchAppTool(exec, 'Spotify', config.get().shortcutDirs, memory.get().appAliases),
+    clientId: () => config.get().spotifyClientId ?? '', // never in code defaults
+    notify: (p) => notify(p),
+    onChange: () => refreshTray()
+  })
+
+  // ── MCP integrations (stage 3.5-8): started after the voice is ready, tool lists cached. ──
+  const integrationKeys = new IntegrationKeys(crypt, secretIo, path.join(userData, 'integration-keys.bin'))
+  const mcpSpawner = guardMcpSpawner(realMcpSpawner, actionLog)
+  integrations = new IntegrationManager({
+    specs: () => parsedIntegrations().specs,
+    problems: () => parsedIntegrations().problems,
+    keys: integrationKeys,
+    connect: (spec, onSpawn) =>
+      connect(spec, { spawner: mcpSpawner, fetch: (u, i) => fetch(u, i), env: process.env, onSpawn }),
+    memory: {
+      get: () => memory.get().integrationTools,
+      set: (tools) =>
+        memory.update((m) => {
+          m.integrationTools = tools
+        })
+    },
+    now: () => Date.now(),
+    exec,
+    // game mode: a routine's read step or the tray must not start npx meanwhile
+    paused: () => gameMode.on
+  })
+  // Tray "연동 키 넣기": a normal focusable window, unlike the overlay
+  const integrationKeyWindow = createKeyWindow({
+    names: () =>
+      parsedIntegrations()
+        .specs.filter((spec) => spec.enabled && usesKey(spec))
+        .map((spec) => ({ name: spec.name, label: spec.label })),
+    keys: integrationKeys,
+    // Game mode rests every server; the next start after it picks up the new key anyway
+    onChanged: (name) => {
+      if (!gameMode.on) void integrations?.restart(name)
+    },
+    ipc: ipcMain,
+    createWindow: () => {
+      const win = new BrowserWindow({
+        ...KEY_WINDOW,
+        title: '연동 키 넣기',
+        resizable: false,
+        minimizable: false,
+        maximizable: false,
+        autoHideMenuBar: true,
+        webPreferences: {
+          preload: path.join(__dirname, '../preload/index.js'),
+          sandbox: false,
+          contextIsolation: true,
+          nodeIntegration: false
+        }
+      })
+      win.setMenuBarVisibility(false)
+      if (is.dev && process.env['ELECTRON_RENDERER_URL']) {
+        void win.loadURL(`${process.env['ELECTRON_RENDERER_URL']}/keys.html`)
+      } else {
+        void win.loadFile(path.join(__dirname, '../renderer/keys.html'))
+      }
+      return {
+        webContents: win.webContents,
+        focus: () => win.focus(),
+        isDestroyed: () => win.isDestroyed(),
+        onClosed: (cb) => void win.on('closed', cb)
+      }
+    }
+  })
+  /** Called on every voice `ready`: starts them once per run, never in game mode. */
+  const startIntegrationsOnce = firstStart(
+    () => void integrations?.startAll(),
+    () => quitting || gameMode.on
+  )
   // Written each start so an update of the helper's code takes effect; run with -File.
   const hostScript = path.join(app.getPath('userData'), 'desktop-host.ps1')
   try {
@@ -792,7 +933,9 @@ function start(): void {
       projects: byUse(projectNames(), used.projects),
       descriptions: descriptionsOf(listProjects(config.get().projectRoots), memory.get()),
       rules: ruleBook.list(),
-      ...(g ? { google: g } : {})
+      ...(g ? { google: g } : {}),
+      // the spotify tool bundle only when it can do something (stage 3.5-8)
+      ...(spotify?.connected() ? { spotify: true } : {})
     }
   }
   // Whisper hint words: the apps and projects used most, by the names the user says.
@@ -988,6 +1131,9 @@ function start(): void {
     openUrl: openWebUrl,
     showClaude: () => showClaudeTool(exec),
     google: google.tools,
+    ...(spotify ? { spotify } : {}),
+    appNamed: (name) =>
+      hasShortcutNamed(name, config.get().shortcutDirs, memory.get().appAliases[normalizeAlias(name)]),
     desktop,
     docker: createDockerTools(exec, { safeMode: () => config.get().safeMode }),
     files: createFileTools({
@@ -1062,6 +1208,16 @@ function start(): void {
     tasksRunning: () => taskRunner.busy(),
     claudeNotifyOn: () => trayItems.claudeNotifyEnabled(),
     agent: agentService,
+    // stage 3.5-8: MCP integrations; actions.jsonl gets the argument names only, never values
+    integrations: integrations ?? undefined,
+    safeMode: () => config.get().safeMode,
+    logAction: (e) => {
+      try {
+        actionLog.record({ by: 'haru', command: `mcp ${e.integration} ${e.tool}`, class: 'ask', ...e })
+      } catch (err) {
+        console.error('[haru] action log failed:', err)
+      }
+    },
     present,
     setState
   })
@@ -1102,6 +1258,7 @@ function start(): void {
         setTimeout(() => {
           if (!quitting) host.start()
         }, HOST_START_DELAY_MS)
+        startIntegrationsOnce()
         if (announceReady) {
           announceReady = false
           notify(bubble('다시 듣고 있어요'))
@@ -1283,7 +1440,7 @@ app.on('before-quit', (e) => {
       resolve()
     }, QUIT_TIMEOUT_MS)
   })
-  const stopped = Promise.race([Promise.all([servers?.stopAll(), tasks?.stopAll()]), timeout])
+  const stopped = Promise.race([Promise.all([servers?.stopAll(), tasks?.stopAll(), integrations?.stopAll()]), timeout])
   void stopped.finally(() => {
     clearTimeout(timer)
     voice?.dispose()

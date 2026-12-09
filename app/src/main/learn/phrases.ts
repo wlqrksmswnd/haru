@@ -1,10 +1,12 @@
 import { parseKoreanNumber } from '../commands/koreanNumber'
 import { matchIntent } from '../commands/matcher'
 import { parseOpenFolder } from '../commands/fileParse'
+import { spotifyQueryOk, type SpotifyWant } from '../commands/spotifyParse'
 import type { ExecIntent } from '../ai/types'
 import type { JsonStore, Memory } from '../store/jsonStore'
 
-export type SlotKind = 'port' | 'app' | 'project'
+/** `query`: a Spotify search (stage 3.5-8), never left out. */
+export type SlotKind = 'port' | 'app' | 'project' | 'query'
 /**
  * A sentence the AI (or a candidate card) understood, remembered as a template: the value
  * the command used (port, app or project name) becomes the slot `{}` ("{} 날려" → killPort).
@@ -16,6 +18,8 @@ export type LearnedPhrase = {
   kind: ExecIntent['kind']
   slot?: SlotKind
   fixed?: string | number
+  /** spotifyPlay: a song, an artist's songs or a playlist (absent: any). */
+  want?: SpotifyWant
   learnedAt: number
   lastUsedAt: number
   uses: number
@@ -164,7 +168,12 @@ function valueOf(intent: ExecIntent): { slot: SlotKind; value: string | number }
     case 'dictate':
     case 'pressControl':
     case 'chatMessage':
+    case 'integrationCall':
+    case 'spotifyNow':
+    case 'spotifySet':
       return null
+    case 'spotifyPlay':
+      return { slot: 'query', value: intent.query }
     case 'openFolder':
       return { slot: 'project', value: intent.name }
     default:
@@ -218,6 +227,7 @@ export function makeTemplate(text: string, intent: ExecIntent, spokenName?: stri
     out = replaced
       ? { template: replaced, kind: intent.kind, slot: v.slot }
       : { template: t, kind: intent.kind, fixed: v.value }
+    if (intent.kind === 'spotifyPlay' && intent.want !== 'any') out.want = intent.want
   }
   return fixedLength(out.template) < MIN_FIXED ? null : out
 }
@@ -239,7 +249,7 @@ function templateRegex(p: LearnedPhrase): RegExp {
   let group: string
   // ㉡ "3000번" fills a port slot learned from "8081" and the other way round
   if (p.slot === 'port') group = '(\\S+?)번?'
-  else if (p.slot === 'app') group = '(.+?)'
+  else if (p.slot === 'app' || p.slot === 'query') group = '(.+?)'
   else {
     // A project slot may be left out ("서버 올려"), together with the space next to it.
     if (after.startsWith(' ')) {
@@ -253,7 +263,7 @@ function templateRegex(p: LearnedPhrase): RegExp {
   return new RegExp(`^${escapeRe(before)}${group}${escapeRe(after)}$`)
 }
 
-function intentFor(kind: ExecIntent['kind'], value: string | number | undefined): ExecIntent | null {
+function intentFor(kind: ExecIntent['kind'], value: string | number | undefined, want?: SpotifyWant): ExecIntent | null {
   switch (kind) {
     case 'checkPort':
     case 'killPort': {
@@ -269,7 +279,13 @@ function intentFor(kind: ExecIntent['kind'], value: string | number | undefined)
         ? null
         : { kind, app: String(value).trim() }
     case 'showClaude':
+    case 'spotifyNow':
       return { kind }
+    case 'spotifyPlay': {
+      // "{} 틀어" learned from a song must not send "에어컨 틀어줘" to Spotify
+      const query = value === undefined ? '' : String(value).trim()
+      return spotifyQueryOk(query) ? { kind, query, want: want ?? 'any' } : null
+    }
     case 'openFolder': {
       // the name decides whether it is a known folder ("다운로드") or a project's
       const name = value === undefined ? '' : String(value).trim()
@@ -340,7 +356,7 @@ export function matchPhrases(text: string, phrases: Record<string, LearnedPhrase
       reordered = true
     }
     const value = p.slot ? slotText : p.fixed
-    const intent = intentFor(p.kind, value)
+    const intent = intentFor(p.kind, value, p.want)
     if (!intent) continue
     const spoken = p.slot && p.slot !== 'port' ? slotText?.trim() : undefined
     hits.push({ key, intent, p, reordered, ...(spoken ? { spoken } : {}) })

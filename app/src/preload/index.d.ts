@@ -21,6 +21,11 @@ declare global {
       panels(open: boolean): void
       action(id: ActionId): void
       setInteractive(on: boolean): void
+      keys: {
+        list(): Promise<{ name: string; label: string; hasKey: boolean }[]>
+        set(name: string, key: string): Promise<{ ok: true } | { ok: false; error: string }>
+        remove(name: string): Promise<{ ok: true } | { ok: false; error: string }>
+      }
     }
   }
 }

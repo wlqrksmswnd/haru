@@ -3,6 +3,7 @@ import type { MediaOp, Place, Placement, ScreenWord, VolumeOp } from '../command
 import type { KnownFolder } from '../commands/fileParse'
 import type { FileKind } from '../tools/fileSearch'
 import { isReportedSpeech } from '../commands/appInputParse'
+import { spotifyQueryOk } from '../commands/spotifyParse'
 import type { AiResult } from './types'
 
 /**
@@ -10,7 +11,7 @@ import type { AiResult } from './types'
  * sentence has a word that may need them, so the usual request stays the size it was. Tools are
  * part of the cached prefix: each combination of bundles has its own cache entry.
  */
-export type Bundle = 'window' | 'media' | 'web' | 'docker' | 'file' | 'watch' | 'gcal' | 'screen' | 'ui'
+export type Bundle = 'window' | 'media' | 'web' | 'docker' | 'file' | 'watch' | 'gcal' | 'screen' | 'ui' | 'spotify'
 
 const WORDS: [Bundle, RegExp][] = [
   ['window', /창|화면|모니터|왼쪽|오른쪽|위쪽|아래쪽|최대|최소|앞으로|꺼|닫아|종료/],
@@ -25,12 +26,14 @@ const WORDS: [Bundle, RegExp][] = [
   // "저 빨간 아이콘": a thing on screen named with a word between (eval 2026-12-07)
   ['screen', /이거|이게|이건|저거|저게|저기|여기|보이는|이\s*(?:코드|에러|오류|화면|창|버튼|아이콘|글|메시지)|아이콘|버튼|어디서|어디\s*눌러|뭐라고\s*써/],
   // stage 3.5-7: typing into the window in front, pressing a named control, a chat message
-  ['ui', /입력|써|쳐|적어|답장|눌러|클릭|버튼|셔플|반복|카톡|카카오톡|디스코드|디코|보내|받아써|받아\s*적/]
+  ['ui', /입력|써|쳐|적어|답장|눌러|클릭|버튼|셔플|반복|카톡|카카오톡|디스코드|디코|보내|받아써|받아\s*적/],
+  // stage 3.5-8: playing a song, the song now playing, shuffle and repeat through Spotify's API
+  ['spotify', /스포티파이|spotify|틀어|노래|곡|플레이\s*리스트|앨범/i]
 ]
 
-/** gcal only when Google is connected (its tools would only say "not connected"). */
-export function bundlesFor(text: string, google = false): Bundle[] {
-  return WORDS.filter(([b, re]) => re.test(text) && (b !== 'gcal' || google)).map(([b]) => b)
+/** gcal only when Google is connected, spotify only when Spotify is (their tools would only say "not connected"). */
+export function bundlesFor(text: string, google = false, spotify = false): Bundle[] {
+  return WORDS.filter(([b, re]) => re.test(text) && (b !== 'gcal' || google) && (b !== 'spotify' || spotify)).map(([b]) => b)
 }
 
 const PLACES: Place[] = ['left', 'right', 'top', 'bottom', 'full', 'min', 'front']
@@ -50,6 +53,8 @@ const MAX_TEXT = 60
 const MAX_SHIFT_MINUTES = 30 * 24 * 60
 
 const CHAT_APPS = ['kakao', 'discord'] as const
+const SPOTIFY_WANTS = ['any', 'playlist', 'artist'] as const
+const SPOTIFY_OPS = ['shuffle', 'repeat'] as const
 const PRESS_ACTIONS = ['press', 'on', 'off'] as const
 const MAX_TYPE = 2000
 
@@ -197,10 +202,21 @@ const BUNDLE_TOOLS: Record<Bundle, () => Anthropic.Messages.Tool[]> = {
       to: { type: 'string', description: '받는 사람이나 방 이름 그대로' },
       message: { type: 'string', description: '보낼 말(사용자가 한 말 그대로)' }
     })
+  ],
+  spotify: () => [
+    tool('spotifyPlay', 'Spotify에서 곡·가수·플레이리스트를 찾아 튼다. 이름 없는 "노래 틀어줘"·"다음 곡"은 mediaKey.', {
+      query: { type: 'string', description: '찾을 말(가수·곡 이름 그대로, 틀어줘·노래·플레이리스트 같은 말은 뺌)' },
+      want: { type: 'string', enum: [...SPOTIFY_WANTS], description: 'any: 곡, artist: 가수 노래 모음, playlist: 플레이리스트' }
+    }),
+    tool('spotifyNow', 'Spotify에서 지금 나오는 곡을 보여 준다.', {}),
+    tool('spotifySet', 'Spotify의 셔플·반복을 켜거나 끈다.', {
+      op: { type: 'string', enum: [...SPOTIFY_OPS] },
+      on: { type: 'boolean', description: 'true: 켬, false: 끔' }
+    })
   ]
 }
 
-const ORDER: Bundle[] = ['window', 'media', 'web', 'docker', 'file', 'watch', 'gcal', 'screen', 'ui']
+const ORDER: Bundle[] = ['window', 'media', 'web', 'docker', 'file', 'watch', 'gcal', 'screen', 'ui', 'spotify']
 
 /** The tools of the given bundles, always in the same order (a stable cached prefix). */
 export function bundleTools(bundles: Bundle[]): Anthropic.Messages.Tool[] {
@@ -377,6 +393,16 @@ export function bundleIntent(name: string, input: Record<string, unknown>, now: 
       if (!to || !message || message.length > MAX_TYPE || !oneOf(CHAT_APPS, input.app)) return unknown
       return { kind: 'intent', intent: { kind: 'chatMessage', app: input.app, to, message, indirect: isReportedSpeech(message) } }
     }
+    case 'spotifyPlay': {
+      const query = nameOf(input.query)
+      if (!query || !spotifyQueryOk(query) || !oneOf(SPOTIFY_WANTS, input.want)) return unknown
+      return { kind: 'intent', intent: { kind: 'spotifyPlay', query, want: input.want } }
+    }
+    case 'spotifyNow':
+      return { kind: 'intent', intent: { kind: 'spotifyNow' } }
+    case 'spotifySet':
+      if (!oneOf(SPOTIFY_OPS, input.op) || typeof input.on !== 'boolean') return unknown
+      return { kind: 'intent', intent: { kind: 'spotifySet', op: input.op, on: input.on } }
     default:
       return null
   }

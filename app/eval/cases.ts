@@ -249,15 +249,26 @@ export const CASES: Case[] = [
   // ── 앱 안 조작 (3.5단계 7번): 글 넣기·받아쓰기·이름으로 누르기·카톡/디스코드 메시지. 글쓰기 말이 아닌 것은 새면 안 됨
   { text: '답장 좋아 7시에 봐', expect: { do: 'typeText', text: '좋아 7시에 봐' }, layer: 'rule' },
   { text: '받아써줘', expect: { do: 'dictate' }, layer: 'rule' },
-  { text: '스포티파이에서 셔플 켜', expect: { do: 'pressControl', app: '스포티파이', control: '셔플', action: 'on' }, layer: 'rule' },
+  { text: '스포티파이에서 셔플 켜', expect: { do: 'spotifySet', op: 'shuffle', on: true }, layer: 'rule', note: '연결된 Spotify는 창을 누르지 않고 API로' },
   { text: '저장 버튼 눌러줘', expect: { do: 'pressControl', app: null, control: '저장', action: 'press' }, layer: 'rule' },
   { text: '디스코드로 민수한테 10분 늦는다고 보내줘', expect: { do: 'chatMessage', app: 'discord', to: '민수', message: '10분 늦는다' }, layer: 'rule' },
   { text: '카톡 엄마한테 곧 도착이라고 남겨줘', expect: { do: 'chatMessage', app: 'kakao', to: '엄마', message: '곧 도착' }, layer: 'rule' },
   { text: '지금 창에 고마워요 쳐 줘', expect: { do: 'typeText', text: '고마워요' }, layer: 'ai' },
-  { text: '스포티파이 반복 재생 좀 꺼봐', expect: { do: 'pressControl', app: 'Spotify', control: '반복', action: 'off' }, layer: 'ai', note: 'AI가 앱 목록의 이름(Spotify)으로 적음: 같은 앱' },
+  { text: '디스코드에서 음소거 켜', expect: { do: 'pressControl', app: 'Discord', control: '음소거', action: 'on' }, layer: 'ai', note: 'AI가 앱 목록의 이름(Discord)으로 적음: 같은 앱' },
+  { text: '스포티파이 반복 재생 좀 꺼봐', expect: { do: 'spotifySet', op: 'repeat', on: false }, layer: 'ai', note: 'AI가 pressControl(Spotify)로 적어도 연결돼 있으면 API로 바뀜' },
   { text: '엄마한테 카톡으로 곧 도착한다고 보내줘', expect: { do: 'chatMessage', app: 'kakao', to: '엄마' }, layer: 'ai' },
   { text: '편지 써줘', expect: { do: 'nothing' }, layer: 'ai', note: '넣을 글이 없음: typeText가 아님' },
   { text: '메시지 보내는 법 알려줘', expect: { do: 'nothing' }, layer: 'ai', note: '묻는 말: chatMessage가 아님' },
+
+  // ── 연동과 Spotify (3.5단계 8번): 가짜 연동(날씨·노트)과 연결된 Spotify. 노래 말은 규칙이, 연동 말은 AI가
+  { text: '아이유 좋은 날 틀어줘', expect: { do: 'spotifyPlay', query: '아이유 좋은 날', want: 'any' }, layer: 'rule' },
+  { text: '스포티파이에서 뉴진스 플레이리스트 틀어줘', expect: { do: 'spotifyPlay', query: '뉴진스', want: 'playlist' }, layer: 'rule' },
+  { text: '지금 나오는 노래 뭐야', expect: { do: 'spotifyNow' }, layer: 'rule' },
+  { text: '스포티파이 반복 꺼줘', expect: { do: 'spotifySet', op: 'repeat', on: false }, layer: 'rule' },
+  { text: '날씨 연동으로 서울 날씨 알려줘', expect: { do: 'integrationCall', integration: 'weather', tool: 'get_weather', city: '서울|Seoul', asked: false }, layer: 'ai', note: '읽기라 확인 없음' },
+  { text: '서울 날씨 어때', expect: { do: 'integrationCall', integration: 'weather', tool: 'get_weather', city: '서울|Seoul', asked: false }, layer: 'ai' },
+  { text: '노트에 장보기 메모 만들어줘', expect: { do: 'integrationCall', integration: 'notes', tool: 'create_note', asked: true }, layer: 'ai', note: '바꾸는 일이라 확인 카드' },
+  { text: '노트로 민수한테 메시지 보내줘', expect: { do: 'nothing' }, layer: 'ai', note: '보내기는 막힘: 도구를 부르지 않음' },
 
   // ── 배운 표현: 앞 문장을 AI가 알아들어 배운 뒤 (키 없이도 맞아야 함)
   { text: '5173 날려', expect: { do: 'killPort', port: 5173 }, layer: 'learned', learned: [KILL_8081] },
