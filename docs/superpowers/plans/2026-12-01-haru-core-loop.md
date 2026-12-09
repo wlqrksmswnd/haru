@@ -128,7 +128,7 @@
 6. **설치 파일** (설계 문서 5.6): electron-builder 설치 프로그램, Python·음성 프로그램 동봉, 음성 모델은 첫 실행 때 받기, 부팅 시 자동 실행. 서명 없이도 동작하게 만들고 "추가 정보 → 실행" 안내를 둔다.
    - **[추가] 호출어 모델 학습 데이터 라이선스** (2026-12-02): 2단계 호출어 학습에 openWakeWord 공개 음성 특징(`davidscripka/openwakeword_features`, CC BY-NC-SA 4.0, 비상업·동일조건)을 쓴다(`haru_voice.train.fetch_negatives`). 이걸로 학습한 모델을 설치 파일에 넣어 배포하면 이 조건을 따라야 할 수 있다. 배포 전에 조건을 확인하고, 안 되면 다른 음성 데이터로 다시 학습한다. 합성 음성(edge-tts, Microsoft 온라인 음성, `haru_voice.train.synth`)으로 만든 학습 데이터도 이용 조건을 함께 확인한다(2026-12-03). 2026-12-04: 하루 실행 경로는 더 이상 이 학습 모델을 쓰지 않는다(sherpa로 바꿈). 학습 방식으로 돌아갈 때만 해당한다.
    - **[추가] 호출어 인식 모델 배포** (2026-12-04): 호출어 감지 모델(`kangkyu/icefall-asr-ko-streaming-zipformer-174m`, Apache-2.0, 약 160MB)은 커밋하지 않고 `python -m haru_voice.fetch_model`로 받는다. 설치 파일에서는 첫 실행 때 이 도구로 받거나 동봉한다. 개인 저장소의 모델이라 사라질 수 있으니 배포 전에 사본을 둘 곳을 정한다.
-   - **[추가] Hermes·Honcho 설치** (2026-12-09, 3.6단계 설계 2절): 3.6단계는 개발자 PC에서 손으로 깐 Hermes·Docker Desktop을 전제로 한다. 다른 사람용으로는 Hermes 설치·버전 고정, Docker가 없을 때 Honcho 클라우드를 기본값으로 쓸지(데이터가 PC 밖으로 나감을 안내), 키 준비를 설치 파일·첫 실행에서 정한다.
+   - **[추가] Hermes·Honcho 설치** (2026-12-09, 3.6단계 설계 2절): 3.6단계는 개발자 PC에서 손으로 깐 Hermes와 Docker 없는 Honcho(PostgreSQL+pgvector 직접 설치, 2026-12-09 사용자 결정: WSL 메모리)를 전제로 한다. 다른 사람용으로는 Hermes 설치·버전 고정, PostgreSQL·pgvector·Honcho를 설치 파일에 넣을지(pgvector Windows 빌드 동봉) 아니면 Honcho 클라우드를 기본값으로 쓸지(데이터가 PC 밖으로 나감을 안내), 키 준비를 설치 파일·첫 실행에서 정한다.
 7. **공개 배포**: 랜딩 페이지, 설치 파일을 올릴 곳, 코드 서명 여부, NVIDIA 라이브러리 재배포 조건 확인. 시작할 때 따로 기획한다.
 
 ## Global Constraints

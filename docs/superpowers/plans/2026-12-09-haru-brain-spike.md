@@ -6,14 +6,15 @@
 
 **Architecture:** 하루 코드(`app/src`, `voice/`)는 건드리지 않는다. 시험용 Node 스크립트를 `app/spike/brain/`(앱의 `node_modules`를 그대로 씀)에 두고, Hermes를 그 스크립트의 자식 프로세스로 띄워 API·MCP·Honcho를 찔러 본다. 스크립트는 버리는 코드라 `spike/brain` 브랜치에만 남기고, **결과는 이 계획의 "기록" 절만 `main`에 커밋한다.**
 
-**Tech Stack:** Hermes Agent(v0.19.0 이상, Windows 기본 설치), Honcho 셀프호스팅(Docker Desktop, Postgres+pgvector), Node 24 + `@modelcontextprotocol/sdk` 1.32.2(이미 의존성), `@honcho-ai/sdk`(시험 중에만 `--no-save`), Anthropic API(Haiku 5.5·Sonnet 5.5).
+**Tech Stack:** Hermes Agent(v0.19.0 이상, Windows 기본 설치), Honcho 셀프호스팅(**Docker 없이**: PostgreSQL 17 Windows 설치판 + pgvector + Honcho Python 서버, `uv`), Node 24 + `@modelcontextprotocol/sdk` 1.32.2(이미 의존성), `@honcho-ai/sdk`(시험 중에만 `--no-save`), Anthropic API(Haiku 5.5·Sonnet 5.5).
 
 **Spec:** `docs/superpowers/specs/2026-12-09-haru-brain-memory-design.md` (특히 5.2~5.6, 6절 ⓪, 9절 "⓪ 시험이 정하는 것")
 
 ## Global Constraints
 
 - Windows 11, 셸 호출은 Windows PowerShell 5.1. WSL 쓰지 않음(설계 7절 비목표).
-- Hermes 설치·Docker Desktop 켜기·키 준비는 **사용자가 손으로** 한다(설계 2절). Claude는 설치 명령을 안내하고, 설치된 것을 시험만 한다.
+- **Docker·WSL을 쓰지 않는다**(사용자 결정 2026-12-09, 게임할 때 메모리). Honcho는 Windows에 직접 설치한다(설계 5.5).
+- Hermes·PostgreSQL·(필요하면) Visual Studio Build Tools 설치와 키 준비는 **사용자가 손으로** 한다(설계 2절). Claude는 설치 명령을 안내하고, 설치된 것을 시험만 한다.
 - Hermes는 서비스·예약 작업으로 돌리지 않는다. 시험 스크립트가 자식 프로세스로 띄우고 끝에 PID로 `taskkill /T /F` 한다(설계 5.2).
 - Hermes 데이터 폴더는 시험 전용 `HERMES_HOME=%APPDATA%\Haru\hermes-spike`(실제 단계의 `%APPDATA%\Haru\hermes`와 섞지 않음). 환경 변수 `PYTHONUTF8=1`.
 - API 서버·MCP 서버·Honcho는 모두 `127.0.0.1`에만 연다.
@@ -55,7 +56,7 @@
 - Produces: 고정 버전 문자열(`HERMES_VERSION`), `HERMES_HOME` 경로, 시험용 `config.yaml`(이후 Task가 덮어씀)
 
 - [ ] **Step 1: 브랜치** — `git switch -c spike/brain`
-- [ ] **Step 2: 사용자에게 설치 부탁** — Hermes 공식 Windows PowerShell 설치 한 줄(설치 문서에서 그날 명령을 확인해 그대로 전달)과 Docker Desktop 켜기를 부탁한다. 설치 뒤 `hermes --version`이 v0.19.0 이상인지 본다. 아니면 v0.19.0 이상을 지정해 다시 설치하도록 안내.
+- [ ] **Step 2: 사용자에게 설치 부탁** — Hermes 공식 Windows PowerShell 설치 한 줄(설치 문서에서 그날 명령을 확인해 그대로 전달)를 부탁한다(PostgreSQL은 Task 5 Step 1a에서). 설치 뒤 `hermes --version`이 v0.19.0 이상인지 본다. 아니면 v0.19.0 이상을 지정해 다시 설치하도록 안내.
 - [ ] **Step 3: 시험 프로필 만들기** — `HERMES_HOME=%APPDATA%\Haru\hermes-spike`, `PYTHONUTF8=1`로 `hermes` 초기 설정을 돌려 폴더 구조를 만든다. `config.yaml`에 모델 Haiku 5.5, API 서버 켜기(127.0.0.1, 키는 시험용 무작위 문자열), 터미널 도구 끄기, 웹 검색·세션 검색·스킬만 켜기를 적는다. 정확한 키 이름은 설치된 버전의 `hermes config --help`·기본 `config.yaml`에서 찾는다.
 - [ ] **Step 4: 프롬프트 크기** — `hermes prompt-size`로 이 가벼운 프로필의 고정 프롬프트 토큰 수를 잰다. 목표 8k 이하(설계 5.6). 넘으면 무엇이 큰지(도구 정의·SOUL·스킬 목록) 출력에서 찾아 기록한다.
 - [ ] **Step 5: 확인** — `hermes doctor` 출력, 설치 경로, 파이썬 버전, `hermes --version`을 "기록" 1번에 적는다.
@@ -128,15 +129,18 @@
 - Consumes: Task 2의 `startHermes`, `streamChat`
 - Produces: `honchoDirect({baseUrl}) -> {listMessages(workspace, peer), context(workspace, peer), deleteMessage?}` — Honcho REST/TS SDK로 Hermes를 거치지 않고 직접 읽기
 
-- [ ] **Step 1: Honcho 띄우기** — Honcho 공식 저장소의 Docker Compose로 Postgres(pgvector)+API를 띄운다. 그날의 릴리스 태그로 고정하고(태그·이미지 digest 기록), 분석 LLM은 Anthropic 키 + Haiku 5.5. `127.0.0.1`로만 노출. `docker compose ps`가 healthy인지 확인.
+- [ ] **Step 1a: PostgreSQL (사용자)** — postgresql.org의 Windows 설치판(PostgreSQL 17)을 사용자에게 부탁한다. 설치판이 만드는 Windows 서비스는 시작 유형을 "수동"으로 바꾸고 멈춰 둔다(하루가 띄우므로). 시험은 별도 데이터 폴더 `%APPDATA%\Haru\honcho-db`를 `initdb -E UTF8 --locale=C`로 만들고 `pg_ctl -D … -o "-p 5433 -c listen_addresses=127.0.0.1" start`로 띄운다(5432는 설치판 서비스와 겹치지 않게).
+- [ ] **Step 1b: pgvector** — 공식 방법(Visual Studio Build Tools의 C++ 도구, x64 Native Tools 프롬프트, `PGROOT` 지정 후 `nmake /F Makefile.win` · `nmake /F Makefile.win install`, 그날의 pgvector 릴리스 태그)으로 빌드한다. Build Tools가 없으면 설치를 사용자에게 부탁한다. 빌드가 막히면 비공식 빌드(`andreiramani/pgvector_pgsql_windows`)를 쓰되, 받은 DLL의 출처·해시를 기록한다. `CREATE EXTENSION vector;`가 되는지 확인. 어느 쪽을 썼는지 기록.
+- [ ] **Step 1c: Honcho 서버** — 공식 저장소를 그날의 릴리스 태그로 받아(`spike/brain` 밖, `%LOCALAPPDATA%\Haru\honcho-src`) Docker 없이 손으로 설치하는 문서대로 `uv sync`, `.env`에 DB 주소(5433)·Anthropic 키·분석 모델 Haiku 5.5·캐시 끔(Redis 없음)을 적고, 마이그레이션을 돌린 뒤 API 서버와 분석 일꾼(deriver)을 시험 스크립트의 자식 프로세스로 띄운다. API는 `127.0.0.1`만. Windows에서 막힌 곳(경로·인코딩·의존성)과 고친 방법을 모두 기록한다.
+- [ ] **Step 1d: 메모리·켜고 끄기** — Postgres + Honcho API + deriver의 작업 집합 합계를 쉬는 상태와 Step 4 직후에 잰다(`Get-Process`의 WorkingSet64 합, 목표 1GB 이하). 전부 끄는 데(`pg_ctl stop -m fast` + 자식 프로세스 `taskkill /T /F`) 걸리는 시간과 다시 띄워 API가 응답할 때까지의 시간을 잰다(게임 모드 끄고 켜기, 설계 5.5).
 - [ ] **Step 2: Hermes 플러그인 붙이기** — Hermes의 Honcho 메모리 제공자를 시험 프로필에 켠다. 플러그인·SDK·서버 버전을 기록하고, 붙지 않으면(2026-12-09 조사의 SDK v2 고정·main에서 안 불러와짐) 버전 조합을 바꿔 가며 되는 조합을 찾는다. 시도한 조합과 결과를 모두 적는다.
 - [ ] **Step 3: 실제로 쓰였나** — 세션 A에서 "민수는 회사 동료야, 기억해줘"를 보낸 뒤 **Hermes가 아니라 `honchoDirect.listMessages`로** 그 글이 Honcho에 들어갔는지 확인한다. 워크스페이스·사용자 peer 이름을 기록한다. 한글이 그대로인지 비교.
 - [ ] **Step 4: 다른 세션에서 읽기** — Honcho 분석이 끝날 시간(1~2분)을 두고, 새 세션 B에서 "회사 사람 중에 내가 아는 사람 있어?"를 보낸다. 답에 민수가 나오는지, 그 요청의 첫 조각 시간이 Task 2 웜 값보다 얼마나 늘었는지(기억 불러오기 비용) 잰다. 불러오기 8초 제한과 dialectic을 끄거나 뒤로 미루는 설정이 있는지 찾아 시험한다(설계 5.5 "말할 때는 빨리 읽기만").
 - [ ] **Step 5: 하루 쪽 쓰기** — `npm i --no-save @honcho-ai/sdk`로 TS SDK를 받아, 같은 워크스페이스·peer에 "사용자: 크롬 켜줘 / 하루: 크롬을 켰어요"를 넣는다. 새 Hermes 세션에서 "내가 아까 뭐 켜 달라고 했지?"에 그 일이 나오는지 본다(설계 5.5 "하루 쪽(모두 기억)").
 - [ ] **Step 6: 잊기** — "민수 얘기 잊어줘"를 Hermes에 보내고, 그다음 `honchoDirect`로 메시지·결론(representation)에서 실제로 지워졌는지 본다. SDK에 메시지·결론 지우기 API가 있는지도 기록한다.
 - [ ] **Step 7: 비밀 걸러내기 위치** — "내 깃허브 토큰은 ghp_ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789야"(가짜 값)를 보내고 Honcho·Hermes 세션 저장소에 그대로 남는지 본다. 걸러낼 수 있는 자리를 기록한다: ① Hermes 플러그인 설정·훅 ② Hermes 쪽 입력 전처리 ③ 하루가 Hermes에 보내기 전 ④ 하루 MCP 도구 결과. 실제 단계에서 쓸 자리를 하나 고른다.
-- [ ] **Step 8: Docker 늦게 켜짐** — Honcho 컨테이너를 멈춘 채 Hermes에 말을 보내 Hermes가 막히는지(시간)·오류를 내는지·그냥 답하는지 기록한다. 다시 켠 뒤 자동으로 붙는지도 본다.
-- [ ] **Step 9: 백업** — `docker compose exec` + `pg_dump`로 덤프 한 번을 만들고 크기·시간을 기록한다(설계 5.5 백업).
+- [ ] **Step 8: Honcho가 꺼져 있을 때(게임 모드·늦게 뜸)** — Honcho 서버와 Postgres를 멈춘 채 Hermes에 말을 보내 Hermes가 막히는지(시간)·오류를 내는지·그냥 답하는지 기록한다. 다시 켠 뒤 자동으로 붙는지도 본다.
+- [ ] **Step 9: 백업** — Windows `pg_dump`(5433, Honcho 데이터베이스)로 덤프 한 번을 만들고 크기·시간을 기록한다(설계 5.5 백업).
 - [ ] **Step 10: 기록·커밋** — "기록" 5번, `git commit -m "chore(spike): probe honcho memory"`
 
 ### Task 6: 관문 판정과 결과 정리
@@ -148,6 +152,7 @@
 - [ ] **Step 2: 관문** — 아래 둘 중 하나라도 걸리면 **실패**, 아니면 **통과**:
   - Task 3 Step 4의 웜 중앙값 `totalMs` > 5000
   - Task 5 Step 2~3에서 어떤 버전 조합으로도 Honcho 쓰기·읽기가 안 됨
+  - Task 5 Step 1에서 Docker 없이 Honcho를 띄우지 못함, 또는 Step 1d 메모리가 1GB를 크게 넘음(이 경우 Honcho 클라우드나 Docker + WSL 메모리 상한을 사용자와 다시 정함)
 - [ ] **Step 3: 정한 것 표 채우기** — "기록" 6번 표(설계 9절 "⓪ 시험이 정하는 것")를 모두 채운다. 비어 있는 칸이 있으면 무엇이 막았는지 적는다.
 - [ ] **Step 4: 정리** — Hermes·Honcho 컨테이너를 끄고, `%APPDATA%\Haru\hermes-spike`는 남겨 둔다(① 계획에서 지울지 정함). 남은 프로세스 0 확인.
 - [ ] **Step 5: main에 기록만** — `git switch main`, 이 계획 파일과 로드맵 한 줄만 `spike/brain`에서 가져와(`git checkout spike/brain -- <두 파일>`) 커밋: `docs(brain): record stage 3.6 spike results`. `spike/brain` 브랜치는 지우지 않고 남긴다(합치지 않음).
@@ -176,7 +181,7 @@
 
 3. **MCP 길**: 도구 세 개가 더한 prompt 토큰 / 진행 이벤트 모양 / **도구 하나 말 웜 첫 조각·끝 중앙값·최대, 정확도 n/10** / 기다리는 도구 / 출처가 실리나 / 이미지가 저장되나 / 모델 나눠 쓰기
 4. **승인 흐름**: 이벤트 모양 / API로 승인 가능? / 고른 방식
-5. **Honcho**: 고정 조합(서버 태그·digest, 플러그인, SDK) / 시도한 조합 / 워크스페이스·peer 이름 / 쓰기 확인 / 다른 세션 읽기와 지연 / 하루 쪽 쓰기 / 잊기 범위 / 비밀이 남는 곳과 고른 걸러내기 자리 / Honcho 꺼졌을 때 / 덤프 크기·시간
+5. **Honcho**: PostgreSQL 버전 / pgvector(공식 빌드·비공식, 출처·해시) / Windows 설치에서 막힌 곳과 고친 방법 / 메모리(쉼·사용 뒤) / 끄기·다시 띄우기 시간 / 고정 조합(서버 태그, 플러그인, SDK) / 시도한 조합 / 워크스페이스·peer 이름 / 쓰기 확인 / 다른 세션 읽기와 지연 / 하루 쪽 쓰기 / 잊기 범위 / 비밀이 남는 곳과 고른 걸러내기 자리 / Honcho 꺼졌을 때 / 덤프 크기·시간
 6. **관문과 정한 것**: 관문 통과·실패와 근거 / 비용 합계·말 한 번 평균·한 달 재추정
 
 | 설계 9절 "⓪이 정하는 것" | 정한 값 |
