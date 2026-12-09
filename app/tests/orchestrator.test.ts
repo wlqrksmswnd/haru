@@ -3707,7 +3707,15 @@ describe('integrations (stage 3.5-8)', () => {
     const { orch, integrations, interpret } = intSetup()
     interpret.mockResolvedValueOnce({ kind: 'unknown', rejectedIntegrations: ['weather'] })
     await orch.handleTranscript('내일 날씨 어때')
-    expect(integrations.markSchemaRejected).toHaveBeenCalledWith('weather')
+    expect(integrations.markSchemaRejected).toHaveBeenCalledWith('weather', false)
+  })
+
+  test('two integrations refused together both rest, marked as one of the two', async () => {
+    const { orch, integrations, interpret } = intSetup()
+    interpret.mockResolvedValueOnce({ kind: 'unknown', rejectedIntegrations: ['weather', 'notes'] })
+    await orch.handleTranscript('내일 날씨 어때')
+    expect(integrations.markSchemaRejected).toHaveBeenCalledWith('weather', true)
+    expect(integrations.markSchemaRejected).toHaveBeenCalledWith('notes', true)
   })
 
   test('without the wake word nothing calls an integration', async () => {
@@ -3824,6 +3832,7 @@ describe('Spotify (stage 3.5-8)', () => {
   const playIntent: Intent = { kind: 'spotifyPlay', query: '아이유 좋은 날', want: 'any' }
   const fakeSpotify = (connected = true) => ({
     connected: vi.fn(() => connected),
+    configured: vi.fn(() => true),
     play: vi.fn(async (): Promise<ToolOutcome> => ({ present: bubble('▶ IU - 좋은 날'), ok: true })),
     nowPlaying: vi.fn(async (): Promise<ToolOutcome | null> => null),
     set: vi.fn(async (op: 'shuffle' | 'repeat', on: boolean): Promise<ToolOutcome> => ({
@@ -3857,6 +3866,17 @@ describe('Spotify (stage 3.5-8)', () => {
     expect(launchApp).toHaveBeenCalledWith('넷플릭스')
     expect(spotify.play).not.toHaveBeenCalled()
     expect(presented).toEqual([bubble('넷플릭스 켰어요')])
+  })
+
+  // final review M1: no client id walks no Start menu
+  test('never set up: no shortcut scan, no search', async () => {
+    const spotify = fakeSpotify()
+    spotify.configured.mockReturnValue(false)
+    const appNamed = vi.fn(async () => false)
+    const { orch } = setup({ spotify, appNamed }, playIntent)
+    await orch.handleTranscript('아이유 좋은 날 틀어줘')
+    expect(appNamed).not.toHaveBeenCalled()
+    expect(spotify.play).not.toHaveBeenCalled()
   })
 
   test('the candidate card: "2번" plays the second', async () => {
@@ -3995,14 +4015,26 @@ describe('Spotify through the real service (fix round 1)', () => {
   }
   const play: Intent = { kind: 'spotifyPlay', query: '아이유 좋은 날', want: 'any' }
 
-  test('no spotifyClientId: the rule misses and the AI reads the sentence as before', async () => {
+  // final review I1: never set up, the sentence goes exactly as if the Spotify rule did not exist
+  test('no spotifyClientId: the AI reads the sentence as before; its unknown is the ordinary one', async () => {
     const { s, fetch } = service('')
     const { orch, interpret, presented } = aiSetup([], { spotify: s, match: vi.fn(() => play) })
     await orch.handleTranscript('아이유 좋은 날 틀어줘')
-    expect(interpret).toHaveBeenCalled() // Haiku, then Sonnet once (the rules read it)
+    expect(interpret).toHaveBeenCalled()
     expect(interpret).toHaveBeenCalledWith('아이유 좋은 날 틀어줘', expect.anything())
     expect(fetch).not.toHaveBeenCalled()
-    expect(presented.some((p) => p.kind === 'bubble' && p.text.startsWith('Spotify를 연결하면'))).toBe(true) // the AI did not know either
+    expect(presented).toEqual([bubble('아직 모르는 명령이에요: 아이유 좋은 날 틀어줘')])
+  })
+
+  test('no spotifyClientId and no AI key: never the Spotify line; history says unknown, not miss', async () => {
+    const { s } = service('')
+    const { orch, presented, learning } = learnSetup([{ kind: 'error', reason: 'noKey' }, { kind: 'error', reason: 'noKey' }], { spotify: s, match: vi.fn(() => play) })
+    await orch.handleTranscript('아이유 좋은 날 틀어줘')
+    await orch.handleTranscript('아이유 좋은 날 틀어줘')
+    expect(presented.some((p) => p.kind === 'bubble' && p.text.includes('Spotify'))).toBe(false)
+    expect(presented.at(-1)).toEqual(bubble('아직 모르는 명령이에요: 아이유 좋은 날 틀어줘'))
+    const results = learning.record.mock.calls.map((c) => (c[0] as { result: string }).result)
+    expect(results).not.toContain('miss')
   })
 
   test('a client id but not connected: the not-connected line, no AI', async () => {

@@ -120,8 +120,10 @@ describe('connect over stdio', () => {
         env: {}
       })
     )
+    expect(c.alive()).toBe(true)
     const r = await c.call('get_weather', { city: '서울' }, 1000)
     expect(r).toMatchObject({ ok: false, error: 'gone' })
+    expect(c.alive()).toBe(false) // the manager starts it again before the next call
     if (r.ok) return
     expect(r.message).toContain('FAKE_KEY=***')
     expect(r.message).not.toContain('sk-test-SECRET')

@@ -14,7 +14,7 @@ test.each([
   ['멜로망스 선물 틀어줘', '멜로망스 선물', 'any'], // 물 inside a word is no water
   ['볼빨간사춘기 우주를 줄게 틀어줘', '볼빨간사춘기 우주를 줄게', 'any'],
   ['그 사람 틀어줘', '그 사람', 'any'], // a title that starts with 그
-  ['이 밤 들려줘', '이 밤', 'any'],
+  ['이 밤 틀어줘', '이 밤', 'any'], // 들려 alone is no song (final review I3)
   ['TVXQ 주문 틀어줘', 'TVXQ 주문', 'any'] // TV only as a word of its own
 ])('%s → spotifyPlay %s (%s)', (said, query, want) => {
   expect(parseSpotify(said)).toEqual({ kind: 'spotifyPlay', query, want })

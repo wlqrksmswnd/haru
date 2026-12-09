@@ -78,7 +78,7 @@ import { createKeyWindow, KEY_WINDOW } from './integrations/keyWindow'
 import { IntegrationKeys } from './integrations/keyStore'
 import { connect } from './integrations/mcpConnection'
 import { realMcpSpawner } from './integrations/mcpSpawner'
-import { IntegrationManager, START_DELAY_MS as INTEGRATION_START_DELAY_MS } from './integrations/manager'
+import { firstStart, IntegrationManager, INTEGRATIONS_PAUSED } from './integrations/manager'
 import {
   DEFAULT_CONFIG,
   DEFAULT_MEMORY,
@@ -361,9 +361,11 @@ function start(): void {
     },
     onIntegrationKeys: () => integrationKeyWindow.open(),
     onIntegrationRestart: () => {
+      // game mode: nothing is started and resting ones stay resting (design 3.2)
+      if (integrations?.paused()) return notify(bubble(INTEGRATIONS_PAUSED))
       notify(bubble('연동을 다시 켜는 중이에요'))
       void integrations?.restartAll().then(
-        () => notify(bubble('연동을 다시 켰어요')),
+        (r) => notify(bubble(r === 'paused' ? INTEGRATIONS_PAUSED : '연동을 다시 켰어요')),
         (err) => console.error('[haru] integrations restart failed:', err)
       )
     }
@@ -715,7 +717,9 @@ function start(): void {
         })
     },
     now: () => Date.now(),
-    exec
+    exec,
+    // game mode: a routine's read step or the tray must not start npx meanwhile
+    paused: () => gameMode.on
   })
   // Tray "연동 키 넣기": a normal focusable window, unlike the overlay
   const integrationKeyWindow = createKeyWindow({
@@ -758,8 +762,11 @@ function start(): void {
       }
     }
   })
-  /** Once per run: `ready` comes again after every game-mode resume, which must not start them. */
-  let integrationsStarted = false
+  /** Called on every voice `ready`: starts them once per run, never in game mode. */
+  const startIntegrationsOnce = firstStart(
+    () => void integrations?.startAll(),
+    () => quitting || gameMode.on
+  )
   // Written each start so an update of the helper's code takes effect; run with -File.
   const hostScript = path.join(app.getPath('userData'), 'desktop-host.ps1')
   try {
@@ -1251,12 +1258,7 @@ function start(): void {
         setTimeout(() => {
           if (!quitting) host.start()
         }, HOST_START_DELAY_MS)
-        if (!integrationsStarted) {
-          integrationsStarted = true
-          setTimeout(() => {
-            if (!quitting && !gameMode.on) void integrations?.startAll()
-          }, INTEGRATION_START_DELAY_MS)
-        }
+        startIntegrationsOnce()
         if (announceReady) {
           announceReady = false
           notify(bubble('다시 듣고 있어요'))

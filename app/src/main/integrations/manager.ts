@@ -3,6 +3,8 @@ import { killProcessTree } from '../tools/ports'
 import { usesKey, withKey, type CachedTools, type IntegrationProblem, type IntegrationSpec } from './config'
 import type { IntegrationKeys } from './keyStore'
 import type { McpConnection } from './mcpConnection'
+import { FALLBACK_CHARS } from './present'
+import { exposeIntegration } from './toolExpose'
 
 /** After the voice is ready, the enabled integrations are started this long later. */
 export const START_DELAY_MS = 10_000
@@ -13,6 +15,8 @@ export const CALL_TIMEOUT_MS = 20_000
 /** This many crashes within CRASH_WINDOW_MS and the integration rests until restarted from the tray. */
 export const CRASH_LIMIT = 3
 const CRASH_WINDOW_MS = 10 * 60_000
+/** A failure's server text shown to the user (a bubble), at most this long. */
+const FAILURE_CHARS = Math.min(FALLBACK_CHARS, 200)
 
 export type CachedToolsMap = Record<string, CachedTools>
 
@@ -32,9 +36,15 @@ export type ManagerDeps = {
   exec: Exec
   /** masked lines about failures; console.error by default */
   log?: (line: string) => void
+  /** Game mode (design 3.2): every server is stopped and none is started while this is true. */
+  paused?: () => boolean
 }
 
 const SCHEMA_REJECTED = '도구 모양을 API가 받지 않아요'
+/** Two integrations rode on the refused request: which one's tools the API refused is not known. */
+const SCHEMA_REJECTED_TOGETHER = '둘 중 하나의 도구 모양을 API가 받지 않음'
+/** A call or a tray restart during game mode. */
+export const INTEGRATIONS_PAUSED = '게임 모드라 연동을 쉬고 있어요'
 
 type State = {
   conn: McpConnection | null
@@ -50,6 +60,8 @@ type Started = { conn: McpConnection; tools: CachedTools['tools'] }
 type Ready = { spec: IntegrationSpec; secrets: string[] }
 
 const errText = (err: unknown): string => (err instanceof Error ? err.message : String(err))
+
+const cut = (text: string, n: number): string => [...text].slice(0, n).join('')
 
 /** Every string the manager keeps or hands out goes through this: keys never leave as text. */
 function mask(text: string, secrets: string[]): string {
@@ -69,8 +81,31 @@ function maskDeep<T>(v: T, secrets: string[]): T {
 }
 
 class StartTimeout extends Error {}
+/** Game mode: nothing is started (not a crash). */
+class Paused extends Error {}
 /** The start was superseded by stopAll (game mode, quit): not a crash. */
 class Stopped extends Error {}
+
+/**
+ * The run's first start of the integrations, `delayMs` after the voice is ready: call it on every
+ * `ready`. Once started it does nothing more (`ready` comes again after every game-mode resume).
+ * A delay that ends in game mode or while quitting (`skip`) is no start: the next `ready` tries
+ * again, so a first run in game mode still gets its tool lists (final review M2).
+ */
+export function firstStart(start: () => void, skip: () => boolean, delayMs = START_DELAY_MS): () => void {
+  let started = false
+  let waiting = false
+  return () => {
+    if (started || waiting) return
+    waiting = true
+    setTimeout(() => {
+      waiting = false
+      if (skip()) return
+      started = true
+      start()
+    }, delayMs)
+  }
+}
 
 /** Starts MCP servers, caches their tool lists, and rests the ones that keep dying. */
 export class IntegrationManager {
@@ -116,6 +151,21 @@ export class IntegrationManager {
     return s.crashes.length
   }
 
+  /** Game mode: nothing is started (the tray's restart says so instead). */
+  paused(): boolean {
+    return this.deps.paused?.() ?? false
+  }
+
+  /**
+   * A server's failure text as shown: a Korean lead, then the text (English, stderr) cut short
+   * (a bubble shows one paragraph, so ": " and not a new line). `masked` must already be masked:
+   * cutting first could split a key past the mask.
+   */
+  private failure(spec: IntegrationSpec, masked: string): string {
+    const text = cut(masked.replace(/\s+/g, ' ').trim(), FAILURE_CHARS)
+    return text ? `${spec.label} 연동이 실패했어요: ${text}` : `${spec.label} 연동이 실패했어요`
+  }
+
   private crashed(spec: IntegrationSpec, s: State, message: string): void {
     s.lastError = message
     s.crashes.push(this.deps.now())
@@ -138,6 +188,8 @@ export class IntegrationManager {
 
   /** Connect and refresh the tool cache; shared while in flight. Rejects with a masked message. */
   private start(spec: IntegrationSpec, r: Ready, s: State): Promise<McpConnection> {
+    // before s.starting is set: the crash count below never sees it
+    if (this.paused()) return Promise.reject(new Paused())
     if (s.starting) return s.starting
     const gen = this.generation
     let pid: number | undefined
@@ -193,7 +245,7 @@ export class IntegrationManager {
         this.crashed(
           spec,
           s,
-          err instanceof StartTimeout ? `${START_WAIT_MS / 1000}초 안에 켜지지 않았어요` : mask(errText(err), r.secrets)
+          err instanceof StartTimeout ? `${START_WAIT_MS / 1000}초 안에 켜지지 않았어요` : cut(mask(errText(err), r.secrets), FAILURE_CHARS)
         )
         throw err
       })
@@ -206,6 +258,7 @@ export class IntegrationManager {
   }
 
   async startAll(): Promise<void> {
+    if (this.paused()) return
     const jobs = this.deps.specs().flatMap((spec) => {
       if (!spec.enabled) return []
       const s = this.state(spec.name)
@@ -230,8 +283,9 @@ export class IntegrationManager {
     await Promise.all([...conns.map((c) => this.kill(c)), ...pids.map((p) => this.killPid(p))])
   }
 
-  /** Tray "연동 다시 켜기": resting ones get another chance. */
-  async restartAll(): Promise<void> {
+  /** Tray "연동 다시 켜기": resting ones get another chance; in game mode nothing changes ('paused'). */
+  async restartAll(): Promise<'done' | 'paused'> {
+    if (this.paused()) return 'paused'
     for (const s of this.states.values()) {
       s.resting = null
       s.crashes = []
@@ -239,6 +293,7 @@ export class IntegrationManager {
     }
     await this.stopAll()
     await this.startAll()
+    return 'done'
   }
 
   /** A new or removed key: only this integration is stopped and started again (resting ones too). */
@@ -287,16 +342,27 @@ export class IntegrationManager {
     const noAnswer = `${spec.label}이(가) 답하지 않아요`
     const stopped: CallResult = { ok: false, reason: 'failed', message: `${spec.label} 연동을 껐어요` }
     if (s.resting) return { ok: false, reason: 'resting', message: restingMsg }
+    if (this.paused()) return { ok: false, reason: 'failed', message: INTEGRATIONS_PAUSED }
 
     let conn = s.conn
+    if (conn && !conn.alive()) {
+      // Died since the last call (design 3.2: started again by the next call). Nothing was sent,
+      // so even a write tool is safe to send to the new one. That death is the one crash.
+      s.conn = null
+      this.crashed(spec, s, '서버가 꺼져 있었어요')
+      await this.kill(conn)
+      conn = null
+      if (s.resting) return { ok: false, reason: 'resting', message: restingMsg }
+    }
     if (!conn) {
       onWaiting()
       try {
         conn = await this.start(spec, r, s)
       } catch (err) {
         if (err instanceof Stopped) return stopped
+        if (err instanceof Paused) return { ok: false, reason: 'failed', message: INTEGRATIONS_PAUSED }
         if (err instanceof StartTimeout) return { ok: false, reason: 'timeout', message: noAnswer }
-        return { ok: false, reason: 'failed', message: s.lastError ?? mask(errText(err), r.secrets) }
+        return { ok: false, reason: 'failed', message: this.failure(spec, s.lastError ?? mask(errText(err), r.secrets)) }
       }
     }
 
@@ -308,25 +374,31 @@ export class IntegrationManager {
       // stopAll (game mode, quit) already took it away and killed it: not a crash
       if (s.conn !== conn) return stopped
       s.conn = null
-      this.crashed(spec, s, message)
+      this.crashed(spec, s, cut(message, FAILURE_CHARS))
       await this.kill(conn)
     }
-    return { ok: false, reason: 'failed', message }
+    return { ok: false, reason: 'failed', message: this.failure(spec, message) }
   }
 
-  /** The API refused the request because of this integration's tool schemas: it rests. */
-  markSchemaRejected(name: string): void {
+  /**
+   * The API refused the request because of this integration's tool schemas: it rests.
+   * `together`: two integrations rode on that request and both rest (the plan: no split retries).
+   */
+  markSchemaRejected(name: string, together = false): void {
     const s = this.state(name)
-    s.resting = SCHEMA_REJECTED
+    s.resting = together ? SCHEMA_REJECTED_TOGETHER : SCHEMA_REJECTED
     const conn = s.conn
     s.conn = null
     if (conn) void this.kill(conn)
   }
 
-  /** One line per integration for the tray's log panel; keys are never in them. */
+  /**
+   * One line per integration for the tray's log panel, then one per tool left out of the AI
+   * request and why (design 3.3/3.7); keys are never in them.
+   */
   statusLines(): string[] {
     const cache = this.deps.memory.get()
-    const lines = this.deps.specs().map((spec) => {
+    const lines = this.deps.specs().flatMap((spec) => {
       const s = this.states.get(spec.name)
       const r = spec.enabled ? this.ready(spec) : null
       const line = ((): string => {
@@ -339,7 +411,10 @@ export class IntegrationManager {
         const last = s?.lastError ? ` (마지막 오류: ${s.lastError})` : ''
         return `${spec.label}: 꺼져 있음${saved}${last}`
       })()
-      return r ? mask(line, r.secrets) : line
+      const dropped = cache[spec.name]
+        ? exposeIntegration(spec, cache[spec.name].tools).dropped.map((d) => `${spec.label}: ${d.tool} 빠짐(${d.reason})`)
+        : []
+      return [line, ...dropped].map((l) => (r ? mask(l, r.secrets) : l))
     })
     return [...lines, ...this.deps.problems().map((p) => `${p.name}: ${p.reason}`)]
   }

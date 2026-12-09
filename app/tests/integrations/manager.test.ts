@@ -3,6 +3,7 @@ import type { CachedTools, IntegrationSpec } from '../../src/main/integrations/c
 import type { CallResult as ConnResult, McpConnection } from '../../src/main/integrations/mcpConnection'
 import {
   CRASH_LIMIT,
+  firstStart,
   IntegrationManager,
   START_WAIT_MS,
   type CachedToolsMap
@@ -36,13 +37,15 @@ const tool = (name: string): CachedTools['tools'][number] => ({
   inputSchema: { type: 'object' }
 })
 
-type FakeConn = McpConnection & { closed: boolean; calls: string[] }
+type FakeConn = McpConnection & { closed: boolean; dead: boolean; calls: string[] }
 
 function fakeConn(opts: { pid?: number; tools?: string[]; result?: ConnResult } = {}): FakeConn {
   const c: FakeConn = {
     pid: opts.pid,
     closed: false,
+    dead: false,
     calls: [],
+    alive: () => !c.closed && !c.dead,
     listTools: async () => (opts.tools ?? ['get_weather', 'create_note']).map(tool),
     call: async (t) => {
       c.calls.push(t)
@@ -60,6 +63,7 @@ function setup(o: {
   keys?: Record<string, string>
   connect?: (spec: IntegrationSpec, onSpawn: (pid: number) => void) => Promise<McpConnection>
   memory?: CachedToolsMap
+  paused?: () => boolean
 }) {
   let t = 1_000_000
   let mem: CachedToolsMap = o.memory ?? {}
@@ -86,7 +90,8 @@ function setup(o: {
     },
     now: () => t,
     exec,
-    log: (l) => logged.push(l)
+    log: (l) => logged.push(l),
+    ...(o.paused ? { paused: o.paused } : {})
   })
   return {
     m,
@@ -385,7 +390,7 @@ describe('IntegrationManager', () => {
       connect: async () => fakeConn({ result: { ok: false, error: 'tool', message: `bad ${SECRET}` } })
     })
     const r = await s.m.call('linear', 'a', {}, () => {})
-    expect(r).toEqual({ ok: false, reason: 'failed', message: 'bad ***' })
+    expect(r).toEqual({ ok: false, reason: 'failed', message: '리니어 연동이 실패했어요: bad ***' })
   })
 
   test('a start that spawned and then failed has its tree killed', async () => {
@@ -484,5 +489,135 @@ describe('IntegrationManager', () => {
     expect(JSON.stringify(s.mem())).not.toContain(SECRET)
     expect(s.mem().linear.tools[0].description).toBe('uses ***')
     expect(await s.m.call('linear', 'who', {}, () => {})).toEqual({ ok: true, text: 'hello ***' })
+  })
+
+  // final review I2: a stdio server that died between calls is started again by the next call
+  test('a server that died between calls is started again within the call, one crash counted', async () => {
+    const first = fakeConn({ pid: 21 })
+    const second = fakeConn({ pid: 22 })
+    const conns = [first, second]
+    const s = setup({ connect: async () => conns.shift()! })
+    await s.m.startAll()
+    first.dead = true
+    const onWaiting = vi.fn()
+    expect(await s.m.call('notes', 'a', {}, onWaiting)).toEqual({ ok: true, text: 'ran a' })
+    expect(onWaiting).toHaveBeenCalledTimes(1)
+    expect(first.calls).toEqual([]) // nothing was sent to the dead one
+    expect(second.calls).toEqual(['a'])
+    expect(s.execs).toContainEqual(['taskkill', '/PID', '21', '/T', '/F'])
+    expect(s.connected).toHaveLength(2)
+  })
+
+  test('each death between calls is one crash; the one reaching the limit rests instead of starting', async () => {
+    const conns: FakeConn[] = []
+    const s = setup({
+      connect: async () => {
+        const c = fakeConn()
+        conns.push(c)
+        return c
+      }
+    })
+    // counted twice, a death would rest it before CRASH_LIMIT calls
+    for (let i = 0; i < CRASH_LIMIT; i++) {
+      expect(await s.m.call('notes', 'a', {}, () => {})).toEqual({ ok: true, text: 'ran a' })
+      conns[conns.length - 1].dead = true
+    }
+    expect(await s.m.call('notes', 'a', {}, () => {})).toMatchObject({ ok: false, reason: 'resting' })
+    expect(s.connected).toHaveLength(CRASH_LIMIT)
+    expect(s.m.statusLines()).toContain(`노트: 쉬는 중(${CRASH_LIMIT}번 죽음)`)
+  })
+
+  // final review I4: game mode rests every server; nothing starts them meanwhile
+  test('while paused (game mode) a call starts nothing, answers in Korean and counts no crash', async () => {
+    let paused = true
+    const s = setup({ paused: () => paused, memory: { notes: { fetchedAt: 1, tools: [tool('a')] } } })
+    const onWaiting = vi.fn()
+    expect(await s.m.call('notes', 'a', {}, onWaiting)).toEqual({
+      ok: false,
+      reason: 'failed',
+      message: '게임 모드라 연동을 쉬고 있어요'
+    })
+    expect(onWaiting).not.toHaveBeenCalled()
+    await s.m.startAll()
+    await s.m.restart('notes')
+    expect(s.connected).toEqual([])
+    expect(s.m.statusLines()[0]).toBe('노트: 꺼져 있음, 저장된 도구 1개')
+    paused = false
+    expect(await s.m.call('notes', 'a', {}, () => {})).toMatchObject({ ok: true })
+  })
+
+  test('restartAll while paused starts nothing, keeps the resting state and says so', async () => {
+    let paused = false
+    const s = setup({ paused: () => paused, memory: { notes: { fetchedAt: 1, tools: [tool('a')] } } })
+    s.m.markSchemaRejected('notes')
+    paused = true
+    expect(await s.m.restartAll()).toBe('paused')
+    expect(s.connected).toEqual([])
+    expect(s.m.statusLines()).toContain('노트: 쉬는 중(도구 모양을 API가 받지 않아요)')
+    paused = false
+    expect(await s.m.restartAll()).toBe('done')
+    expect(s.connected).toHaveLength(1)
+  })
+
+  // final review I5: the status lists the tools left out of the AI request and why
+  test('statusLines lists dropped tools with the reason', () => {
+    const big = { type: 'object', properties: { x: { type: 'string', description: 'y'.repeat(2_000) } } }
+    const s = setup({
+      memory: {
+        notes: {
+          fetchedAt: 1,
+          tools: [tool('a'), { name: 'list', description: '', inputSchema: { type: 'array' } }, { name: 'huge', description: '', inputSchema: big }]
+        }
+      }
+    })
+    const lines = s.m.statusLines()
+    expect(lines).toContain('노트: list 빠짐(입력 모양이 object가 아니에요)')
+    expect(lines).toContain('노트: huge 빠짐(입력 모양이 1500자를 넘어요)')
+  })
+
+  test('two integrations rested together after a 400 say one of them was refused', () => {
+    const s = setup({ specs: [notes, linear], keys: { linear: SECRET } })
+    s.m.markSchemaRejected('notes', true)
+    s.m.markSchemaRejected('linear', true)
+    expect(s.m.statusLines()).toContain('노트: 쉬는 중(둘 중 하나의 도구 모양을 API가 받지 않음)')
+    expect(s.m.statusLines()).toContain('리니어: 쉬는 중(둘 중 하나의 도구 모양을 API가 받지 않음)')
+  })
+
+  // final review M4: a failure's server text under a Korean lead line, cut short, masked
+  test('a failed tool or gone server shows a Korean lead line and the server text cut short', async () => {
+    const long = `${SECRET} ` + 'e'.repeat(1_000)
+    const s = setup({
+      specs: [linear],
+      keys: { linear: SECRET },
+      connect: async () => fakeConn({ result: { ok: false, error: 'tool', message: long } })
+    })
+    const r = await s.m.call('linear', 'a', {}, () => {})
+    expect(r.ok).toBe(false)
+    const msg = r.ok ? '' : r.message
+    expect(msg.startsWith('리니어 연동이 실패했어요: *** e')).toBe(true)
+    expect(msg).not.toContain('SECRET')
+    expect(msg.length).toBeLessThan(300)
+  })
+})
+
+// final review M2: a first start skipped for game mode is tried again on the next voice ready
+describe('firstStart', () => {
+  test('starts once, after the delay, on the first ready outside game mode', async () => {
+    let game = true
+    const start = vi.fn()
+    const ready = firstStart(start, () => game, 10_000)
+    ready()
+    ready() // a second ready while waiting: still one timer
+    await vi.advanceTimersByTimeAsync(10_000)
+    expect(start).not.toHaveBeenCalled() // game mode when the delay ended
+    game = false
+    ready() // the ready after game mode
+    await vi.advanceTimersByTimeAsync(9_999)
+    expect(start).not.toHaveBeenCalled()
+    await vi.advanceTimersByTimeAsync(1)
+    expect(start).toHaveBeenCalledTimes(1)
+    ready()
+    await vi.advanceTimersByTimeAsync(10_000)
+    expect(start).toHaveBeenCalledTimes(1)
   })
 })

@@ -12,6 +12,8 @@ export type CallResult =
 export type McpConnection = {
   /** stdio only: the launched process, whose tree is killed on stop (close() alone leaves npx's node). */
   pid?: number
+  /** False once the connection closed (the server died or was closed): a call would send nothing. */
+  alive(): boolean
   listTools(): Promise<CachedTools['tools']>
   call(tool: string, args: Record<string, unknown>, timeoutMs: number): Promise<CallResult>
   close(): Promise<void>
@@ -78,6 +80,7 @@ export async function connect(spec: IntegrationSpec, deps: ConnectDeps): Promise
 
   return {
     pid: pid(),
+    alive: () => !closed,
     async listTools() {
       const out: CachedTools['tools'] = []
       let cursor: string | undefined

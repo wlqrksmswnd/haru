@@ -102,6 +102,11 @@ export class SpotifyService {
     return this.client.state === 'connected'
   }
 
+  /** Whether Spotify was ever set up (a client id in config.json); without it the play rule does not exist. */
+  configured(): boolean {
+    return this.d.clientId().trim() !== ''
+  }
+
   async connect(): Promise<void> {
     const clientId = this.d.clientId().trim()
     if (!clientId) return this.d.notify(bubble(NO_CLIENT_ID))

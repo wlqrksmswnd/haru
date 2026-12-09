@@ -131,8 +131,9 @@ export type Deps = {
   /**
    * Spotify's Web API (stage 3.5-8); absent = never connected. play and set answer "not connected"
    * themselves; a set that fails (no Premium, no device) leaves the press to pressControl.
+   * Not `configured()` (no client id): the play rule is as if it did not exist (final review I1).
    */
-  spotify?: Pick<SpotifyService, 'connected' | 'play' | 'nowPlaying' | 'set'>
+  spotify?: Pick<SpotifyService, 'connected' | 'configured' | 'play' | 'nowPlaying' | 'set'>
   /** Whether a Start-menu shortcut has exactly this name: "넷플릭스 틀어줘" starts that app, no search. */
   appNamed?: (name: string) => Promise<boolean>
   /** Opens a KakaoTalk or Discord room and types the message, never sending (stage 3.5-7). */
@@ -638,7 +639,7 @@ export class Orchestrator {
       return
     }
     const source = opts.source ?? 'hotkey'
-    const intent = this.deps.match(text)
+    const intent = this.matchRule(text)
     // whatever is said next ends a screen follow-up; a screen question sets it again
     const lastScreen = this.lastScreen
     this.lastScreen = null
@@ -759,6 +760,19 @@ export class Orchestrator {
       if (allowAsk && !plainMiss && (await this.offerCandidates(u))) return
       this.showUnknown(u, miss)
     }, u)
+  }
+
+  /**
+   * The rules' reading. Spotify never set up (no client id): a play sentence is read as if the
+   * Spotify rule did not exist. No later rule reads a 틀어/들려/재생해 sentence (they were null on
+   * main), so that is null: the learned phrases and the AI get it as before, and no "Spotify를
+   * 연결하면…" line comes up for someone who never wanted Spotify.
+   */
+  private matchRule(text: string): Intent | null {
+    const intent = this.deps.match(text)
+    const sp = this.deps.spotify
+    if (intent?.kind === 'spotifyPlay' && sp && !this.safely(() => sp.configured())) return null
+    return intent
   }
 
   /**
@@ -988,7 +1002,9 @@ export class Orchestrator {
     if (r.usage) (u.ai ??= []).push({ model: r.usage.model, ms: r.usage.ms, usd: r.usage.usd })
     if (model) console.log('[haru] escalated to', model, r.kind)
     // The API refused these integrations' tool schemas: they rest until restarted from the tray
-    if (m) for (const name of r.rejectedIntegrations ?? []) this.safely(() => m.markSchemaRejected(name))
+    // (two on the request: which one was refused is not known, both rest saying so)
+    const rejected = r.rejectedIntegrations ?? []
+    if (m) for (const name of rejected) this.safely(() => m.markSchemaRejected(name, rejected.length > 1))
     // A call of an integration or tool not available now is like a sentence nobody understood
     if (r.kind === 'intent' && r.intent.kind === 'integrationCall' && !this.integrationTool(r.intent)) {
       return { kind: 'unknown' }
@@ -1255,7 +1271,7 @@ export class Orchestrator {
       this.safely(() => l.record({ text: name, source: u.source, by: 'ai', kind, result: 'ok', ai: u.ai }))
     }
     for (const step of steps) {
-      const read = this.deps.match(step)
+      const read = this.matchRule(step)
       let intent: ExecIntent | null = read && isExec(read) ? read : null
       // "물 마시라고 알려줘" in a routine: a reminder at the routine's own time
       const notice = !intent && kind === 'defineRoutine' ? parseNotice(step) : null
@@ -2066,10 +2082,15 @@ export class Orchestrator {
         }
         return this.press(intent)
       }
-      case 'spotifyPlay':
+      case 'spotifyPlay': {
+        const sp = d.spotify
+        if (!sp) return { present: bubble(SPOTIFY_NOT_CONNECTED) }
+        // never set up: play() says so (a miss) without the Start-menu walk below
+        if (!this.safely(() => sp.configured())) return sp.play(intent.query, intent.want)
         // "넷플릭스 틀어줘" with that app installed: the app, no search
         if (d.appNamed && (await d.appNamed(intent.query))) return d.launchApp(intent.query)
-        return d.spotify ? d.spotify.play(intent.query, intent.want) : { present: bubble(SPOTIFY_NOT_CONNECTED) }
+        return sp.play(intent.query, intent.want)
+      }
       case 'spotifyNow': {
         const o = d.spotify ? await d.spotify.nowPlaying() : null
         // not connected or nothing playing: the next stage answers (a screen question on a video)

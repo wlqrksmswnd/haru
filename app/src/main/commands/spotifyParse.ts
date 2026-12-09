@@ -10,7 +10,12 @@ import { APP_ALIASES } from '../tools/apps'
 export type SpotifyWant = 'any' | 'playlist' | 'artist'
 
 const TAIL = '(?:\\s*(?:줘|주세요|줄래|봐|요))*$'
-const PLAY = new RegExp(`^(.+?)\\s*(?:을|를)?\\s*(?:좀\\s*)?(?:틀어|재생해|들려)${TAIL}`)
+const PLAY = new RegExp(`^(.+?)\\s*(?:을|를)?\\s*(?:좀\\s*)?(틀어|재생해|들려)${TAIL}`)
+/**
+ * 들려·재생해 are said of weather, jokes, recordings and files too ("오늘 날씨 들려줘", "녹음 파일
+ * 재생해줘"): only with a music word or Spotify in the sentence (final review I3). 틀어 alone is enough.
+ */
+const MUSIC_WORD = /노래|곡|음악|플레이\s*리스트|앨범|스포티파이|spotify/i
 /** "스포티파이에서 …", "Spotify로 …": Spotify said as the place to play on. */
 const ON_SPOTIFY = /^(?:스포티파이|spotify)\s*(?:에서|으로|로)\s*/i
 /** "유튜브에서 …", "멜론으로 …": another place to play on (a site search or the AI). */
@@ -97,6 +102,7 @@ export function parseSpotify(t: string): Intent | null {
   }
   const m = t.match(PLAY)
   if (!m) return null
+  if (m[2] !== '틀어' && !MUSIC_WORD.test(t)) return null
   let said = m[1].trim()
   const on = said.match(ON_SPOTIFY)
   if (on) said = said.slice(on[0].length)

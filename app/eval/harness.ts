@@ -602,6 +602,7 @@ export async function runCase(
     },
     spotify: {
       connected: () => true,
+      configured: () => true,
       play: async (query, want) => {
         actions.push({ do: 'spotifyPlay', query, want })
         return { ...say(`${query} 틀었어요`), ok: true }
