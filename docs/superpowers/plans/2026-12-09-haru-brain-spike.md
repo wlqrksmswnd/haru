@@ -2,7 +2,9 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Goal:** 이 PC에서 Hermes Agent와 Honcho를 실제로 띄워 3.6단계 설계가 ⓪에 맡긴 질문에 답하고, 속도·비용을 재서 "계속할지" 관문을 판정한다.
+**Goal:** 이 PC에서 Hermes Agent를 실제로 띄워 3.6단계 설계가 ⓪에 맡긴 질문에 답하고, **같은 문장·같은 도구로 "하루가 직접 도는 가벼운 도구 반복"(비교군)과 속도·비용·정확도를 비교**해 뇌를 Hermes로 할지 직접 만들지 정한다.
+
+> **2026-12-09 바뀜 (사용자와 상의)**: ① **Honcho는 이번 시험에서 뺀다**(Task 5 미룸). 과도한 맥락 기억(기억 오염·비밀 새기·분석 비용)이 문제라서, 기억 없이 뇌만 먼저 비교한다. ② **Task 3b(직접 반복)를 더한다**: 똑똑함은 Hermes가 아니라 안의 Claude 모델에서 오므로, 대화 이어 가기·여러 단계 일을 `@anthropic-ai/sdk` 도구 반복 + 세션 기록으로 하루가 직접 해도 되는지 같은 자로 잰다. ③ 마이크 없이 돌릴 수 있는 시험이라 사용자의 실사용(다음 주) 전에 Claude가 할 수 있다. 사용자 손이 필요한 것은 Hermes 설치(Task 1 Step 2)뿐.
 
 **Architecture:** 하루 코드(`app/src`, `voice/`)는 건드리지 않는다. 시험용 Node 스크립트를 `app/spike/brain/`(앱의 `node_modules`를 그대로 씀)에 두고, Hermes를 그 스크립트의 자식 프로세스로 띄워 API·MCP·Honcho를 찔러 본다. 스크립트는 버리는 코드라 `spike/brain` 브랜치에만 남기고, **결과는 이 계획의 "기록" 절만 `main`에 커밋한다.**
 
@@ -41,7 +43,9 @@
 - `app/spike/brain/probe-api.mjs` — Task 2: 스트리밍·세션·취소·동시 세션
 - `app/spike/brain/fake-haru-mcp.mjs` — Task 3: 가짜 하루 MCP 서버(Streamable HTTP, 토큰)
 - `app/spike/brain/probe-tools.mjs` — Task 3·4: 도구 하나 말의 속도, 승인 흐름, 이미지 저장
-- `app/spike/brain/probe-honcho.mjs` — Task 5: Honcho 쓰기·읽기·잊기, TS SDK
+- `app/spike/brain/direct-loop.mjs` — Task 3b: 비교군. `@anthropic-ai/sdk` 도구 반복 + 세션 기록(메모리 안 배열)
+- `app/spike/brain/probe-compare.mjs` — Task 3b: 같은 문장 묶음을 Hermes·직접 반복에 보내 같은 표로 잼
+- `app/spike/brain/probe-honcho.mjs` — Task 5(미룸): Honcho 쓰기·읽기·잊기, TS SDK
 - `app/spike/brain/results/` — 결과 JSON·SSE 원본(커밋 안 함, `.gitignore`)
 
 ---
@@ -119,7 +123,30 @@
 - [ ] **Step 3: 판단** — 승인 요청을 하루 카드로 이을 수 있으면 "터미널을 켜고 승인을 카드로" 대안을, 아니면 설계대로 "터미널 끄고 하루 `runPowerShell`"을 기록에 적는다. 한 말에 확인 두 번(Hermes 승인 + 하루 카드)이 생기지 않는 쪽을 고른다(설계 7절 실패 조건).
 - [ ] **Step 4: 원래대로** — 터미널 도구를 다시 끄고 `git commit -m "chore(spike): probe hermes approval flow"`
 
-### Task 5: Honcho — 쓰기·읽기·같은 peer·잊기·비밀 걸러내기 위치
+### Task 3b: 직접 반복(비교군) — 같은 문장, 같은 도구, 같은 표
+
+**Files:**
+- Create: `app/spike/brain/direct-loop.mjs`, `app/spike/brain/probe-compare.mjs`
+- Modify: "기록" 3b번
+
+**Interfaces:**
+- Consumes: Task 3의 `startFakeHaruMcp`(같은 가짜 도구 세 개를 MCP 클라이언트로 받아 Anthropic 도구 정의로 바꿈), Task 2의 `streamChat`
+- Produces: `directChat({sessionId, text, signal}) -> AsyncIterable<{type, data, atMs}>`(Task 2 `streamChat`과 같은 이벤트 모양: 글 조각·도구 시작/끝·끝). 세션은 메모리 안 `Map<sessionId, messages[]>`, 시스템 프롬프트는 하루 성격 몇 줄 + 오늘 날짜만(목표 2k 토큰 이하), 프롬프트 캐시 켬. 모델은 Hermes와 같게 Haiku 5.5(effort low), 도구 반복 상한 8번.
+
+- [ ] **Step 1: 직접 반복** — `@anthropic-ai/sdk`(이미 의존성)의 스트리밍 + 도구 호출 반복으로 `direct-loop.mjs` 작성. 도구는 Task 3 가짜 MCP 서버에 MCP 클라이언트로 붙어 받는다(실제 단계에서 하루 도구를 직접 부를 때와 거의 같은 비용을 흉내). 고정 프롬프트 토큰 수를 `countTokens`로 재 기록한다.
+- [ ] **Step 2: 맥락만 넣기** — 세션 배열에 모델을 부르지 않고 "크롬 켜줘"/"크롬을 켰어요"를 넣은 뒤 "아니 엣지로"를 보내 앞 맥락을 쓰는지 본다(Task 2 Step 5와 같은 시험).
+- [ ] **Step 3: 같은 문장 묶음** — `probe-compare.mjs`가 아래 묶음을 Hermes(Task 2·3 방식)와 직접 반복에 **번갈아** 보내(순서 효과를 줄임) 웜 상태로 잰다. 각 문장 3번.
+  - 도구 하나 말 10개(Task 3 Step 4와 같은 문장)
+  - 이어 말하기 3쌍: "크롬 켜줘"→"아니 엣지로", "메모장 열어줘"→"거기에 안녕하세요 입력해줘", "날씨 어때?"(도구 없음)→"그럼 내일은?"
+  - 여러 단계 일 2개: "메모장 열고 안녕하세요 입력해줘", "크롬 켜고 화면 보고 뭐가 있는지 말해줘"
+  - 대화 3개(도구 없음): "오늘 저녁 뭐 먹을지 같이 정해줘", "방금 한 말 요약해줘", "한국 역사 세 문단으로 설명해줘"(긴 답)
+- [ ] **Step 4: 잴 것(두 쪽 같은 열)** — 첫 조각·끝 중앙값·최대, 도구 정확도(맞는 도구와 인자 n/N), 이어 말하기 성공 n/3, 한 번 평균 비용(입력·출력·캐시 쓰기·읽기 토큰), 6분 쉬고 보낸 첫 말(5분 캐시가 끊긴 상태)의 시간·비용. 받은 글의 한글이 깨지지 않았는지.
+- [ ] **Step 5: 마이크에서 결과까지 추정** — 하루 `history.jsonl`·음성 로그에서 최근 받아쓰기 시간(말 끝 → transcript) 중앙값을 구해 두 쪽 끝 시간에 더한 "사용자가 기다리는 시간"을 표에 같이 적는다. 로그가 모자라면 `bench_asr` 결과의 받아쓰기 시간을 쓴다.
+- [ ] **Step 6: 기록·커밋** — "기록" 3b번, `git commit -m "chore(spike): compare hermes with a direct tool loop"`
+
+### Task 5 (미룸, 2026-12-09): Honcho — 쓰기·읽기·같은 peer·잊기·비밀 걸러내기 위치
+
+> **이번 시험에서는 하지 않는다**(위 "2026-12-09 바뀜"). 기억이 필요하다고 정하면 그때 이 Task를 다시 보되, 기억 오염(메일·웹 글 속 지시가 사실로 저장돼 나중에 맥락으로 불려 오는 것) 막기와 출처 표시를 시험 항목에 더한다. 아래는 원래 내용 그대로.
 
 **Files:**
 - Create: `app/spike/brain/probe-honcho.mjs`
@@ -148,15 +175,14 @@
 **Files:**
 - Modify: 이 계획의 "기록" 6번(main), `docs/roadmap.md` 3.6단계 ⓪ 줄에 `[추가]` 결과 한 줄
 
-- [ ] **Step 1: 비용** — Task 2~5에서 쓴 API 금액 합계와 "도구 하나 말" 한 번 평균 비용(입력·출력·캐시 토큰)을 Anthropic 사용량에서 계산한다. 설계 5.6의 한 달 추정($30~40)을 이 값으로 다시 계산한다.
-- [ ] **Step 2: 관문** — 아래 둘 중 하나라도 걸리면 **실패**, 아니면 **통과**:
+- [ ] **Step 1: 비용** — Task 2~4·3b에서 쓴 API 금액 합계와 "도구 하나 말" 한 번 평균 비용(입력·출력·캐시 토큰)을 Hermes·직접 반복 각각 계산한다. 설계 5.6의 한 달 추정($30~40, Honcho 몫 제외)을 두 값으로 다시 계산한다.
+- [ ] **Step 2: 관문과 비교** — Hermes 쪽이 아래에 걸리면 **Hermes 실패**:
   - Task 3 Step 4의 웜 중앙값 `totalMs` > 5000
-  - Task 5 Step 2~3에서 어떤 버전 조합으로도 Honcho 쓰기·읽기가 안 됨
-  - Task 5 Step 1에서 Docker 없이 Honcho를 띄우지 못함, 또는 Step 1d 메모리가 1GB를 크게 넘음(이 경우 Honcho 클라우드나 Docker + WSL 메모리 상한을 사용자와 다시 정함)
+  - 그다음 Task 3b 표로 고른다. **직접 반복을 추천**하는 경우: 도구 정확도·이어 말하기가 Hermes와 같거나 낫고, 끝 중앙값이나 한 번 비용이 눈에 띄게 낮을 때(대략 30% 이상). **Hermes를 추천**하는 경우: 여러 단계 일·대화의 정확도가 분명히 낫거나, 직접 반복으로는 세션·취소·배경 일을 만들기 어렵다는 것이 시험에서 드러났을 때. 둘 다 아니면 표와 함께 사용자에게 고르게 한다. 스킬·예약 작업·메신저(Hermes가 앞서는 덤)는 판단에 따로 적는다.
 - [ ] **Step 3: 정한 것 표 채우기** — "기록" 6번 표(설계 9절 "⓪ 시험이 정하는 것")를 모두 채운다. 비어 있는 칸이 있으면 무엇이 막았는지 적는다.
-- [ ] **Step 4: 정리** — Hermes·Honcho 컨테이너를 끄고, `%APPDATA%\Haru\hermes-spike`는 남겨 둔다(① 계획에서 지울지 정함). 남은 프로세스 0 확인.
+- [ ] **Step 4: 정리** — Hermes와 가짜 MCP 서버를 끄고, `%APPDATA%\Haru\hermes-spike`는 남겨 둔다(① 계획에서 지울지 정함). 남은 프로세스 0 확인.
 - [ ] **Step 5: main에 기록만** — `git switch main`, 이 계획 파일과 로드맵 한 줄만 `spike/brain`에서 가져와(`git checkout spike/brain -- <두 파일>`) 커밋: `docs(brain): record stage 3.6 spike results`. `spike/brain` 브랜치는 지우지 않고 남긴다(합치지 않음).
-- [ ] **Step 6: 사용자에게 보고** — 관문 결과·정한 것·비용을 알리고, 통과면 ① 뇌 연결 계획을 쓰자고, 실패면 설계 3절 방식 B·C나 Honcho 클라우드 등 대안을 함께 정하자고 한다.
+- [ ] **Step 6: 사용자에게 보고** — 관문 결과·비교 표·추천과 비용을 알리고, 고른 쪽으로 설계 문서(`specs/2026-12-09-haru-brain-memory-design.md`)를 고칠지와 ① 뇌 연결 계획을 함께 정한다. 기억(Honcho 또는 더 가벼운 방식)은 그 뒤에 따로 정한다.
 
 ---
 
@@ -181,7 +207,21 @@
 
 3. **MCP 길**: 도구 세 개가 더한 prompt 토큰 / 진행 이벤트 모양 / **도구 하나 말 웜 첫 조각·끝 중앙값·최대, 정확도 n/10** / 기다리는 도구 / 출처가 실리나 / 이미지가 저장되나 / 모델 나눠 쓰기
 4. **승인 흐름**: 이벤트 모양 / API로 승인 가능? / 고른 방식
-5. **Honcho**: PostgreSQL 버전 / pgvector(공식 빌드·비공식, 출처·해시) / Windows 설치에서 막힌 곳과 고친 방법 / 메모리(쉼·사용 뒤) / 끄기·다시 띄우기 시간 / 고정 조합(서버 태그, 플러그인, SDK) / 시도한 조합 / 워크스페이스·peer 이름 / 쓰기 확인 / 다른 세션 읽기와 지연 / 하루 쪽 쓰기 / 잊기 범위 / 비밀이 남는 곳과 고른 걸러내기 자리 / Honcho 꺼졌을 때 / 덤프 크기·시간
+
+3b. **Hermes와 직접 반복 비교** (웜, 각 문장 3번)
+
+| 항목 | Hermes | 직접 반복 |
+|---|---|---|
+| 고정 프롬프트 토큰 | | |
+| 도구 하나 말: 첫 조각·끝 중앙값·최대 / 정확도 n/30 | | |
+| 이어 말하기 성공 n/9 | | |
+| 여러 단계 일: 끝 중앙값 / 성공 n/6 | | |
+| 대화: 첫 조각 중앙값 / 답 품질 메모 | | |
+| 한 번 평균 비용(도구 하나 말 / 여러 단계) | | |
+| 캐시 끊긴 뒤 첫 말: 시간·비용 | | |
+| 마이크에서 결과까지 추정(받아쓰기 + 끝) | | |
+
+5. **Honcho (미룸)**: PostgreSQL 버전 / pgvector(공식 빌드·비공식, 출처·해시) / Windows 설치에서 막힌 곳과 고친 방법 / 메모리(쉼·사용 뒤) / 끄기·다시 띄우기 시간 / 고정 조합(서버 태그, 플러그인, SDK) / 시도한 조합 / 워크스페이스·peer 이름 / 쓰기 확인 / 다른 세션 읽기와 지연 / 하루 쪽 쓰기 / 잊기 범위 / 비밀이 남는 곳과 고른 걸러내기 자리 / Honcho 꺼졌을 때 / 덤프 크기·시간
 6. **관문과 정한 것**: 관문 통과·실패와 근거 / 비용 합계·말 한 번 평균·한 달 재추정
 
 | 설계 9절 "⓪이 정하는 것" | 정한 값 |
