@@ -271,7 +271,7 @@ askScreen?: ScreenAsk
 ### Task 8: PC 확인과 문서
 
 **Files:**
-- Modify: 이 계획의 "기록", `docs/superpowers/plans/2026-12-01-haru-core-loop.md`(3.5단계 6번 `[추가]`), `CLAUDE.md`(구조에 "화면 보기" 절, 현재 상태 문장)
+- Modify: 이 계획의 "기록", `docs/superpowers/plans/done/2026-12-01-haru-core-loop.md`(3.5단계 6번 `[추가]`), `CLAUDE.md`(구조에 "화면 보기" 절, 현재 상태 문장)
 
 - [ ] **Step 1: 개발 앱 실제 확인 — Claude가 직접**(백업·복원 규칙 그대로: `%APPDATA%\Haru`·`~\.claude\settings.json` 해시) — 사용자에게 넘기지 않고 Claude가 실제 키로 개발 앱을 띄워 단축키 경로(가짜 음성, CDP 조작)로 아래를 모두 해 본다. 설정 창 열기·마우스 옮기기·화면 찍어 보기도 Claude가 한다:
   1. 설정 앱 디스플레이 페이지를 띄우고 마우스를 나이트 라이트 근처에 둔 채 "나이트 라이트 어디서 켜" → 카드 + 화면 고리가 스위치 위, 6초 뒤 사라짐.

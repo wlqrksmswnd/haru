@@ -8,7 +8,7 @@
 
 **Tech Stack:** 기존 + `sherpa-onnx`(2.0.1로 측정), 모델 `sherpa-onnx-streaming-zipformer-korean` int8(약 160MB, 커밋하지 않고 받는 도구로 받음).
 
-**Spec:** `docs/superpowers/specs/2026-12-01-haru-design.md` 4절 표(호출어: CPU에서 상시 실행, 무료), 5.3(끝의 "야"까지 들어야 깸, 단축키 병행). 이전 계획 `docs/superpowers/plans/2026-12-02-haru-wake-word.md`(Task 4~6의 프로토콜·트레이·설정은 그대로 유지).
+**Spec:** `docs/superpowers/specs/2026-12-01-haru-design.md` 4절 표(호출어: CPU에서 상시 실행, 무료), 5.3(끝의 "야"까지 들어야 깸, 단축키 병행). 이전 계획 `docs/superpowers/plans/done/2026-12-02-haru-wake-word.md`(Task 4~6의 프로토콜·트레이·설정은 그대로 유지).
 
 ### 왜 바꾸나 (2026-12-03~04 측정)
 

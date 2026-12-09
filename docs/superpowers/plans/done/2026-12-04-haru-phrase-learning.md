@@ -307,7 +307,7 @@ test('PhraseBook learn/forget/used and cap 500 drops least recently used', () =>
 ### Task 7: 앱 연결과 문서
 
 **Files:**
-- Modify: `app/src/main/index.ts`, `CLAUDE.md`, `docs/superpowers/plans/2026-12-01-haru-core-loop.md`
+- Modify: `app/src/main/index.ts`, `CLAUDE.md`, `docs/superpowers/plans/done/2026-12-01-haru-core-loop.md`
 
 **Interfaces:**
 - Consumes: Task 1~6 전부.

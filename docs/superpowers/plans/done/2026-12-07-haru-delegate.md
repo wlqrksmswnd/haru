@@ -48,7 +48,7 @@
 - 에이전트 실행에 `--dangerously-skip-permissions`·`bypassPermissions`·`--allow-dangerously-skip-permissions`를 **어떤 경우에도** 넘기지 않는다(안전 모드를 꺼도, 설계 4절). Task 3 테스트가 인자에 없음을 지킨다.
 - AI 예산(설계 2절): `delegate`를 고르는 것은 Haiku 한 번(지금 예산 그대로). 에이전트 비용은 요금제라 `aiBudget`에 넣지 않고, stream-json `result`의 `total_cost_usd`(있으면)를 기록 `ai` 필드가 아니라 `agent` 필드에 따로 남긴다.
 - 프롬프트 크기(`tests/ai/budget.test.ts`): 기본 29,000자, 모든 묶음 33,000자, strict 도구 20개, strict 선택 속성 24개(그대로).
-- 실패 조건(설계 6절): 평가 세트 기존 문장 점수가 떨어지면 안 된다. 특히 웹 질문("리액트 최신 버전 알려줘")·파일 찾기·앱 켜기가 `delegate`로 새면 안 된다. 끝에 `EVAL_REPEAT=3 npm run eval`로 `plans/2026-12-07-haru-watch-routines.md` "기록"의 기준(152/152)과 비교.
+- 실패 조건(설계 6절): 평가 세트 기존 문장 점수가 떨어지면 안 된다. 특히 웹 질문("리액트 최신 버전 알려줘")·파일 찾기·앱 켜기가 `delegate`로 새면 안 된다. 끝에 `EVAL_REPEAT=3 npm run eval`로 `plans/done/2026-12-07-haru-watch-routines.md` "기록"의 기준(152/152)과 비교.
 - **테스트와 PC 확인은 모두 Claude가 한다**(앞 계획들과 같은 방식: `%APPDATA%\Haru` 백업·되돌림, 가짜 음성, CDP 9333, 실제 키는 사용자 환경 변수에서). 실제 에이전트 실행은 사용자 요금제 사용량을 쓰므로 Task 1 실험 + Task 6 확인 합쳐 **10번 이하**, 작은 일로만. 사용자의 파일을 맡기는 일 대상으로 쓰지 않고, Claude가 만든 `바탕 화면\하루시험` 폴더만 쓴다(끝나면 휴지통으로).
 
 ## Review Focus

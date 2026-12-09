@@ -145,7 +145,7 @@
 ### Task 5: 문서와 PC 확인
 
 **Files:**
-- Modify: `CLAUDE.md`(명령 흐름에 설명·요약, 저장소에 `projectDescriptions`, AI에 보내는 것), `docs/superpowers/plans/2026-12-01-haru-core-loop.md`(3단계 `[추가] 프로젝트 한 줄 설명과 테스트 실패 AI 요약`에 결과)
+- Modify: `CLAUDE.md`(명령 흐름에 설명·요약, 저장소에 `projectDescriptions`, AI에 보내는 것), `docs/superpowers/plans/done/2026-12-01-haru-core-loop.md`(3단계 `[추가] 프로젝트 한 줄 설명과 테스트 실패 AI 요약`에 결과)
 
 - [ ] **Step 1: 문서 고치기**.
 - [ ] **Step 2: 전체 검증** — `app/`에서 `npm test`, `npm run typecheck`, `npx electron-vite build`.

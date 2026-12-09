@@ -1,0 +1,5 @@
+# 하루 구조: 파일
+
+[목차](README.md)
+
+**파일** (3.5단계 3번, 계획 `plans/done/2026-12-07-haru-files.md`): 매처(`commands/fileParse.ts`, 사이트 규칙 뒤·앱 규칙 앞)가 "도쿄 여행 메모 찾아줘"(`findFiles`, 종류 낱말 문서·사진·음악·동영상·폴더는 `kind`로), "다운로드 폴더 열어줘"(`openFolder`, 다운로드·바탕화면·내 문서는 "폴더" 없이도, 사진·음악 등은 "폴더"가 있어야: "사진 열어줘"는 사진 앱), "최근 파일 보여줘"(`recentFiles`)를 읽는다. "유튜브에서 ○○ 찾아줘"는 사이트 검색. `tools/files.ts`: 검색은 상주 도우미의 `search` 요청(ADODB `Search.CollatorDSO`, SQL은 `tools/fileSearch.ts` `searchSql`이 만들고 낱말은 글자·숫자만 남김, 경로는 번역되지 않은 `System.ItemUrl`)으로 사용자 폴더 안의 이름·내용을 찾고, 결과가 없거나 색인을 못 쓰면 바탕 화면·문서·다운로드·사진·음악·동영상을 **이름으로만** 걷는다(깊이 4, 5,000개, 2초, node_modules·AppData·점 폴더 제외. 이 PC의 색인엔 사용자 폴더가 없었다). 카드는 5개(줄마다 "N번 열기" `pick:i`·"N번 폴더" `reveal:i`), 실행 파일(`policy.ts` `isRunnableFile`: exe·ps1·bat·lnk·url 등)은 열지 않고 폴더만 보여 준다. 못 찾으면 `miss`로 AI가 다른 말로 다시 찾을 수 있고, 그래도 없으면 후보 카드 없이 "못 찾았어요". 최근 파일은 `%APPDATA%\Microsoft\Windows\Recent`의 .lnk 대상(도우미 `lnkTarget`) 중 있는 파일 8개. AI에는 `file` 묶음(`findFiles`·`openFolder`·`recentFiles`, 낱말 파일·문서·폴더·찾아·사진·메모·다운로드·내려받·최근 등)으로만 보낸다. 파일 내용은 AI에 보내지 않고, 실행 기록에는 찾기·최근 파일의 문장을 남기지 않는다. `openFolder`만 배운다(`project|{} 폴더 열어`).

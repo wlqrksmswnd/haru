@@ -288,7 +288,7 @@ for (const t of ['3시에 회의 잡아줘', '2번', '포트 3000 꺼줘', '8081
 ### Task 9: 평가 세트·PC 확인·문서
 
 **Files:**
-- Modify: `app/eval/cases.ts`, `app/eval/harness.ts`(가짜 `desktop`·`docker`·`clipboard`·`askText`, `Expect`에 새 `do`), `docs/superpowers/plans/2026-12-01-haru-core-loop.md`, `CLAUDE.md`, 이 계획 "기록"
+- Modify: `app/eval/cases.ts`, `app/eval/harness.ts`(가짜 `desktop`·`docker`·`clipboard`·`askText`, `Expect`에 새 `do`), `docs/superpowers/plans/done/2026-12-01-haru-core-loop.md`, `CLAUDE.md`, 이 계획 "기록"
 
 - [ ] **Step 1: 평가 문장 더하기** — 규칙(`layer: 'rule'`): "크롬 왼쪽, VS Code 오른쪽", "터미널 왼쪽으로", "코드는 큰 화면에, 크롬이랑 터미널은 노트북 화면에", "슬랙 꺼줘", "볼륨 30으로", "다음 곡", "유튜브 들어가줘", "지메일 열어줘"(앱 없음 → 사이트), "16 곱하기 5는?", "컨테이너 뭐 떠 있어?", "postgres 컨테이너 꺼줘"(확인 카드), "'집중 모드'라고 하면 슬랙 끄고 크롬 켜줘"(묶음 저장). AI(`layer: 'ai'`): "크롬 창 좀 반으로 나눠서 왼쪽에 둬", "소리 좀 확 줄여줘", "애플 홈페이지 열어줘", "레디스 좀 꺼 줘 도커에 있는 거". `npx vitest run tests/eval` 통과.
 - [ ] **Step 2: 평가** — `EVAL_REPEAT=3 npm run eval`, 기준과 비교해 "기록"에(기존 문장 점수가 떨어지면 원인을 고친다). 비용은 묶음 조합마다 캐시 쓰기가 늘어 오를 수 있으니, 캐시 쓰기를 뺀 값과 AI 중앙값으로도 비교한다.

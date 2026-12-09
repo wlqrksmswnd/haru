@@ -8,7 +8,7 @@
 
 **Tech Stack:** Python 3(`voice/haru_voice`, pytest, sherpa-onnx), TypeScript(Electron main·preload·renderer, vitest).
 
-**Spec:** 로드맵 `docs/superpowers/plans/2026-12-01-haru-core-loop.md` 3.5단계 `[추가] 알아들은 문장 보여주기`(2026-12-06 사용자 요청), 설계 `docs/superpowers/specs/2026-12-06-haru-general-assistant-design.md` 7절 개인정보.
+**Spec:** 로드맵 `docs/superpowers/plans/done/2026-12-01-haru-core-loop.md` 3.5단계 `[추가] 알아들은 문장 보여주기`(2026-12-06 사용자 요청), 설계 `docs/superpowers/specs/2026-12-06-haru-general-assistant-design.md` 7절 개인정보.
 
 ## 이 계획에서 정한 것 (내 판단, 사용자가 고쳐도 됨)
 
@@ -148,7 +148,7 @@ expect(fitTail('줄\n바꿈', 10)).toBe('줄 바꿈')
 ### Task 4: PC 확인(Claude)·문서
 
 **Files:**
-- Modify: `docs/superpowers/plans/2026-12-01-haru-core-loop.md`, `CLAUDE.md`, 이 계획 "기록"
+- Modify: `docs/superpowers/plans/done/2026-12-01-haru-core-loop.md`, `CLAUDE.md`, 이 계획 "기록"
 
 - [ ] **Step 1: PC 확인(Claude)** — `%APPDATA%\Haru`를 백업하고, 실제 음성 프로세스를 `HARU_VOICE_FEED`(Task 1의 시험 모드)로 띄워 `npm run dev`(CDP 9333). 녹음 세트의 명령 문장 셋(예: "크롬 켜줘"처럼 결과가 사용자 것을 건드리지 않는 것: "16 곱하기 5는?", "오늘 일정 알려줘"는 Google 연결 시 카드, "아직 모르는 말")을 차례로 넣고 듣기를 시작해(단축키 대신 앱의 듣기 요청: 개발용으로 `voice.listen()`을 부르는 CDP 평가 또는 F8을 Claude가 누름) CDP로 `#heard`의 글을 50ms마다 읽어 기록: ① 실시간 글이 녹음 중에 바뀌는지와 첫 글까지의 시간 ② 최종 문장으로 바뀌는지 ③ 결과 카드가 닫히면 같이 사라지는지 ④ 듣지 않는 동안 녹음 파일을 흘려도 `#heard`가 비어 있는지 ⑤ 녹음 끝 → 결과까지의 시간이 Task 1에서 잰 것과 같은지. 스크린샷 한 장으로 위치(캐릭터와 결과 사이, 겹침 없음)를 확인. 끝나면 되돌림.
 - [ ] **Step 2: 문서** — 로드맵 3.5단계 `[추가] 알아들은 문장 보여주기`에 결과, CLAUDE.md "구조"의 JSON Lines 출력 목록에 `partial{text}`, 오버레이 단락에 "들은 말" 줄과 `haru:heard`. 커밋. 최종 리뷰를 고친 뒤 main에 합친다(사용자 결정 2026-12-07: 확인 없이 진행).

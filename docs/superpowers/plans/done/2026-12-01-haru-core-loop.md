@@ -1,0 +1,481 @@
+# 하루 1단계: 핵심 루프 Implementation Plan
+
+> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
+
+**Goal:** 단축키를 누르고 한국어로 말하면, 하루가 규칙 기반으로 명령을 알아듣고 실행한 뒤 화면 구석 캐릭터의 말풍선/카드로 결과를 보여준다.
+
+**Architecture:** Electron(TypeScript) 앱이 오버레이 UI와 명령 처리(매칭 → 도구 실행 → 표시)를 맡는다. 녹음과 음성 인식은 Python 자식 프로세스(faster-whisper)가 맡고, 둘은 stdin/stdout JSON Lines로 통신한다. 모든 OS 호출(PowerShell, `code`, taskkill)은 주입 가능한 `exec` 함수를 거쳐서 단위 테스트에서 가짜로 바꿀 수 있다.
+
+**Tech Stack:** Electron + electron-vite (vanilla-ts 템플릿), TypeScript, Vitest, `get-windows`(앞에 있는 창 정보) / Python 3.11+, faster-whisper, sounddevice, numpy, pytest.
+
+**Spec:** `docs/superpowers/specs/2026-12-01-haru-design.md`
+
+**전체 로드맵**: `docs/roadmap.md`로 옮겼다(2026-12-09). 옛 원문은 `docs/roadmap-archive.md`.
+
+## Global Constraints
+
+- Windows 11 전용. 셸은 Windows PowerShell 5.1 (`powershell.exe -NoProfile -Command`). WSL 비지원.
+- GPU: RTX 4050 Laptop (VRAM 6GB). 음성 모델은 GPU에서, 실패 시 CPU로 내려간다.
+- 목소리(TTS) 없음. 결과는 말풍선·카드 글자로만.
+- 결과는 지금 보던 창을 바꾸지 않고 보여준다 (오버레이는 포커스를 뺏지 않음: `focusable: false`, `showInactive()`).
+- 짧은 결과(한두 문장) = 머리 위 말풍선, 5초 뒤 사라짐. 목록·선택 필요 = 캐릭터 옆 카드.
+- 되돌릴 수 없는 일(프로세스 종료 등)은 매번 확인. 처음 실행하는 서버 명령은 프로젝트별로 한 번 확인 후 기억.
+- 개발 서버는 창 없이 백그라운드 실행 (`windowsHide: true`). 하루가 프로세스를 소유.
+- 사용자 데이터는 `app.getPath('userData')` 아래 `config.json`, `memory.json`, `character.<ext>`.
+- 유료 API는 1단계에서 쓰지 않는다.
+
+## Review Focus
+
+1. 녹음이 비었거나 잡음만 있음 → "잘 못 들었어요" 말풍선, 아무것도 실행 안 함. (Task 7 테스트)
+2. 규칙에 없는 말 → "아직 모르는 명령이에요" 말풍선 (3단계에서 AI로 대체). (Task 7 테스트)
+3. Whisper가 숫자를 한글로 적음("삼천번 포트") → 3000으로 이해. (Task 2 테스트)
+4. CUDA 로드 실패 → CPU 모델로 자동 전환하고 계속 동작; Python 프로세스가 죽으면 에러 말풍선 후 재시작. (Task 1, Task 6 테스트)
+5. VS Code가 앞에 없고 마지막 프로젝트 기록도 없음 / `dev`·`start` 스크립트 없음 → 무엇이 없는지 말풍선으로 알리고 실행 안 함. (Task 4, Task 5 테스트)
+
+---
+
+## 파일 구조
+
+```
+Haru/
+  .gitignore                      # node_modules, out, .venv, __pycache__, .superpowers/
+  app/                            # Electron (electron-vite)
+    src/main/index.ts             # 앱 시작, 창·트레이·단축키·의존성 연결
+    src/main/shell.ts             # Exec 타입, runPowerShell, realExec
+    src/main/commands/types.ts    # Intent, Presentation, ToolOutcome
+    src/main/commands/matcher.ts  # 문장 → Intent (규칙)
+    src/main/commands/koreanNumber.ts
+    src/main/tools/ports.ts       # 포트 확인, 프로세스 종료
+    src/main/tools/apps.ts        # 앱 실행 (별칭 + 시작 메뉴 바로가기)
+    src/main/tools/vscode.ts      # VS Code로 열기
+    src/main/tools/devServer.ts   # 백그라운드 서버 관리
+    src/main/context/projects.ts  # 프로젝트 목록, VS Code 제목 파싱, 대상 결정
+    src/main/store/jsonStore.ts   # config/memory 읽고 쓰기
+    src/main/voice/voiceClient.ts # Python 프로세스 관리, JSON Lines
+    src/main/orchestrator.ts      # 전체 흐름, 확인 대기 상태
+    src/main/overlay.ts           # 오버레이 BrowserWindow 생성/위치
+    src/preload/index.ts          # window.haru API
+    src/renderer/index.html, main.ts, overlay.css, default-character.svg
+    tests/...                     # src/main 구조를 그대로 따름
+  voice/
+    requirements.txt
+    haru_voice/__main__.py        # python -m haru_voice
+    haru_voice/server.py          # JSON Lines 루프
+    haru_voice/recorder.py        # 마이크 녹음 (침묵 감지로 종료)
+    haru_voice/transcriber.py     # faster-whisper 래퍼
+    tests/test_server.py, tests/test_recorder.py
+```
+
+---
+
+### Task 1: Python 음성 서비스
+
+**Files:**
+- Create: `Haru/.gitignore`, `voice/requirements.txt`, `voice/haru_voice/__init__.py`, `__main__.py`, `server.py`, `recorder.py`, `transcriber.py`
+- Test: `voice/tests/test_server.py`, `voice/tests/test_recorder.py`
+
+**Interfaces:**
+- Produces (프로토콜, JSON 한 줄에 객체 하나, UTF-8):
+  - 입력: `{"cmd":"listen"}`, `{"cmd":"shutdown"}`
+  - 출력: `{"type":"ready","device":"cuda"|"cpu"}`, `{"type":"listening"}`, `{"type":"transcript","text":str}`, `{"type":"error","message":str}`
+- `run_server(stdin: TextIO, stdout: TextIO, recorder: Recorder, transcriber: Transcriber) -> None`
+- `class Recorder: record() -> numpy.ndarray` (16kHz mono float32)
+- `class Transcriber: transcribe(audio: numpy.ndarray) -> str`, `device: str`
+- `load_transcriber(model: str = "large-v3-turbo") -> Transcriber`
+- `is_speech_finished(rms_history: list[float], threshold: float, silence_frames: int) -> bool`
+
+- [ ] **Step 1: 저장소 초기화**
+
+Run: `cd Haru; git init; python -m venv voice/.venv; voice/.venv/Scripts/pip install faster-whisper sounddevice numpy pytest nvidia-cublas-cu12 nvidia-cudnn-cu12`
+Expected: 설치 성공. `requirements.txt`에 같은 목록 기록. `.gitignore`에 `node_modules/ out/ .venv/ __pycache__/ .superpowers/`.
+
+- [ ] **Step 2: 실패하는 테스트 작성**
+
+```python
+def test_listen_emits_listening_then_transcript():
+    stdin = io.StringIO('{"cmd":"listen"}\n{"cmd":"shutdown"}\n')
+    stdout = io.StringIO()
+    run_server(stdin, stdout, FakeRecorder(np.ones(16000, "float32")), FakeTranscriber("서버 켜줘", device="cuda"))
+    lines = [json.loads(l) for l in stdout.getvalue().splitlines()]
+    assert lines == [{"type":"ready","device":"cuda"}, {"type":"listening"}, {"type":"transcript","text":"서버 켜줘"}]
+
+def test_transcriber_exception_becomes_error_line_and_server_continues():
+    # transcribe가 RuntimeError("boom") → {"type":"error","message":"boom"}, 다음 listen도 처리됨
+
+def test_unknown_cmd_emits_error():
+    # {"cmd":"dance"} → {"type":"error","message":"unknown cmd: dance"}
+
+def test_speech_finished_after_silence():
+    assert is_speech_finished([0.2]*10 + [0.001]*25, threshold=0.01, silence_frames=25) is True
+    assert is_speech_finished([0.001]*40, threshold=0.01, silence_frames=25) is False  # 말이 시작된 적 없음
+    assert is_speech_finished([0.2]*10 + [0.001]*5, threshold=0.01, silence_frames=25) is False
+```
+
+- [ ] **Step 3: 실패 확인** — Run: `voice/.venv/Scripts/python -m pytest voice/tests -v` → FAIL (import error)
+
+- [ ] **Step 4: 구현**
+  - `run_server`: 시작 시 `ready` 출력, 줄마다 파싱, 출력 후 매번 `flush()`.
+  - `Recorder.record()`: sounddevice 16kHz mono, 30ms 프레임, RMS 기록 → `is_speech_finished(threshold=0.01, silence_frames=25)`(약 0.75초 침묵) 또는 최대 10초에 종료. 말이 3초 안에 시작 안 되면 빈 배열 반환.
+  - `load_transcriber`: `WhisperModel(model, device="cuda", compute_type="int8_float16")` 시도, 예외 시 `WhisperModel("small", device="cpu", compute_type="int8")`로 대체하고 `device="cpu"`.
+  - `transcribe`: 빈 배열이면 `""`. `language="ko"`, `vad_filter=True`, `beam_size=1`, 세그먼트 텍스트를 이어 붙이고 strip.
+  - `__main__.py`: stdin/stdout을 UTF-8로 재설정(`sys.stdin.reconfigure(encoding="utf-8")`) 후 실제 Recorder/Transcriber로 `run_server`.
+
+- [ ] **Step 5: 통과 확인** — 같은 명령 → PASS
+
+- [ ] **Step 6: 실제 마이크 수동 확인** — Run: `cd voice; .venv/Scripts/python -m haru_voice` 후 `{"cmd":"listen"}` 입력하고 "서버 켜줘"라고 말함 → `transcript`에 비슷한 문장, `ready`의 device가 `cuda`.
+
+- [ ] **Step 7: Commit** — `git add .gitignore voice && git commit -m "feat(voice): JSON Lines speech service with faster-whisper"`
+
+---
+
+### Task 2: Electron 뼈대 + 명령 매처
+
+**Files:**
+- Create: `app/` (electron-vite vanilla-ts 템플릿), `src/main/commands/types.ts`, `matcher.ts`, `koreanNumber.ts`
+- Test: `app/tests/commands/matcher.test.ts`, `koreanNumber.test.ts`
+
+**Interfaces:**
+- Produces (`types.ts`):
+```ts
+export type Intent =
+  | { kind: 'launchApp'; app: string }
+  | { kind: 'checkPort'; port: number }
+  | { kind: 'killPort'; port: number }
+  | { kind: 'openProject'; project?: string }
+  | { kind: 'startServer'; project?: string }
+  | { kind: 'stopServer'; project?: string }
+  | { kind: 'restartServer'; project?: string }
+  | { kind: 'showLogs'; project?: string }
+  | { kind: 'confirm'; yes: boolean };
+export type CardRow = { label: string; value: string };
+export type Presentation =
+  | { kind: 'bubble'; text: string }
+  | { kind: 'card'; title: string; rows: CardRow[]; actions?: { id: 'yes' | 'no'; label: string }[] };
+export type PendingAction = { prompt: Presentation; run: () => Promise<Presentation> };
+export type ToolOutcome = { present: Presentation } | { confirm: PendingAction };
+```
+- `matchIntent(text: string): Intent | null`
+- `parseKoreanNumber(s: string): number | null`
+
+- [ ] **Step 1: 뼈대 생성** — Run: `cd Haru; npm create @quick-start/electron@latest app -- --template vanilla-ts; cd app; npm i; npm i -D vitest; npm i get-windows` 그리고 `package.json`에 `"test": "vitest run"`. Expected: `npm run dev`로 기본 창이 뜸.
+
+- [ ] **Step 2: 실패하는 테스트 작성**
+
+```ts
+test.each([
+  ['디스코드 켜줘', { kind: 'launchApp', app: '디스코드' }],
+  ['크롬 실행해줘.', { kind: 'launchApp', app: '크롬' }],
+  ['3000번 포트 쓰고 있어?', { kind: 'checkPort', port: 3000 }],
+  ['삼천번 포트 확인해줘', { kind: 'checkPort', port: 3000 }],
+  ['포트 5173 확인', { kind: 'checkPort', port: 5173 }],
+  ['3000번 포트 꺼줘', { kind: 'killPort', port: 3000 }],
+  ['path mix 프로젝트 열어줘', { kind: 'openProject', project: 'path mix' }],
+  ['프로젝트 열어줘', { kind: 'openProject' }],
+  ['서버 켜줘', { kind: 'startServer' }],
+  ['북담 서버 켜줘', { kind: 'startServer', project: '북담' }],
+  ['서버 꺼줘', { kind: 'stopServer' }],
+  ['서버 다시 켜줘', { kind: 'restartServer' }],
+  ['서버 재시작해줘', { kind: 'restartServer' }],
+  ['로그 보여줘', { kind: 'showLogs' }],
+  ['응', { kind: 'confirm', yes: true }],
+  ['어 그래', { kind: 'confirm', yes: true }],
+  ['아니', { kind: 'confirm', yes: false }],
+  ['취소해', { kind: 'confirm', yes: false }],
+])('%s', (text, intent) => expect(matchIntent(text)).toEqual(intent));
+
+test('unknown sentence → null', () => expect(matchIntent('오늘 날씨 어때')).toBeNull());
+test('empty → null', () => expect(matchIntent('  ')).toBeNull());
+
+test.each([['삼천', 3000], ['팔천팔십', 8080], ['오천백칠십삼', 5173], ['3000', 3000], ['포트', null]])
+  ('%s', (s, n) => expect(parseKoreanNumber(s)).toBe(n));
+```
+
+- [ ] **Step 3: 실패 확인** — Run: `npm test` → FAIL
+
+- [ ] **Step 4: 구현** — 정규화(앞뒤 공백, 끝의 `.?!` 제거, 연속 공백 하나로) 후 규칙을 순서대로 검사: confirm(문장 전체가 예/아니 표현) → 포트(`(\S+)\s*번?\s*포트` 또는 `포트\s*(\S+)` + 꺼/종료/죽 → killPort, 아니면 checkPort) → 서버(다시 켜/재시작 → restart, 꺼/종료 → stop, 켜/실행/시작 → start; `서버` 앞의 말 = project) → 로그 → `(.+?)\s*프로젝트\s*열어` / `프로젝트 열어` → `(.+?)\s*(켜|실행)` = launchApp. 숫자는 `parseKoreanNumber`(아라비아 숫자 또는 일~구/십/백/천/만 조합).
+
+- [ ] **Step 5: 통과 확인** — `npm test` → PASS
+
+- [ ] **Step 6: Commit** — `git add app && git commit -m "feat(app): electron scaffold and rule-based Korean intent matcher"`
+
+---
+
+### Task 3: 셸 래퍼, 포트 도구, 앱 실행 도구
+
+**Files:**
+- Create: `src/main/shell.ts`, `src/main/tools/ports.ts`, `src/main/tools/apps.ts`
+- Test: `tests/tools/ports.test.ts`, `tests/tools/apps.test.ts`
+
+**Interfaces:**
+- Produces:
+```ts
+export type ExecResult = { stdout: string; stderr: string; code: number };
+export type Exec = (file: string, args: string[], opts?: { cwd?: string }) => Promise<ExecResult>;
+export const realExec: Exec;                                   // child_process.execFile, windowsHide
+export function runPowerShell(exec: Exec, script: string): Promise<ExecResult>; // powershell.exe -NoProfile -NonInteractive -Command
+export type PortOwner = { pid: number; name: string };
+export function findPortOwner(exec: Exec, port: number): Promise<PortOwner | null>;
+export function killProcessTree(exec: Exec, pid: number): Promise<void>;     // taskkill /PID n /T /F
+export function checkPortTool(exec: Exec, port: number): Promise<ToolOutcome>;
+export function killPortTool(exec: Exec, port: number): Promise<ToolOutcome>;
+export const APP_ALIASES: Record<string, string>; // 디스코드→Discord, 크롬→Google Chrome, 스팀→Steam, 스포티파이→Spotify, 브이에스코드→Visual Studio Code
+export function findShortcut(name: string, dirs: string[]): Promise<string | null>;
+export function launchAppTool(exec: Exec, app: string, dirs: string[]): Promise<ToolOutcome>;
+```
+
+- [ ] **Step 1: 실패하는 테스트 작성**
+
+```ts
+test('findPortOwner parses PowerShell JSON', async () => {
+  const exec = fakeExec({ stdout: '{"Id":18244,"ProcessName":"node"}', stderr: '', code: 0 });
+  expect(await findPortOwner(exec, 3000)).toEqual({ pid: 18244, name: 'node' });
+});
+test('findPortOwner empty output → null', async () => { /* stdout '' → null */ });
+test('checkPortTool in use → bubble "3000번 포트는 node가 쓰고 있어요 (PID 18244)"');
+test('checkPortTool free → bubble "3000번 포트는 비어 있어요"');
+test('killPortTool returns confirm with card title "3000번 포트 프로세스 종료" and yes/no actions; run() calls taskkill /PID 18244 /T /F and returns bubble "종료했어요"');
+test('killPortTool free port → bubble "3000번 포트는 비어 있어요" (no confirm)');
+test('findShortcut matches alias case-insensitively in temp dir', async () => {
+  // tmp/Discord.lnk 생성 → findShortcut('디스코드', [tmp]) === path.join(tmp,'Discord.lnk')
+});
+test('launchAppTool unknown app → bubble "\'뭔앱\' 바로가기를 못 찾았어요"');
+```
+
+- [ ] **Step 2: 실패 확인** — `npm test` → FAIL
+
+- [ ] **Step 3: 구현** — 포트 스크립트: `Get-NetTCPConnection -LocalPort {port} -State Listen -ErrorAction SilentlyContinue | Select-Object -First 1 | ForEach-Object { Get-Process -Id $_.OwningProcess | Select-Object Id,ProcessName } | ConvertTo-Json -Compress`. 바로가기 폴더 기본값: `%ProgramData%\Microsoft\Windows\Start Menu\Programs`, `%AppData%\Microsoft\Windows\Start Menu\Programs` (재귀, `.lnk`, 파일명에 별칭 또는 원래 이름 포함). 실행은 `runPowerShell(exec, "Start-Process -FilePath '<lnk>'")`. 성공 시 bubble "디스코드 켰어요".
+
+- [ ] **Step 4: 통과 확인** — `npm test` → PASS
+
+- [ ] **Step 5: Commit** — `git commit -am "feat(tools): port check/kill and app launcher"` (새 파일은 `git add app/src app/tests` 먼저)
+
+---
+
+### Task 4: 저장소, 프로젝트 판단, VS Code 열기
+
+**Files:**
+- Create: `src/main/store/jsonStore.ts`, `src/main/context/projects.ts`, `src/main/tools/vscode.ts`
+- Test: `tests/store/jsonStore.test.ts`, `tests/context/projects.test.ts`, `tests/tools/vscode.test.ts`
+
+**Interfaces:**
+- Produces:
+```ts
+export type Config = { hotkey: string; projectRoots: string[]; characterImage: string | null; shortcutDirs: string[] };
+export const DEFAULT_CONFIG: (home: string) => Config; // hotkey 'F8', projectRoots [home/Desktop]
+export type Memory = { lastProject: string | null; approvedCommands: Record<string, string[]> }; // projectPath → 승인된 명령들
+export class JsonStore<T> { constructor(file: string, defaults: T); get(): T; update(fn: (t: T) => void): void } // 파일 없거나 깨지면 defaults, update는 즉시 저장
+export type Project = { name: string; path: string };
+export function listProjects(roots: string[]): Project[];   // roots 바로 아래 폴더 중 package.json 또는 .git 있는 것
+export function projectFromVSCodeTitle(title: string): string | null; // "a.ts - Path Mix - Visual Studio Code" → "Path Mix"
+export function normalizeName(s: string): string;           // 소문자, 공백·-·_ 제거
+export type ForegroundInfo = { title: string; processName: string } | null;
+export type Resolution = { project: Project } | { error: string };
+export function resolveProject(spoken: string | undefined, fg: ForegroundInfo, lastProject: string | null, projects: Project[]): Resolution;
+export function openProjectTool(exec: Exec, project: Project): Promise<ToolOutcome>; // code "<path>"
+```
+
+- [ ] **Step 1: 실패하는 테스트 작성**
+
+```ts
+test('projectFromVSCodeTitle', () => {
+  expect(projectFromVSCodeTitle('index.ts - Path Mix - Visual Studio Code')).toBe('Path Mix');
+  expect(projectFromVSCodeTitle('● index.ts - bookdam - Visual Studio Code')).toBe('bookdam');
+  expect(projectFromVSCodeTitle('Path Mix - Visual Studio Code')).toBe('Path Mix');
+  expect(projectFromVSCodeTitle('YouTube - Chrome')).toBeNull();
+});
+const P = [{ name: 'Path Mix', path: 'C:/d/Path Mix' }, { name: 'bookdam', path: 'C:/d/bookdam' }];
+test('spoken name wins', () => expect(resolveProject('pathmix', vscodeFg('bookdam'), null, P)).toEqual({ project: P[0] }));
+test('foreground VS Code used when no name', () => expect(resolveProject(undefined, vscodeFg('bookdam'), 'C:/d/Path Mix', P)).toEqual({ project: P[1] }));
+test('falls back to lastProject when VS Code not in front', () => expect(resolveProject(undefined, chromeFg, 'C:/d/Path Mix', P)).toEqual({ project: P[0] }));
+test('nothing known → error "어느 프로젝트인지 모르겠어요. 프로젝트 이름을 말해 주세요"');
+test('unknown spoken name → error "\'zzz\' 프로젝트를 못 찾았어요"');
+test('JsonStore returns defaults for missing/corrupt file and persists update');
+test('listProjects finds folders with package.json or .git only (temp dir)');
+test('openProjectTool calls code with path and returns bubble "Path Mix 열었어요"');
+```
+
+- [ ] **Step 2: 실패 확인** — `npm test` → FAIL
+- [ ] **Step 3: 구현** — `code`는 `exec('cmd.exe', ['/c', 'code', path])`로 호출(`code.cmd` 대응). 이름 매칭은 `normalizeName` 완전 일치 우선, 없으면 포함 관계.
+- [ ] **Step 4: 통과 확인** — `npm test` → PASS
+- [ ] **Step 5: Commit** — `git add app && git commit -m "feat(context): config/memory store, project resolution, open in VS Code"`
+
+---
+
+### Task 5: 백그라운드 개발 서버 관리
+
+**Files:**
+- Create: `src/main/tools/devServer.ts`
+- Test: `tests/tools/devServer.test.ts`
+
+**Interfaces:**
+- Consumes: `Exec`, `killProcessTree`, `Project`, `JsonStore<Memory>`, `ToolOutcome`
+- Produces:
+```ts
+export function findDevCommand(pkgJson: unknown): string | null; // scripts.dev → 'npm run dev', 없으면 scripts.start → 'npm run start'
+export function extractUrl(line: string): string | null;         // http://localhost:5173/ 등 첫 URL
+export type Spawner = (cmd: string, cwd: string) => ChildLike;  // 실제는 spawn('powershell.exe',['-NoProfile','-Command',cmd],{cwd,windowsHide:true})
+export type ChildLike = { pid: number; onLine(cb: (l: string) => void): void; onExit(cb: (code: number | null) => void): void };
+export class DevServerManager {
+  constructor(spawn: Spawner, exec: Exec, memory: JsonStore<Memory>, notify: (p: Presentation) => void, readPkg: (dir: string) => unknown);
+  start(project: Project): Promise<ToolOutcome>;
+  stop(project: Project): Promise<ToolOutcome>;
+  restart(project: Project): Promise<ToolOutcome>;
+  logs(project: Project, n?: number): ToolOutcome;               // 기본 20줄, 링버퍼 500줄
+}
+```
+
+- [ ] **Step 1: 실패하는 테스트 작성**
+
+```ts
+test('findDevCommand', () => {
+  expect(findDevCommand({ scripts: { dev: 'vite' } })).toBe('npm run dev');
+  expect(findDevCommand({ scripts: { start: 'node .' } })).toBe('npm run start');
+  expect(findDevCommand({})).toBeNull();
+});
+test('first start asks confirm "Path Mix에서 npm run dev 실행할까요?"; after yes, command is remembered in memory.approvedCommands');
+test('second start of approved command spawns immediately and returns bubble "Path Mix 서버 켜는 중이에요"');
+test('URL in output → notify bubble "Path Mix 서버가 http://localhost:5173/ 에서 켜졌어요"');
+test('nonzero exit → notify bubble "Path Mix 서버가 꺼졌어요 (코드 1). 로그 보여줘 라고 하면 볼 수 있어요"');
+test('start when already running → bubble "Path Mix 서버는 이미 켜져 있어요"');
+test('no dev/start script → bubble "Path Mix에는 dev나 start 스크립트가 없어요"');
+test('stop kills process tree and returns bubble "Path Mix 서버 껐어요"; stop when not running → "켜진 서버가 없어요"');
+test('logs returns card titled "Path Mix 로그" with last n lines as rows');
+```
+
+- [ ] **Step 2: 실패 확인** — `npm test` → FAIL
+- [ ] **Step 3: 구현** — 프로젝트 path를 키로 실행 중 프로세스 맵 유지. stop은 `killProcessTree`(사용자가 하루에게 끄라고 명시했으므로 확인 없음). 의도적 stop은 종료 알림을 띄우지 않음.
+- [ ] **Step 4: 통과 확인** — `npm test` → PASS
+- [ ] **Step 5: Commit** — `git add app && git commit -m "feat(tools): background dev server manager with remembered approvals"`
+
+---
+
+### Task 6: 음성 클라이언트 (Electron ↔ Python)
+
+**Files:**
+- Create: `src/main/voice/voiceClient.ts`
+- Test: `tests/voice/voiceClient.test.ts`
+
+**Interfaces:**
+- Consumes: Task 1 프로토콜
+- Produces:
+```ts
+export type VoiceEvent = { type: 'ready'; device: string } | { type: 'listening' } | { type: 'transcript'; text: string } | { type: 'error'; message: string } | { type: 'crashed' };
+export type ProcLike = { write(line: string): void; onLine(cb: (l: string) => void): void; onExit(cb: (code: number | null) => void): void; kill(): void };
+export class VoiceClient {
+  constructor(start: () => ProcLike, onEvent: (e: VoiceEvent) => void);
+  listen(): void;        // ready 전이면 무시하고 false 상태 유지
+  get isReady(): boolean;
+  dispose(): void;       // shutdown 보내고 kill
+}
+```
+실제 `start`: `spawn('voice/.venv/Scripts/python.exe', ['-m','haru_voice'], { cwd: <Haru>/voice, env: {...process.env, PYTHONIOENCODING:'utf-8'} })`, 줄 단위 분리는 `readline`.
+
+- [ ] **Step 1: 실패하는 테스트 작성**
+
+```ts
+test('parses JSON lines and forwards events');
+test('listen writes {"cmd":"listen"} only after ready');
+test('malformed line is ignored, not thrown');
+test('unexpected exit → emits {type:"crashed"} and restarts once via start(); second crash within 60s does not restart');
+```
+
+- [ ] **Step 2: 실패 확인** — `npm test` → FAIL
+- [ ] **Step 3: 구현**
+- [ ] **Step 4: 통과 확인** — `npm test` → PASS
+- [ ] **Step 5: Commit** — `git add app && git commit -m "feat(voice): electron voice client with crash restart"`
+
+---
+
+### Task 7: 오케스트레이터 (흐름과 확인 대기)
+
+**Files:**
+- Create: `src/main/orchestrator.ts`
+- Test: `tests/orchestrator.test.ts`
+
+**Interfaces:**
+- Consumes: Task 2~5의 함수들
+- Produces:
+```ts
+export type HaruState = 'idle' | 'listening' | 'working';
+export type Deps = {
+  match: (t: string) => Intent | null;
+  launchApp: (app: string) => Promise<ToolOutcome>;
+  checkPort: (p: number) => Promise<ToolOutcome>;
+  killPort: (p: number) => Promise<ToolOutcome>;
+  resolveProject: (spoken?: string) => Promise<Resolution>;
+  openProject: (p: Project) => Promise<ToolOutcome>;
+  servers: Pick<DevServerManager, 'start' | 'stop' | 'restart' | 'logs'>;
+  rememberProject: (p: Project) => void;   // memory.lastProject 갱신
+  present: (p: Presentation) => void;
+  setState: (s: HaruState) => void;
+};
+export class Orchestrator {
+  constructor(deps: Deps);
+  handleTranscript(text: string): Promise<void>;
+  handleAction(id: 'yes' | 'no'): Promise<void>;  // 카드 버튼
+}
+```
+
+- [ ] **Step 1: 실패하는 테스트 작성**
+
+```ts
+test('empty transcript → bubble "잘 못 들었어요", no tool called');
+test('unmatched → bubble "아직 모르는 명령이에요: 오늘 날씨 어때"');
+test('confirm outcome presents prompt card; "응" runs it and presents result');
+test('card button "yes" works the same as saying 응');
+test('"아니" cancels → bubble "취소했어요"');
+test('confirm intent with nothing pending → bubble "확인할 게 없어요"');
+test('new command while confirm pending cancels the pending one and runs the new command');
+test('project intents call resolveProject(spoken) and on {error} present bubble with that error');
+test('successful project intents call rememberProject');
+test('state goes working → idle around tool execution; tool throwing → bubble "문제가 생겼어요: <message>" and state idle');
+```
+
+- [ ] **Step 2: 실패 확인** — `npm test` → FAIL
+- [ ] **Step 3: 구현**
+- [ ] **Step 4: 통과 확인** — `npm test` → PASS
+- [ ] **Step 5: Commit** — `git add app && git commit -m "feat: orchestrator with confirmation flow"`
+
+---
+
+### Task 8: 오버레이 UI, 트레이, 단축키, 연결
+
+**Files:**
+- Create: `src/main/overlay.ts`, `src/renderer/default-character.svg`, `src/renderer/overlay.css`
+- Modify: `src/main/index.ts`, `src/preload/index.ts`, `src/renderer/index.html`, `src/renderer/main.ts`
+- Test: `tests/overlay.test.ts`
+
+**Interfaces:**
+- Consumes: 전부
+- Produces:
+```ts
+export function overlayBounds(workArea: { x: number; y: number; width: number; height: number }): { x: number; y: number; width: 380; height: 440 }; // 작업 영역 오른쪽 아래, 여백 12px
+// preload: window.haru = { onPresent(cb), onState(cb), onCharacter(cb: (url: string) => void), action(id: 'yes'|'no'), setInteractive(on: boolean) }
+```
+IPC 채널: `haru:present`, `haru:state`, `haru:character`, `haru:action`, `haru:interactive`.
+
+- [ ] **Step 1: 실패하는 테스트 작성**
+
+```ts
+test('overlayBounds bottom-right with 12px margin', () => {
+  expect(overlayBounds({ x: 0, y: 0, width: 1920, height: 1032 })).toEqual({ x: 1528, y: 580, width: 380, height: 440 });
+});
+```
+
+- [ ] **Step 2: 실패 확인 후 `overlayBounds` 구현, 통과 확인** — `npm test`
+
+- [ ] **Step 3: 오버레이 창** — `BrowserWindow({ transparent: true, frame: false, alwaysOnTop: true, skipTaskbar: true, focusable: false, resizable: false, hasShadow: false })`, `setAlwaysOnTop(true, 'floating')`, `setIgnoreMouseEvents(true, { forward: true })`, `showInactive()`. 렌더러는 캐릭터·카드 위에 마우스가 올라가면 `setInteractive(true)`, 벗어나면 `false`.
+
+- [ ] **Step 4: 렌더러** — 캐릭터 이미지(기본은 `default-character.svg`, 디자인 문서 시안의 분홍 얼굴 자리표시 그림), 상태 클래스 `idle`/`listening`(테두리 빛남)/`working`(통통 튀는 애니메이션). bubble은 머리 위, 5초 뒤 사라짐. card는 캐릭터 왼쪽, actions가 있으면 버튼("예"/"아니오"), 없으면 10초 뒤 또는 클릭 시 닫힘. 새 present가 오면 이전 것을 교체.
+
+- [ ] **Step 5: `index.ts` 연결** — 시작 시 `JsonStore`로 config/memory 로드 → VoiceClient 시작 → `globalShortcut.register(config.hotkey)` 누르면 `voice.listen()` + state `listening` → transcript를 `Orchestrator.handleTranscript`로. `ready` 전에 단축키를 누르면 bubble "준비 중이에요". VoiceEvent `crashed` → bubble "음성 인식이 멈춰서 다시 켜는 중이에요". 트레이 메뉴: "캐릭터 이미지 바꾸기"(png/gif/webp 선택 → userData/character.<ext>로 복사 → config 저장 → `haru:character`), "종료". 앞에 있는 창은 `get-windows`의 `activeWindow()`로 `{title, processName}`.
+
+- [ ] **Step 6: 수동 E2E 확인** — Run: `cd app; npm run dev`. 확인 목록:
+  - 오른쪽 아래에 캐릭터가 뜨고, 다른 창을 클릭해도 포커스를 뺏지 않는다.
+  - 단축키 → 테두리 빛남 → "3000번 포트 쓰고 있어?" → 말풍선.
+  - VS Code에 프로젝트를 띄워 둔 상태에서 "서버 켜줘" → 확인 카드 → "응" → 말풍선에 localhost URL. 다시 "서버 꺼줘" → "껐어요". 다시 "서버 켜줘" → 확인 없이 실행.
+  - "로그 보여줘" → 카드.
+  - "디스코드 켜줘" → 디스코드 실행.
+  - 트레이에서 캐릭터 이미지를 바꾸면 즉시 반영되고, 앱을 다시 켜도 유지된다.
+
+- [ ] **Step 7: Commit** — `git add app && git commit -m "feat: overlay pet UI, tray, hotkey, end-to-end wiring"`

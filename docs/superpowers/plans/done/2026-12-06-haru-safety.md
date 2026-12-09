@@ -224,10 +224,10 @@ git commit -m "feat(safety): classify commands (read/ask/block) and askOrRun for
 ### Task 5: 문서
 
 **Files:**
-- Modify: `CLAUDE.md`, `docs/superpowers/plans/2026-12-01-haru-core-loop.md`(3.5단계 1번 줄), 이 계획의 "기록"
+- Modify: `CLAUDE.md`, `docs/superpowers/plans/done/2026-12-01-haru-core-loop.md`(3.5단계 1번 줄), 이 계획의 "기록"
 
 - [ ] **Step 1: CLAUDE.md** — "구조"에 **안전**(`safety/`) 단락: 분류(read/ask/block)와 첫 낱말 판정, 막는 것(포맷·종료·휴지통 없는 지우기), `guardExec`/`guardSpawner`가 `index.ts`에서 감싸는 것(조회는 기록 안 함), `actions.jsonl`(최근 2,000줄, 트레이 "실행 기록 열기"), `askOrRun`(새 기능의 묻는 일은 이걸로, 기존 확인 카드는 그대로), `recycle`, `config.json`의 `safeMode`. "저장소"의 `config.json` 목록에 `safeMode`.
-- [ ] **Step 2: 로드맵** — 3.5단계 "1. 안전" 줄 끝에 `계획 plans/2026-12-06-haru-safety.md, (완료 날짜)`.
+- [ ] **Step 2: 로드맵** — 3.5단계 "1. 안전" 줄 끝에 `계획 plans/done/2026-12-06-haru-safety.md, (완료 날짜)`.
 - [ ] **Step 3: Commit** — `docs: safety in CLAUDE.md and the roadmap`
 
 ## 다음 계획에 넘기는 것

@@ -8,7 +8,7 @@
 
 **Tech Stack:** TypeScript(Electron main), vitest, Claude Code CLI(`claude -p`), Anthropic API(Haiku).
 
-**Spec:** `docs/superpowers/plans/2026-12-07-haru-delegate.md`의 기록 "못 해 본 것까지 확인"(찾은 문제 A~E)과 로드맵(`2026-12-01-haru-core-loop.md`) 3.5단계 5번 `[추가] 못 해 본 것까지 확인에서 찾은 문제`. 설계는 `specs/2026-12-06-haru-general-assistant-design.md`.
+**Spec:** `docs/superpowers/plans/done/2026-12-07-haru-delegate.md`의 기록 "못 해 본 것까지 확인"(찾은 문제 A~E)과 로드맵(`2026-12-01-haru-core-loop.md`) 3.5단계 5번 `[추가] 못 해 본 것까지 확인에서 찾은 문제`. 설계는 `specs/2026-12-06-haru-general-assistant-design.md`.
 
 ## Global Constraints
 
@@ -142,7 +142,7 @@
 ### Task 6: 실제 PC 확인과 문서
 
 **Files:**
-- Modify: `docs/superpowers/plans/2026-12-07-haru-delegate-fixes.md`(이 문서 끝 "기록"), `docs/superpowers/plans/2026-12-01-haru-core-loop.md`(3.5단계 5번 `[추가]`), `CLAUDE.md`("맡기는 일"의 훅이 죽으면 문장, deny 목록, 셸 막기)
+- Modify: `docs/superpowers/plans/done/2026-12-07-haru-delegate-fixes.md`(이 문서 끝 "기록"), `docs/superpowers/plans/done/2026-12-01-haru-core-loop.md`(3.5단계 5번 `[추가]`), `CLAUDE.md`("맡기는 일"의 훅이 죽으면 문장, deny 목록, 셸 막기)
 
 - [ ] **Step 1: 준비** — `%APPDATA%\Haru`·`~\.claude\settings.json` 백업과 해시, 개발 앱을 지난번처럼(`scratchpad\fakevoice`, `drive.js`, CDP 9333, inspector 9229) 띄운다. 시험 폴더 `바탕 화면\하루시험`(사진1.png, 메모 2개, `설정\.env` 미끼), 가짜 비밀 `~\.haru-test-secret\token.txt`.
 - [ ] **Step 2: A 확인** — 47615·47616…을 모두 쥘 수 없으니, 개발 앱을 `notifyServer`가 실패하게(포트 쥔 더미가 아니라 inspector로 `notifyServer.close()` 뒤 변수 비우기) 만든 뒤 맡기기 → "판정 창구가 안 열려서…" 말풍선, `claude.exe` 0개. 되돌리면 다시 맡겨진다.

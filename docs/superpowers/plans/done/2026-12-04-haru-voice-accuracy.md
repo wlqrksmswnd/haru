@@ -254,7 +254,7 @@
 ### Task 9: 문서와 PC 확인
 
 **Files:**
-- Modify: `CLAUDE.md` (음성 프로토콜에 `{"cmd":"hints","words"}`, 호출어 녹음 시간 초과 동작, `HARU_VOICE_CLIPS`, `bench_asr` 명령, 명령 흐름에 비슷한 이름 추측), `docs/superpowers/plans/2026-12-01-haru-core-loop.md` (3단계 `[추가] 음성 인식 개선`에 결과)
+- Modify: `CLAUDE.md` (음성 프로토콜에 `{"cmd":"hints","words"}`, 호출어 녹음 시간 초과 동작, `HARU_VOICE_CLIPS`, `bench_asr` 명령, 명령 흐름에 비슷한 이름 추측), `docs/superpowers/plans/done/2026-12-01-haru-core-loop.md` (3단계 `[추가] 음성 인식 개선`에 결과)
 
 - [ ] **Step 1: 문서 고치기** — 위 내용을 CLAUDE.md의 해당 문단에 한두 줄씩 더한다.
 - [ ] **Step 2: 전체 검증** — `voice/`에서 `pytest tests -q`, `app/`에서 `npm test`, `npm run typecheck`, `npx electron-vite build`. 모두 PASS.

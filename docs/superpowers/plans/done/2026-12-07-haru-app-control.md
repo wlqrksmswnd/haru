@@ -219,7 +219,7 @@ it('log에 이름·메시지가 없다', …)
 ### Task 7: 개발 앱 확인, 문서, 로드맵
 
 **Files:**
-- Modify: `docs/architecture.md`(새 절 "앱 안 조작", JSON Lines 절의 `listen` `dictation`·`source:dictation`, 상주 도우미 요청 목록), `docs/superpowers/plans/2026-12-01-haru-core-loop.md`(3.5단계 7번 `[추가]`), 이 계획 "기록"
+- Modify: `docs/architecture.md`(새 절 "앱 안 조작", JSON Lines 절의 `listen` `dictation`·`source:dictation`, 상주 도우미 요청 목록), `docs/superpowers/plans/done/2026-12-01-haru-core-loop.md`(3.5단계 7번 `[추가]`), 이 계획 "기록"
 
 - [ ] **Step 1: 개발 앱 확인 (Claude, 가짜 음성 `HARU_VOICE_FEED`)** — Claude가 띄운 시험 창 둘만 대상으로:
   ① 시험 창에 포커스 → "답장 좋아 7시에 봐" → 창의 글이 같고 Enter가 안 눌림(WinForms 창이 KeyDown Enter를 파일에 적게 함) ② 듣는 사이 다른 창(Claude가 띄운 두 번째 시험 창)으로 옮기면 "창이 바뀌어서 넣지 않았어요" ③ 비밀번호 칸 거절 ④ "받아써줘" → 두 문장 사이 1.5초 쉼이 든 wav로 받아쓰기 → 한 줄로 들어감, 시간·비용 기록 ⑤ 시험 페이지 "셔플" 토글을 "시험 페이지에서 셔플 켜"로 켜고, 다시 말하면 "이미 켜져 있어요", 마우스 좌표 그대로 ⑥ 시험 페이지의 "보내기" 버튼은 안전 모드를 꺼도 안 눌림 ⑦ `history.jsonl`·`actions.jsonl`에 넣은 글이 없음.

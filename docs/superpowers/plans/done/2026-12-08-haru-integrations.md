@@ -212,7 +212,7 @@
 ### Task 10: 개발 앱 확인과 문서
 
 **Files:**
-- Modify: `docs/architecture.md`(새 절 "연동"과 "Spotify", 저장소 절에 새 키·파일), `docs/superpowers/plans/2026-12-01-haru-core-loop.md`(3.5단계 8번 `[추가] 구현·확인`, `[추가] 사용자 확인 남음`), `CLAUDE.md`(현재 상태 줄은 합친 뒤), 이 계획 "기록"
+- Modify: `docs/architecture.md`(새 절 "연동"과 "Spotify", 저장소 절에 새 키·파일), `docs/superpowers/plans/done/2026-12-01-haru-core-loop.md`(3.5단계 8번 `[추가] 구현·확인`, `[추가] 사용자 확인 남음`), `CLAUDE.md`(현재 상태 줄은 합친 뒤), 이 계획 "기록"
 
 - [ ] **Step 1: Claude의 개발 앱 확인** — 임시 폴더를 `HARU_DATA_DIR`로, 그 `config.json`에 `weather`·`notes`(command `node`, args `[<절대경로>/fake-mcp.mjs]`)와 `{key}`를 쓰는 연동 하나(`env: {FAKE_KEY: '{key}'}`), 가짜 음성(`HARU_VOICE_FEED`)으로:
   ① 시작 10초 뒤 `memory.json`에 세 도구, 트레이 "연동 상태" 로그

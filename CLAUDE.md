@@ -14,13 +14,16 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 **로드맵·설계·계획은 모두 `docs/superpowers/`에 있다.**
 - `docs/superpowers/specs/` = 설계 문서. `2026-12-01-haru-design.md`(전체 설계), `2026-12-02-haru-settings-design.md`(4~7단계 결정. 게임 모드는 이 문서가 앞 문서보다 우선), `2026-12-06-haru-general-assistant-design.md`(3.5단계 범용 비서. 처음 설계의 "보던 창을 떠나지 않는다" 원칙과 개발 전용 정의를 대체)
-- `docs/superpowers/plans/` = 단계별 구현 계획. `2026-12-01-haru-core-loop.md`의 맨 위에 **전체 로드맵(1~7단계)**이 있다.
+- `docs/superpowers/plans/` = 단계별 구현 계획. 끝난 계획은 `plans/done/`에 있고 평소에는 읽지 않는다.
+- **전체 로드맵(1~7단계)은 `docs/roadmap.md`**다. 단계 목록과 아직 열린 `[추가]`만 둔다. 끝난 기록은 `docs/roadmap-archive.md`(평소에는 읽지 않음).
 
 **새 단계를 시작할 때는 로드맵과 관련 설계 문서를 먼저 읽고, 그 단계의 구체적인 계획을 `docs/superpowers/plans/YYYY-MM-DD-<주제>.md`로 새로 쓴 뒤 구현한다.** 설계 문서에 "(사용자 결정)"으로 적힌 것은 다시 묻거나 바꾸지 않는다.
 
-**작업 중 "나중에 하자"처럼 미룬 일이나 결정은 메모리가 아니라 로드맵의 해당 단계 아래에 `[추가] … (날짜)`로 적고 커밋한다.** 맞는 단계가 없으면 사용자와 상의해 단계를 정한다.
+**작업 중 "나중에 하자"처럼 미룬 일이나 결정은 메모리가 아니라 `docs/roadmap.md`의 해당 단계 아래에 `[추가] … (날짜)`로 적고 커밋한다.** 맞는 단계가 없으면 사용자와 상의해 단계를 정한다.
 
-현재 상태: 1~4단계와 3.5단계 1~8번(안전, 즉시 명령, 파일, 지켜보기·루틴, 맡기는 일, 화면 보기, 앱 안 조작, 연동(MCP)·Spotify)을 `main`에 합쳤다(2026-12-09). 단계별 진행과 그때의 사용자 결정은 `docs/architecture.md` "진행 기록"에, 미룬 일과 사용자 확인이 남은 것은 로드맵 각 단계의 `[추가]`에 있다.
+**단계를 `main`에 합치면 정리한다**: 그 단계의 끝난 `[추가]`(계획·구현·확인·리뷰 고침)는 `docs/roadmap-archive.md`로 옮기고, 남은 일만 로드맵에 둔다. 끝난 계획 문서는 `plans/done/`으로 옮긴다. 읽는 문서를 작게 두려는 규칙이다(2026-12-09).
+
+현재 상태: 1~4단계와 3.5단계 1~8번(안전, 즉시 명령, 파일, 지켜보기·루틴, 맡기는 일, 화면 보기, 앱 안 조작, 연동(MCP)·Spotify)을 `main`에 합쳤다(2026-12-09). 단계별 진행과 그때의 사용자 결정은 `docs/architecture/history.md`에, 미룬 일과 사용자 확인이 남은 것은 로드맵 각 단계의 `[추가]`에 있다.
 
 ## 명령어
 
@@ -46,9 +49,9 @@ npm run eval         # AI 평가 세트를 실제 키로(ANTHROPIC_API_KEY, 한 
 .venv\Scripts\python -m haru_voice.train.bench_asr  # 받아쓰기 설정 비교(--clips 모은 녹음, --hints "단어 …")
 ```
 
-## 구조 (요약, 자세한 것은 `docs/architecture.md`)
+## 구조 (요약, 자세한 것은 `docs/architecture/`)
 
-**기능을 고치기 전에 `docs/architecture.md`에서 그 기능의 절을 읽는다. 구조를 바꾸면 그 문서를 같이 고친다.** 여기에는 어디서나 지켜야 하는 것만 둔다.
+**기능을 고치기 전에 `docs/architecture/README.md`의 목록에서 그 기능의 파일만 읽는다(전부 읽지 않는다). 구조를 바꾸면 그 파일을 같이 고치고, 새 기능은 새 파일과 목록 한 줄을 더한다.** 여기에는 어디서나 지켜야 하는 것만 둔다.
 
 - **두 프로세스**: Electron 앱(`app/`)이 판단·실행·표시를, Python 자식 프로세스(`voice/haru_voice`, faster-whisper·sherpa 호출어)가 녹음·받아쓰기를 맡는다. stdin/stdout JSON Lines(`voice/voiceClient.ts`).
 - **명령 흐름**: `transcript` → `commands/matcher.ts`(규칙) → `orchestrator.ts` → 도구(`tools/*`) → `ToolOutcome`(`present`·`confirm`) → 오버레이. 규칙이 못 읽으면 배운 표현 → AI(`ai/claudeInterpreter.ts`, 평소 Haiku, 필요할 때 Sonnet) → 후보 카드.

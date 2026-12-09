@@ -194,7 +194,7 @@ expect(bundleIntent('openFolder', { folder: 'other', name: 'Haru' })).toEqual({ 
 ### Task 5: 평가 세트·PC 확인(Claude)·문서
 
 **Files:**
-- Modify: `app/eval/cases.ts`, `app/eval/harness.ts`(가짜 `files`: 고정 결과 목록, 무엇을 찾았는지 `Action` `{ do: 'findFiles'; words: string; kind }`·`openFolder`·`recentFiles`), `docs/superpowers/plans/2026-12-01-haru-core-loop.md`, `CLAUDE.md`, 이 계획 "기록"
+- Modify: `app/eval/cases.ts`, `app/eval/harness.ts`(가짜 `files`: 고정 결과 목록, 무엇을 찾았는지 `Action` `{ do: 'findFiles'; words: string; kind }`·`openFolder`·`recentFiles`), `docs/superpowers/plans/done/2026-12-01-haru-core-loop.md`, `CLAUDE.md`, 이 계획 "기록"
 
 - [ ] **Step 1: 평가 문장** — rule: "도쿄 여행 메모 찾아줘"(findFiles 도쿄 여행 메모), "다운로드 폴더 열어줘", "최근 파일 보여줘", "계약서 들어간 문서 찾아줘", "Haru 폴더 열어줘"(openFolder Haru). ai: "작년에 쓴 제주도 여행 계획 파일 어디 있지"(findFiles, 제주도·여행·계획 포함), "내려받은 거 모아 둔 데 열어줘"(openFolder downloads). none: "찾아줘". 기존 문장 그대로. `npx vitest run tests/eval` 통과.
 - [ ] **Step 2: 평가** — `EVAL_REPEAT=3 npm run eval`, 기준과 비교해 "기록"에(떨어진 기존 문장은 원인을 고친다).

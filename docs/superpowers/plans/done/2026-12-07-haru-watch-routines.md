@@ -261,7 +261,7 @@ expect(isTaskQuery('오늘 일정 보여줘')).toBe(false)
 ### Task 8: 평가 세트·PC 확인(Claude)·문서
 
 **Files:**
-- Modify: `app/eval/cases.ts`, `app/eval/harness.ts`(가짜 `timers`·`watchers`·루틴 저장, 가짜 캘린더에 "치과"(12/8 15:00) "팀 미팅"(반복) 일정, 가짜 Tasks, `Action` 종류 `setReminder{at,label}`·`watch{kind,text?}`·`defineRoutine{days,time,steps}`·`moveEvent{id,start}`·`deleteEvent{id}`·`addTask{title}`), `docs/superpowers/plans/2026-12-01-haru-core-loop.md`, `CLAUDE.md`, `docs/google-setup.md`, 이 계획 "기록"
+- Modify: `app/eval/cases.ts`, `app/eval/harness.ts`(가짜 `timers`·`watchers`·루틴 저장, 가짜 캘린더에 "치과"(12/8 15:00) "팀 미팅"(반복) 일정, 가짜 Tasks, `Action` 종류 `setReminder{at,label}`·`watch{kind,text?}`·`defineRoutine{days,time,steps}`·`moveEvent{id,start}`·`deleteEvent{id}`·`addTask{title}`), `docs/superpowers/plans/done/2026-12-01-haru-core-loop.md`, `CLAUDE.md`, `docs/google-setup.md`, 이 계획 "기록"
 
 - [ ] **Step 1: 평가 문장** — rule: "10분 뒤에 알려줘", "3시에 회의 알려줘", "평일 8시마다 일정 요약해줘"(루틴 카드), "다운로드 끝나면 알려줘", "'배송 완료' 뜨면 알려줘", "치과 일정 4시로 옮겨줘"(확인 카드), "치과 일정 지워줘"(확인 카드), "할 일에 우유 사기 추가해줘"(확인 카드), "10분 뒤에 서버 켜줘"(아무것도 실행 안 함). ai: "세탁기 40분 걸리니까 끝날 때쯤 알려줘"(setReminder 40분), "이 페이지에 품절 풀리면 알려줘"(watch text, '품절' 아닌 말로 읽을 수도 있으니 기대는 `kind: 'text'`만), "매주 월요일 아침마다 메일 확인해줘"(defineRoutine, 시각은 AI가 정한 아침 시각이면 통과: 기대는 days [1]), "치과 약속 하루 미뤄줘"(moveEvent 12/9). none: "끝나면 알려줘", "알려줘". 기존 문장 그대로. `npx vitest run tests/eval` 통과.
 - [ ] **Step 2: 평가** — `EVAL_REPEAT=3 npm run eval`, 기준과 비교해 "기록"에.
