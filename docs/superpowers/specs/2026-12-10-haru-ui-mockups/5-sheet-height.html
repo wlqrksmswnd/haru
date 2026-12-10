@@ -1,0 +1,31 @@
+<h2>짧은 답일 때 판 높이</h2>
+<p class="subtitle">같은 두 줄짜리 답. 긴 답이면 둘 다 화면 높이까지 찹니다.</p>
+<style>
+  .desk{position:relative;height:420px;border-radius:8px;overflow:hidden;font-family:'Malgun Gothic','Segoe UI',sans-serif;background:linear-gradient(135deg,#3b4a6b,#7a5c7e 60%,#c48a8a)}
+  .win{position:absolute;inset:10px 10px 10px 10px;background:#1e1e1e;border-radius:6px;opacity:.9}
+  .char{position:absolute;width:50px;height:50px;border-radius:50%;background:radial-gradient(circle at 35% 35%,#ffd6e6,#f6a5c4);display:flex;align-items:center;justify-content:center;font-size:20px;bottom:10px;right:250px}
+  .sheet{position:absolute;right:0;width:236px;background:rgb(32 28 34/.86);backdrop-filter:blur(18px);color:#efe6ea;border:1px solid rgb(255 255 255/.08);box-shadow:0 8px 28px rgb(0 0 0/.45);font-size:12.5px;line-height:1.55;padding:9px 12px}
+  .h{display:flex;justify-content:space-between;font-size:10.5px;color:#b9a4ae;border-bottom:1px solid rgb(255 255 255/.08);padding-bottom:6px;margin-bottom:8px}
+  .me{margin:2px 0 8px auto;max-width:90%;background:rgb(246 165 196/.18);color:#f3d3e0;border-radius:9px 9px 3px 9px;padding:4px 8px;width:fit-content;font-size:11.5px}
+  b{color:#f6a5c4}
+</style>
+<div class="cards">
+  <div class="card" data-choice="full" onclick="toggleSelect(this)">
+    <div class="card-image"><div class="desk"><div class="win"></div>
+      <div class="sheet" style="top:0;bottom:0;border-radius:14px 0 0 14px">
+        <div class="h"><span>하루</span><span>📌 ✕</span></div>
+        <div class="me">내일 비 와?</div>
+        <p>내일 서울은 오후 3시부터 <b>비</b>가 와요. 우산 챙기세요.</p>
+      </div><div class="char">🌸</div></div></div>
+    <div class="card-body"><h3>가. 늘 화면 높이</h3><p>알림 센터처럼 늘 같은 모양. 자리가 예측되지만 짧은 답에도 위아래 한 줄을 다 가립니다.</p></div>
+  </div>
+  <div class="card" data-choice="grow" onclick="toggleSelect(this)">
+    <div class="card-image"><div class="desk"><div class="win"></div>
+      <div class="sheet" style="bottom:10px;border-radius:14px 0 0 14px">
+        <div class="h"><span>하루</span><span>📌 ✕</span></div>
+        <div class="me">내일 비 와?</div>
+        <p style="margin:0">내일 서울은 오후 3시부터 <b>비</b>가 와요. 우산 챙기세요.</p>
+      </div><div class="char">🌸</div></div></div>
+    <div class="card-body"><h3>나. 글만큼 자람 (아래 붙음)</h3><p>화면 끝 아래쪽에 붙어 글이 늘면 위로 자라고, 길면 화면 높이에서 멈춰 스크롤. 덜 가리지만 답이 흐르는 동안 판이 커집니다.</p></div>
+  </div>
+</div>
