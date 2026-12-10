@@ -12,6 +12,8 @@
 
 **브랜치:** `main`에서 `feat/ui-surfaces`를 만들어 일한다. 끝나면 사용자 PC 확인 뒤 사용자가 합친다.
 
+**실행 방식 (추천):** 서브에이전트 방식(superpowers:subagent-driven-development). Task 3~6의 모듈이 서로의 이름·타입에 기대므로 태스크마다 새 리뷰어가 확인하고 넘어가는 쪽이 실수를 일찍 잡는다. 실행은 아직 정하지 않았다(2026-12-10).
+
 ## Global Constraints
 
 - Windows 11 전용. OS 호출은 주입 가능한 `Exec`/`Spawner`/`DesktopHost`를 거친다. 단위 테스트는 Electron·PowerShell을 부르지 않는다.
