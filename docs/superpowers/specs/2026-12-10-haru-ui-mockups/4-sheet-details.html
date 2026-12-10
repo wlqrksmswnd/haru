@@ -1,0 +1,77 @@
+<h2>판 안에 들어갈 것들 (B 모양, 제 초안)</h2>
+<p class="subtitle">세 장면: 대화 중 확인이 필요할 때 · "클로드 뭐 하고 있어?" · 캐릭터를 화면 왼쪽에 둔 경우</p>
+
+<style>
+  .row3{display:grid;grid-template-columns:repeat(3,1fr);gap:14px}
+  .fr h3{margin:0 0 6px;font-size:14px}.fr p{margin:6px 0 0;font-size:12.5px;color:#666}
+  .desk{position:relative;height:430px;border-radius:8px;overflow:hidden;font-family:'Malgun Gothic','Segoe UI',sans-serif;background:linear-gradient(135deg,#3b4a6b,#7a5c7e 60%,#c48a8a)}
+  .win{position:absolute;inset:10px;background:#1e1e1e;border-radius:6px;opacity:.9}
+  .char{position:absolute;width:46px;height:46px;border-radius:50%;background:radial-gradient(circle at 35% 35%,#ffd6e6,#f6a5c4);box-shadow:0 2px 8px rgb(0 0 0/.4);display:flex;align-items:center;justify-content:center;font-size:20px;bottom:10px}
+  .sheet{position:absolute;top:0;bottom:0;width:230px;background:rgb(32 28 34/.86);backdrop-filter:blur(18px);color:#efe6ea;border:1px solid rgb(255 255 255/.08);box-shadow:0 8px 28px rgb(0 0 0/.45);font-size:12px;line-height:1.55;padding:9px 12px}
+  .sheet.r{right:0;border-radius:14px 0 0 14px}.sheet.l{left:0;border-radius:0 14px 14px 0}
+  .h{display:flex;justify-content:space-between;font-size:10.5px;color:#b9a4ae;border-bottom:1px solid rgb(255 255 255/.08);padding-bottom:6px;margin-bottom:8px}
+  .me{margin:2px 0 8px auto;max-width:90%;background:rgb(246 165 196/.18);color:#f3d3e0;border-radius:9px 9px 3px 9px;padding:4px 8px;width:fit-content;font-size:11.5px}
+  b{color:#f6a5c4}
+  .sub{color:#b9a4ae;font-size:10.5px}
+  .ccard{background:rgb(255 255 255/.06);border:1px solid rgb(246 165 196/.35);border-radius:9px;padding:7px 9px;margin:8px 0}
+  .btn{display:inline-block;margin:6px 4px 0 0;padding:2px 10px;border-radius:7px;background:#f6a5c4;color:#2a1d24;font-size:10.5px;font-weight:600}
+  .btn.g{background:rgb(255 255 255/.12);color:#efe6ea;font-weight:400}
+  .sess{display:flex;justify-content:space-between;align-items:center;padding:6px 0;border-bottom:1px solid rgb(255 255 255/.06)}
+  .dot{display:inline-block;width:7px;height:7px;border-radius:50%;margin-right:5px}
+  .think{color:#b9a4ae;font-size:11px}
+</style>
+
+<div class="row3">
+  <div class="fr">
+    <h3>① 대화 중 확인은 판 안에</h3>
+    <div class="desk"><div class="win"></div>
+      <div class="sheet r">
+        <div class="h"><span>하루</span><span>📌 ✕</span></div>
+        <div class="me">bookdam 테스트 실패한 거 고쳐 줄래?</div>
+        <div class="sub">▸ 한 일 3개 (로그 읽기, 파일 2개 읽기)</div>
+        <p style="margin:6px 0"><b>reviewList.test.ts</b>에서 날짜 형식이 달라서 실패했어요. 한 줄만 고치면 돼요.</p>
+        <div class="ccard">
+          <div style="font-weight:600">파일을 고칠까요?</div>
+          <div class="sub">src/utils/date.ts · 1줄 바꿈</div>
+          <span class="btn">고쳐</span><span class="btn g">아니</span>
+          <div class="sub" style="margin-top:4px">"응"이라고 말해도 돼요 · 30초</div>
+        </div>
+        <div class="think">● ● ●</div>
+      </div>
+      <div class="char" style="right:240px">🌸</div>
+    </div>
+    <p>판이 열려 있을 땐 확인도 판 안 대화 흐름에. 판이 닫혀 있을 땐(PC 조작·뒤 일) 오른쪽 위 카드에.</p>
+  </div>
+
+  <div class="fr">
+    <h3>② 현황 묻기 → 목록</h3>
+    <div class="desk"><div class="win"></div>
+      <div class="sheet r">
+        <div class="h"><span>하루</span><span>📌 ✕</span></div>
+        <div class="me">클로드 뭐 하고 있어?</div>
+        <p style="margin:4px 0 6px">세 개 떠 있어요. <b>하나가 권한을 기다려요.</b></p>
+        <div class="sess"><div><span class="dot" style="background:#f6c344"></span>bookdam<div class="sub">권한 기다림 · 2분</div></div><span class="btn g">보기</span></div>
+        <div class="sess"><div><span class="dot" style="background:#7ec8f6"></span>Haru<div class="sub">일하는 중 · 14분 · Edit</div></div><span class="btn g">보기</span></div>
+        <div class="sess"><div><span class="dot" style="background:#7fd48a"></span>playlist-app<div class="sub">끝남 · 5분 전</div></div><span class="btn g">요약</span></div>
+        <div class="sess"><div><span class="dot" style="background:#b9a4ae"></span>하루가 맡긴 일<div class="sub">스크린샷 정리 · 3분째</div></div></div>
+      </div>
+      <div class="char" style="right:240px">🌸</div>
+    </div>
+    <p>Claude Code 세션, 하루가 켠 서버·빌드, 맡긴 일이 같은 목록 모양("개발 현황").</p>
+  </div>
+
+  <div class="fr">
+    <h3>③ 캐릭터가 왼쪽에 있으면</h3>
+    <div class="desk"><div class="win"></div>
+      <div class="sheet l">
+        <div class="h"><span>하루</span><span>📌 ✕</span></div>
+        <div class="me">오늘 일정 뭐야?</div>
+        <p>오후에 두 개 있어요.</p>
+        <p>• <b>14:00</b> 팀 회의 (30분)<br>• <b>19:00</b> 민수랑 저녁</p>
+        <p class="sub">회의까지 1시간 20분 남았어요.</p>
+      </div>
+      <div class="char" style="left:240px">🌸</div>
+    </div>
+    <p>판은 캐릭터가 있는 <b>그 화면</b>의 가까운 쪽 끝에. 오른쪽 위 카드도 그 화면 기준(왼쪽이면 왼쪽 위).</p>
+  </div>
+</div>

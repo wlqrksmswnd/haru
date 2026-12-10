@@ -1,0 +1,112 @@
+<h2>긴 답을 어디에 담을까요?</h2>
+<p class="subtitle">상황: VS Code로 일하다가 "하루야, 웹에서 3만 원 이하 모니터 스탠드 찾아서 비교해 줘"라고 말한 직후. 셋 다 포커스를 뺏지 않고, 마우스를 올린 곳만 스크롤·클릭됩니다.</p>
+
+<style>
+  .desk{position:relative;height:420px;background:#1e1e1e;border-radius:8px;overflow:hidden;font-family:'Malgun Gothic','Segoe UI',sans-serif}
+  .desk .code{position:absolute;inset:0;padding:14px 16px;color:#6a9955;font:12px/1.7 Consolas,monospace;opacity:.55}
+  .desk .code b{color:#569cd6;font-weight:normal}.desk .code i{color:#ce9178;font-style:normal}
+  .char{position:absolute;width:64px;height:64px;border-radius:50%;background:radial-gradient(circle at 35% 35%,#ffd6e6,#f6a5c4);box-shadow:0 2px 8px rgb(0 0 0/.4);display:flex;align-items:center;justify-content:center;font-size:26px}
+  .pane{position:absolute;background:#fffdfd;color:#2d2228;border-radius:12px;box-shadow:0 6px 24px rgb(0 0 0/.45);font-size:12.5px;line-height:1.55;display:flex;flex-direction:column;overflow:hidden}
+  .pane .head{display:flex;justify-content:space-between;align-items:center;padding:7px 12px;font-size:11px;color:#9a7f8c;border-bottom:1px solid #f3e3ea}
+  .pane .body{padding:10px 12px;overflow:auto;flex:1}
+  .me{align-self:flex-end;margin:4px 0 8px auto;max-width:85%;background:#f3e3ea;border-radius:10px 10px 2px 10px;padding:5px 9px;color:#5b4450;width:fit-content}
+  .quick{color:#9a7f8c;font-size:11.5px;margin:2px 0 8px}
+  .prog{color:#9a7f8c;font-size:11.5px;margin:4px 0}
+  .ans p{margin:0 0 6px}.ans ol{margin:0 0 6px;padding-left:18px}.ans li{margin-bottom:3px}
+  .ans b{color:#c2185b;font-weight:600}
+  .more{display:inline-block;margin-top:4px;color:#c2185b;font-size:11.5px;font-weight:600}
+  .chip{display:inline-block;border:1px solid #f0c9da;border-radius:10px;padding:1px 8px;font-size:11px;color:#9a7f8c;margin:2px 4px 0 0}
+</style>
+
+<div class="cards">
+
+  <div class="card" data-choice="a" onclick="toggleSelect(this)">
+    <div class="card-image">
+      <div class="desk">
+        <div class="code"><b>export function</b> matchRule(text) {<br>&nbsp;&nbsp;<b>const</b> t = normalize(text)<br>&nbsp;&nbsp;<b>if</b> (t.startsWith(<i>'열어'</i>)) …<br>}<br><br><b>describe</b>(<i>'matcher'</i>, () =&gt; {<br>&nbsp;&nbsp;it(<i>'opens apps'</i>, …)</div>
+        <div class="pane" style="right:84px;bottom:12px;width:300px;height:330px">
+          <div class="head"><span>하루와 대화</span><span>✕</span></div>
+          <div class="body">
+            <div class="me">크롬 켜줘</div>
+            <div class="quick">✓ 크롬을 열었어요</div>
+            <div class="me">웹에서 3만 원 이하 모니터 스탠드 찾아서 비교해 줘</div>
+            <div class="prog">▸ 한 일 4개 (검색 2, 페이지 읽기 2)</div>
+            <div class="ans">
+              <p>세 개로 좁혔어요. 높이 조절이 필요하면 <b>2번</b>이 나아요.</p>
+              <ol>
+                <li><b>루나랩 원목 받침대</b> 18,900원 · 높이 고정, 서랍 있음</li>
+                <li><b>카멜 MA1</b> 27,500원 · 높이 4단, 회전 · 리뷰 4.7</li>
+                <li><b>이케아 시겐</b> 9,900원 · 가장 쌈, 높이 고정</li>
+              </ol>
+              <p>모두 오늘 주문하면 모레 와요.</p>
+            </div>
+          </div>
+        </div>
+        <div class="char" style="right:12px;bottom:12px">🌸</div>
+      </div>
+    </div>
+    <div class="card-body">
+      <h3>A. 캐릭터 옆 대화 패널</h3>
+      <p>메신저처럼 말과 답이 차례로 쌓입니다. 앞에서 한 말이 보여서 "그럼 2번은?"처럼 이어 묻기 쉽습니다. 대신 늘 300×330 정도 자리를 차지하고, 답 하나만 볼 때도 대화 틀이 같이 따라옵니다.</p>
+    </div>
+  </div>
+
+  <div class="card" data-choice="b" onclick="toggleSelect(this)">
+    <div class="card-image">
+      <div class="desk">
+        <div class="code"><b>export function</b> matchRule(text) {<br>&nbsp;&nbsp;<b>const</b> t = normalize(text)<br>&nbsp;&nbsp;<b>if</b> (t.startsWith(<i>'열어'</i>)) …<br>}<br><br><b>describe</b>(<i>'matcher'</i>, () =&gt; {<br>&nbsp;&nbsp;it(<i>'opens apps'</i>, …)</div>
+        <div class="pane" style="right:84px;bottom:12px;width:290px;max-height:250px">
+          <div class="head"><span>“3만 원 이하 모니터 스탠드 비교해 줘”</span><span>✕</span></div>
+          <div class="body">
+            <div class="ans">
+              <p>세 개로 좁혔어요. 높이 조절이 필요하면 <b>2번</b>이 나아요.</p>
+              <ol>
+                <li><b>루나랩 원목 받침대</b> 18,900원</li>
+                <li><b>카멜 MA1</b> 27,500원 · 높이 4단</li>
+                <li><b>이케아 시겐</b> 9,900원</li>
+              </ol>
+              <span class="more">더 보기 ▾</span>
+            </div>
+          </div>
+        </div>
+        <div style="position:absolute;right:84px;bottom:270px"><span class="chip" style="background:#2a2a2a;border-color:#444;color:#aaa">◂ 이전 대화 2개</span></div>
+        <div class="char" style="right:12px;bottom:12px">🌸</div>
+      </div>
+    </div>
+    <div class="card-body">
+      <h3>B. 마지막 답 한 장</h3>
+      <p>지금 답 하나만, 결론부터 짧게 보여 줍니다. 길면 "더 보기"로 펼치고, 지난 대화는 접혀 있다가 누르면 열립니다. 가장 덜 가리고 슬쩍 보기에 맞지만, 이어지는 대화의 앞뒤를 보려면 한 번 눌러야 합니다.</p>
+    </div>
+  </div>
+
+  <div class="card" data-choice="c" onclick="toggleSelect(this)">
+    <div class="card-image">
+      <div class="desk">
+        <div class="code"><b>export function</b> matchRule(text) {<br>&nbsp;&nbsp;<b>const</b> t = normalize(text)<br>&nbsp;&nbsp;<b>if</b> (t.startsWith(<i>'열어'</i>)) …<br>}<br><br><b>describe</b>(<i>'matcher'</i>, () =&gt; {<br>&nbsp;&nbsp;it(<i>'opens apps'</i>, …)</div>
+        <div class="pane" style="right:0;top:0;bottom:0;width:250px;border-radius:12px 0 0 12px">
+          <div class="head"><span>하루</span><span>✕</span></div>
+          <div class="body">
+            <div class="me">크롬 켜줘</div>
+            <div class="quick">✓ 크롬을 열었어요</div>
+            <div class="me">웹에서 3만 원 이하 모니터 스탠드 찾아서 비교해 줘</div>
+            <div class="prog">▸ 한 일 4개</div>
+            <div class="ans">
+              <p>세 개로 좁혔어요. 높이 조절이 필요하면 <b>2번</b>이 나아요.</p>
+              <ol>
+                <li><b>루나랩 원목 받침대</b> 18,900원 · 높이 고정</li>
+                <li><b>카멜 MA1</b> 27,500원 · 높이 4단, 회전</li>
+                <li><b>이케아 시겐</b> 9,900원 · 가장 쌈</li>
+              </ol>
+            </div>
+          </div>
+        </div>
+        <div class="char" style="right:93px;bottom:12px;width:56px;height:56px">🌸</div>
+      </div>
+    </div>
+    <div class="card-body">
+      <h3>C. 화면 가장자리 세로 판</h3>
+      <p>윈도우 알림 센터처럼 화면 오른쪽 끝에 위아래로 길게 붙습니다. 긴 답과 대화 기록을 가장 많이 담지만, 캐릭터 위치와 상관없이 늘 같은 자리에 열리고 화면 폭을 한 줄로 차지합니다.</p>
+    </div>
+  </div>
+
+</div>

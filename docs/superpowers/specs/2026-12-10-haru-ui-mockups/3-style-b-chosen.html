@@ -1,0 +1,73 @@
+<h2>판과 카드의 모양: 어느 쪽이 하루다운가요?</h2>
+<p class="subtitle">같은 장면(대화 판 + 오른쪽 위 진행 카드)을 두 가지 모양으로. 설정 창도 고른 쪽을 따라갑니다.</p>
+
+<style>
+  .desk{position:relative;height:440px;border-radius:8px;overflow:hidden;font-family:'Malgun Gothic','Segoe UI',sans-serif;background:linear-gradient(135deg,#3b4a6b,#7a5c7e 60%,#c48a8a)}
+  .win{position:absolute;left:14px;top:14px;right:120px;bottom:14px;background:#1e1e1e;border-radius:6px;padding:12px;color:#6a9955;font:11px/1.7 Consolas,monospace;opacity:.92}
+  .char{position:absolute;width:54px;height:54px;border-radius:50%;background:radial-gradient(circle at 35% 35%,#ffd6e6,#f6a5c4);box-shadow:0 2px 8px rgb(0 0 0/.4);display:flex;align-items:center;justify-content:center;font-size:22px}
+  .sheet{position:absolute;right:0;top:0;bottom:0;width:250px;border-radius:14px 0 0 14px;font-size:13px;line-height:1.6;padding:10px 14px;display:flex;flex-direction:column}
+  .sheet .h{display:flex;justify-content:space-between;font-size:11px;padding-bottom:7px;margin-bottom:8px}
+  .me{margin:2px 0 10px auto;max-width:90%;border-radius:10px 10px 3px 10px;padding:5px 9px;width:fit-content;font-size:12px}
+  .sheet ol{padding-left:18px;margin:4px 0 8px}.sheet p{margin:0 0 6px}
+  .code{font:11.5px Consolas,monospace;border-radius:4px;padding:1px 5px}
+  .done{font-size:11.5px;margin-bottom:8px}
+  .tcard{position:absolute;right:260px;top:12px;width:190px;border-radius:10px;padding:8px 11px;font-size:12px;line-height:1.45}
+  .tcard .s{font-size:11px}
+  .bar{height:3px;border-radius:2px;margin-top:6px;overflow:hidden}.bar i{display:block;height:100%;width:45%}
+
+  /* A 밝음 */
+  .A .sheet,.A .tcard{background:#fffdfd;color:#2d2228;box-shadow:0 8px 28px rgb(0 0 0/.35)}
+  .A .h{color:#9a7f8c;border-bottom:1px solid #f3e3ea}
+  .A .me{background:#f6e6ee;color:#5b4450}
+  .A b{color:#c2185b}.A .code{background:#f6eef2;color:#7a3a5a}
+  .A .done,.A .s{color:#9a7f8c}
+  .A .bar{background:#f3e3ea}.A .bar i{background:#f6a5c4}
+
+  /* B 어두운 유리 */
+  .B .sheet,.B .tcard{background:rgb(32 28 34/.82);backdrop-filter:blur(18px);color:#efe6ea;box-shadow:0 8px 28px rgb(0 0 0/.45);border:1px solid rgb(255 255 255/.08)}
+  .B .h{color:#b9a4ae;border-bottom:1px solid rgb(255 255 255/.08)}
+  .B .me{background:rgb(246 165 196/.18);color:#f3d3e0}
+  .B b{color:#f6a5c4}.B .code{background:rgb(255 255 255/.08);color:#f3c6d8}
+  .B .done,.B .s{color:#b9a4ae}
+  .B .bar{background:rgb(255 255 255/.1)}.B .bar i{background:#f6a5c4}
+</style>
+
+<div class="cards">
+  <div class="card A" data-choice="light" onclick="toggleSelect(this)">
+    <div class="card-image">
+      <div class="desk">
+        <div class="win">export function matchRule(text) {<br>&nbsp;&nbsp;const t = normalize(text)<br>}</div>
+        <div class="tcard"><div><b style="color:inherit;font-weight:600">맡긴 일: 스크린샷 정리 중…</b></div><div class="s">뒤에서 · 3분째</div><div class="bar"><i></i></div></div>
+        <div class="sheet">
+          <div class="h"><span>하루</span><span>📌 ✕</span></div>
+          <div class="me">포트 3000 누가 쓰고 있어?</div>
+          <div class="done">▸ 한 일 2개</div>
+          <p><b>bookdam</b>의 개발 서버(node, pid 18244)가 쓰고 있어요. 하루가 켠 서버예요.</p>
+          <p>끄려면 "3000번 꺼 줘"라고 하세요. 로그는 <span class="code">npm run dev</span> 창에서 볼 수 있어요.</p>
+        </div>
+        <div class="char" style="right:262px;bottom:12px">🌸</div>
+      </div>
+    </div>
+    <div class="card-body"><h3>A. 밝은 종이</h3><p>지금 하루의 흰 바탕·분홍 테두리를 이어 갑니다. 글이 가장 또렷하지만 어두운 VS Code 옆에서는 판이 환하게 튑니다.</p></div>
+  </div>
+
+  <div class="card B" data-choice="dark" onclick="toggleSelect(this)">
+    <div class="card-image">
+      <div class="desk">
+        <div class="win">export function matchRule(text) {<br>&nbsp;&nbsp;const t = normalize(text)<br>}</div>
+        <div class="tcard"><div style="font-weight:600">맡긴 일: 스크린샷 정리 중…</div><div class="s">뒤에서 · 3분째</div><div class="bar"><i></i></div></div>
+        <div class="sheet">
+          <div class="h"><span>하루</span><span>📌 ✕</span></div>
+          <div class="me">포트 3000 누가 쓰고 있어?</div>
+          <div class="done">▸ 한 일 2개</div>
+          <p><b>bookdam</b>의 개발 서버(node, pid 18244)가 쓰고 있어요. 하루가 켠 서버예요.</p>
+          <p>끄려면 "3000번 꺼 줘"라고 하세요. 로그는 <span class="code">npm run dev</span> 창에서 볼 수 있어요.</p>
+        </div>
+        <div class="char" style="right:262px;bottom:12px">🌸</div>
+      </div>
+    </div>
+    <div class="card-body"><h3>B. 어두운 유리</h3><p>윈도우 11 알림 센터처럼 반투명하게 뒤가 비칩니다. 어두운 편집기 옆에서 덜 튀고 Atticus 설정 창과 결이 같습니다. 분홍은 강조에만 씁니다.</p></div>
+  </div>
+</div>
+
+<p class="subtitle" style="margin-top:14px">셋째 길: <b>윈도우의 밝게/어둡게 설정을 따라 A·B가 저절로 바뀜</b>. 둘 다 만들어야 해서 일이 조금 늘어납니다.</p>

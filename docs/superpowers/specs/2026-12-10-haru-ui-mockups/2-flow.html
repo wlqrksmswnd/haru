@@ -1,0 +1,85 @@
+<h2>말씀하신 흐름을 그려 봤어요</h2>
+<p class="subtitle">대화하는 답은 가장자리 판, PC를 움직이거나 뒤에서 하는 일은 오른쪽 위 카드. 점선 테두리는 제가 채운 부분(고칠 수 있음)입니다.</p>
+
+<style>
+  .grid{display:grid;grid-template-columns:1fr 1fr;gap:16px}
+  .fr h3{margin:0 0 6px;font-size:14px}.fr p{margin:6px 0 0;font-size:12.5px;color:#666}
+  .desk{position:relative;height:300px;background:#1e1e1e;border-radius:8px;overflow:hidden;font-family:'Malgun Gothic','Segoe UI',sans-serif}
+  .desk .code{position:absolute;inset:0;padding:12px 14px;color:#6a9955;font:11px/1.7 Consolas,monospace;opacity:.5}
+  .char{position:absolute;right:10px;bottom:10px;width:52px;height:52px;border-radius:50%;background:radial-gradient(circle at 35% 35%,#ffd6e6,#f6a5c4);box-shadow:0 2px 8px rgb(0 0 0/.4);display:flex;align-items:center;justify-content:center;font-size:22px}
+  .sheet{position:absolute;right:0;top:0;bottom:0;width:210px;background:#fffdfd;color:#2d2228;border-radius:12px 0 0 12px;box-shadow:0 6px 24px rgb(0 0 0/.45);font-size:11.5px;line-height:1.5;padding:8px 10px}
+  .sheet .h{font-size:10.5px;color:#9a7f8c;border-bottom:1px solid #f3e3ea;padding-bottom:5px;margin-bottom:6px;display:flex;justify-content:space-between}
+  .me{margin:3px 0 6px auto;max-width:88%;background:#f3e3ea;border-radius:9px 9px 2px 9px;padding:4px 8px;color:#5b4450;width:fit-content}
+  .tcard{position:absolute;right:10px;width:200px;background:#fffdfd;color:#2d2228;border-radius:10px;box-shadow:0 4px 16px rgb(0 0 0/.45);font-size:11.5px;line-height:1.45;padding:8px 10px}
+  .tcard .t{font-weight:600}.tcard .s{color:#9a7f8c;font-size:10.5px}
+  .bar{height:3px;background:#f3e3ea;border-radius:2px;margin-top:6px;overflow:hidden}.bar i{display:block;height:100%;width:45%;background:#f6a5c4}
+  .mine{outline:2px dashed #f6a5c4;outline-offset:3px}
+  .btn{display:inline-block;margin-top:6px;margin-right:4px;padding:2px 9px;border-radius:8px;background:#f6a5c4;color:#fff;font-size:10.5px}
+  .btn.g{background:#eee;color:#555}
+  .live{position:absolute;right:70px;bottom:22px;background:rgb(255 255 255/.9);border-radius:10px;padding:4px 9px;font-size:11px;color:#9a7f8c}
+</style>
+
+<div class="grid">
+
+  <div class="fr">
+    <h3>① 평소 · 말하는 중</h3>
+    <div class="desk">
+      <div class="code">export function matchRule(text) {<br>&nbsp;&nbsp;const t = normalize(text)<br>}</div>
+      <div class="live mine">웹에서 3만 원 이하 모니터 스…</div>
+      <div class="char">🌸</div>
+    </div>
+    <p>하루는 오른쪽 아래. 말하는 동안 받아 적는 글은 지금처럼 캐릭터 옆에 흐리게 보입니다(<b>제 제안</b>: 무슨 종류의 일인지는 말이 끝나야 알 수 있어서).</p>
+  </div>
+
+  <div class="fr">
+    <h3>② 대화하는 답 → 가장자리 판</h3>
+    <div class="desk">
+      <div class="code">export function matchRule(text) {<br>&nbsp;&nbsp;const t = normalize(text)<br>}</div>
+      <div class="sheet">
+        <div class="h"><span>하루</span><span>✕</span></div>
+        <div class="me">3만 원 이하 모니터 스탠드 비교해 줘</div>
+        <div>세 개로 좁혔어요. 높이 조절이 필요하면 <b style="color:#c2185b">2번</b>이 나아요.<br>1. 루나랩 원목 18,900원<br>2. 카멜 MA1 27,500원<br>3. 이케아 시겐 9,900원</div>
+      </div>
+      <div class="char" style="right:220px">🌸</div>
+    </div>
+    <p>말이 끝나면 판이 열리고 답이 흘러 들어옵니다. 판이 열려 있는 동안 캐릭터는 판 왼쪽으로 비켜 섭니다(<b>제 제안</b>).</p>
+  </div>
+
+  <div class="fr">
+    <h3>③ PC 조작 · 뒤에서 하는 일 → 오른쪽 위 카드</h3>
+    <div class="desk">
+      <div class="code">export function matchRule(text) {<br>&nbsp;&nbsp;const t = normalize(text)<br>}</div>
+      <div class="tcard" style="top:10px">
+        <div class="t">창 정리하는 중…</div>
+        <div class="s">크롬 왼쪽 ✓ · VS Code 오른쪽 …</div>
+        <div class="bar"><i></i></div>
+      </div>
+      <div class="tcard" style="top:76px">
+        <div class="t">맡긴 일: 스크린샷 정리 중…</div>
+        <div class="s">뒤에서 · 3분째</div>
+      </div>
+      <div class="char">🌸</div>
+    </div>
+    <p>판은 닫히고 카드만 남습니다. 뒤에서 하는 일이 여러 개면 카드가 아래로 쌓입니다(<b>제 제안</b>). 카드는 일이 끝날 때까지 남아요.</p>
+  </div>
+
+  <div class="fr">
+    <h3>④ 일하다가 확인이 필요할 때 / 끝났을 때</h3>
+    <div class="desk">
+      <div class="code">export function matchRule(text) {<br>&nbsp;&nbsp;const t = normalize(text)<br>}</div>
+      <div class="tcard mine" style="top:10px">
+        <div class="t">디스코드 민수 방에 입력할까요?</div>
+        <div class="s">“10분 늦어요” · 보내기는 직접</div>
+        <span class="btn">입력</span><span class="btn g">취소</span>
+      </div>
+      <div class="tcard mine" style="top:96px">
+        <div class="t">✓ 스크린샷 정리 끝났어요</div>
+        <div class="s">날짜별 폴더 12개 · 하지 않은 일 1개</div>
+        <span class="btn">결과 보기</span>
+      </div>
+      <div class="char">🌸</div>
+    </div>
+    <p>확인은 그 카드 안에 버튼으로(<b>제 제안</b>). 끝나면 카드가 "끝났어요"로 바뀌고, 할 말이 길면 "결과 보기"를 눌러야 판이 열립니다(<b>제 제안</b>: 하던 일 중에 판이 저절로 튀어나오지 않게).</p>
+  </div>
+
+</div>
