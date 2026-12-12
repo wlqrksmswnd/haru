@@ -105,3 +105,78 @@ def test_hint_with_a_space_counts_word_by_word():
     t.set_hints(["하루야", "Path Mix", "Addictionary"])
     assert t.transcribe(np.ones(1600, "float32")) == "응"
     assert len(m.calls) == 2
+
+
+# --- 환각 걸러내기와 빈 받아쓰기 이유 (3.6단계 ①) ---
+
+from types import SimpleNamespace
+
+from haru_voice.transcriber import HALLUCINATIONS, is_hallucination, keep_segment
+
+
+def seg(text, no_speech=0.1, logprob=-0.3, ratio=1.2):
+    return SimpleNamespace(text=text, no_speech_prob=no_speech, avg_logprob=logprob, compression_ratio=ratio)
+
+
+class SegModel:
+    """hotwords가 있으면 hinted 세그먼트, 없으면 plain 세그먼트를 준다."""
+
+    def __init__(self, hinted, plain=None):
+        self.hinted, self.plain, self.calls = hinted, hinted if plain is None else plain, []
+
+    def transcribe(self, audio, **kwargs):
+        self.calls.append(kwargs.get("hotwords"))
+        return list(self.hinted if kwargs.get("hotwords") else self.plain), None
+
+
+def test_short_answers_are_not_hallucinations():
+    for short in ["응", "네", "아니", "2번", "그래", "취소"]:
+        assert not is_hallucination(short), short
+    assert is_hallucination("다음 영상에서 만나요.")
+    assert is_hallucination("시청해 주셔서 감사합니다!")
+    assert is_hallucination("MBC 뉴스 이덕영입니다.")
+    assert "응" not in HALLUCINATIONS
+
+
+def test_keep_segment():
+    assert keep_segment(0.1, -0.3, 1.2)
+    assert not keep_segment(0.7, -1.2, 1.2)
+    assert keep_segment(0.7, -0.5, 1.2)
+    assert not keep_segment(0.1, -0.3, 2.6)
+
+
+def test_transcribe_drops_hallucination(capsys):
+    t = Transcriber(SegModel([seg(" 다음 영상에서 만나요.")]), "cuda")
+    assert t.transcribe(np.ones(16000, "float32")) == ""
+    assert t.last_empty == "hallucination"
+    assert "whisper dropped hallucination" in capsys.readouterr().err
+
+
+def test_transcribe_drops_bad_segments():
+    m = SegModel([seg(" 크롬"), seg(" 켜줘", no_speech=0.8, logprob=-1.5)])
+    t = Transcriber(m, "cuda")
+    assert t.transcribe(np.ones(16000, "float32")) == "크롬"
+    assert t.last_empty is None
+
+
+def test_empty_retries_without_hints():
+    m = SegModel([], [seg(" 응")])
+    t = Transcriber(m, "cuda")
+    assert t.transcribe(np.ones(8000, "float32")) == "응"
+    assert m.calls == ["하루야 서버 포트 로그", None]
+    assert t.last_empty is None
+
+    m = SegModel([], [seg(" 응")])
+    t = Transcriber(m, "cuda")
+    assert t.transcribe(np.ones(3200, "float32")) == ""
+    assert m.calls == ["하루야 서버 포트 로그"]
+    assert t.last_empty == "whisper_empty"
+
+
+def test_last_empty_clears_when_text_comes_back():
+    m = SegModel([seg(" 다음 영상에서 만나요.")])
+    t = Transcriber(m, "cuda")
+    t.transcribe(np.ones(16000, "float32"))
+    m.hinted = m.plain = [seg(" 크롬 켜줘")]
+    assert t.transcribe(np.ones(16000, "float32")) == "크롬 켜줘"
+    assert t.last_empty is None

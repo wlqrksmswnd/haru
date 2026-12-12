@@ -675,3 +675,31 @@ def test_wake_feed_while_not_listening_makes_no_partial():
     s.shutdown()
     assert made == []
     assert not any(l["type"] == "partial" for l in s.stdout.lines)
+
+
+# --- 빈 받아쓰기 이유 (3.6단계 ①) ---
+
+
+class EmptyReasonTranscriber(FakeTranscriber):
+    def __init__(self, text="", last_empty=None):
+        super().__init__(text)
+        self.last_empty = last_empty
+
+
+def test_server_transcript_empty_reason():
+    stdin = io.StringIO('{"cmd":"listen"}\n{"cmd":"shutdown"}\n')
+    stdout = io.StringIO()
+    run_server(stdin, stdout, FakeRecorder(audio=np.zeros(0, "float32")), EmptyReasonTranscriber(""))
+    lines = [json.loads(l) for l in stdout.getvalue().splitlines()]
+    assert {"type": "transcript", "text": "", "source": "hotkey", "empty": "no_speech_start"} in lines
+
+    lines = run(['{"cmd":"listen"}\n', '{"cmd":"shutdown"}\n'], EmptyReasonTranscriber("", "hallucination"))
+    assert {"type": "transcript", "text": "", "source": "hotkey", "empty": "hallucination"} in lines
+
+    # last_empty가 없는 받아쓰기(지금 가짜들)는 whisper_empty
+    lines = run(['{"cmd":"listen"}\n', '{"cmd":"shutdown"}\n'], FakeTranscriber(""))
+    assert {"type": "transcript", "text": "", "source": "hotkey", "empty": "whisper_empty"} in lines
+
+    lines = run(['{"cmd":"listen"}\n', '{"cmd":"shutdown"}\n'], EmptyReasonTranscriber("크롬 켜줘", None))
+    t = next(l for l in lines if l["type"] == "transcript")
+    assert t == {"type": "transcript", "text": "크롬 켜줘", "source": "hotkey"}

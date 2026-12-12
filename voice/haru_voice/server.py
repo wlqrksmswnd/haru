@@ -345,7 +345,13 @@ def run_server(
                 return
             if clips is not None and audio.size > 0:
                 clips.save(audio, text, source, time.time())  # 실패해도 예외 없음
-            out.emit({"type": "transcript", "text": text, "source": source}, end_recording=True)
+            line = {"type": "transcript", "text": text, "source": source}
+            if not text:
+                # 왜 비었나: 말 시작을 못 들음 / Whisper가 못 받아씀 / 환각을 버림
+                line["empty"] = (
+                    "no_speech_start" if audio.size == 0 else getattr(transcriber, "last_empty", None) or "whisper_empty"
+                )
+            out.emit(line, end_recording=True)
         finally:
             if wake is not None:
                 wake.resume()

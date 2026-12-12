@@ -1,6 +1,8 @@
 import os
+import re
 import site
 import sys
+from typing import Optional
 
 import numpy as np
 
@@ -42,18 +44,65 @@ def clean_hints(words: object) -> list[str]:
     return out[:MAX_HINTS]
 
 
+# Whisper가 조용한 녹음에서 지어내는 문장(영상 자막에서 배운 것). normalize한 꼴로 둔다.
+# 짧은 답(응·네·아니·N번·그래·취소)은 넣지 않는다: 진짜 답을 지우면 확인 카드가 막힌다.
+HALLUCINATIONS: frozenset[str] = frozenset(
+    {
+        "다음영상에서만나요",
+        "시청해주셔서감사합니다",
+        "구독과좋아요부탁드립니다",
+        "구독과좋아요",
+        "mbc뉴스이덕영입니다",
+        "끝까지시청해주셔서감사합니다",
+        "오늘도시청해주셔서감사합니다",
+    }
+)
+EMPTY_RETRY_MIN_SAMPLES = int(0.3 * 16000)  # 이보다 짧은 녹음은 빈 결과를 다시 받아쓰지 않는다
+
+
+def normalize(text: str) -> str:
+    """공백·문장부호를 빼고 소문자로."""
+    return re.sub(r"[\W_]+", "", text).lower()
+
+
+def is_hallucination(text: str) -> bool:
+    """정규화한 전체 글이 환각 목록과 같은가."""
+    n = normalize(text)
+    return bool(n) and n in HALLUCINATIONS
+
+
+def keep_segment(no_speech_prob: float, avg_logprob: float, compression_ratio: float) -> bool:
+    """같은 말이 되풀이되는 세그먼트(압축률 큼)와, 말이 없을 듯한데 자신도 없는 세그먼트를 버린다."""
+    if compression_ratio > 2.4:
+        return False
+    return not (no_speech_prob > 0.6 and avg_logprob < -1.0)
+
+
+def _keep(s) -> bool:
+    # 세그먼트에 값이 없으면(테스트 가짜) 남긴다
+    return keep_segment(
+        float(getattr(s, "no_speech_prob", 0.0)),
+        float(getattr(s, "avg_logprob", 0.0)),
+        float(getattr(s, "compression_ratio", 1.0)),
+    )
+
+
 class Transcriber:
     def __init__(self, model, device: str):
         self._model = model
         self.device = device
         self._hints = list(DEFAULT_HINTS)
+        # 마지막 transcribe가 빈 글이면 "hallucination"(환각을 버림) 또는 "whisper_empty", 글이 있으면 None
+        self.last_empty: Optional[str] = None
 
     def set_hints(self, words: list[str]) -> None:
         self._hints = list(words)
 
     def transcribe(self, audio: np.ndarray, use_hints: bool = True) -> str:
         """use_hints=False(받아쓰기): 긴 글에서 힌트 단어가 끌려 들어오지 않게 힌트 없이 받아쓴다."""
+        self.last_empty = None
         if audio.size == 0:
+            self.last_empty = "whisper_empty"
             return ""
         hotwords = (" ".join(self._hints) or None) if use_hints else None
         text = self._run(audio, hotwords)
@@ -62,7 +111,15 @@ class Transcriber:
             plain = self._run(audio, None)
             if plain:
                 text = plain
+        elif hotwords and not text and audio.size >= EMPTY_RETRY_MIN_SAMPLES:
+            # 힌트가 짧은 답을 밀어내 빈 글이 되기도 한다. 힌트 없이 한 번만 더.
+            text = self._run(audio, None)
+        if text and is_hallucination(text):
+            print(f"[haru_voice] whisper dropped hallucination: {text}", file=sys.stderr, flush=True)
+            self.last_empty = "hallucination"
+            return ""
         if not text:
+            self.last_empty = "whisper_empty"
             # 진단: 녹음은 됐는데 Whisper(VAD 포함)가 아무것도 못 받아씀
             peak = float(np.sqrt(np.mean(audio**2))) if audio.size else 0.0
             print(
@@ -74,7 +131,7 @@ class Transcriber:
 
     def _run(self, audio: np.ndarray, hotwords: str | None) -> str:
         segments, _ = self._model.transcribe(audio, **TRANSCRIBE_OPTIONS, hotwords=hotwords)
-        return "".join(s.text for s in segments).strip()
+        return "".join(s.text for s in segments if _keep(s)).strip()
 
 
 def only_hint_words(text: str, hints: list[str]) -> bool:
