@@ -104,6 +104,16 @@ export class HistoryLog {
 
   /** Share of understood commands in the last `days` days that needed no AI; null if none. */
   noAiRate(days: number): number | null {
+    const { local, all } = this.noAiCounts(days)
+    return all === 0 ? null : local / all
+  }
+
+  /** How many understood commands in the last `days` days needed no AI (noAiRate's numerator). */
+  noAiCount(days: number): number {
+    return this.noAiCounts(days).local
+  }
+
+  private noAiCounts(days: number): { local: number; all: number } {
     const since = this.now() - days * DAY_MS
     let local = 0
     let all = 0
@@ -114,7 +124,7 @@ export class HistoryLog {
       else if (e.by !== 'ai' && e.by !== 'card') continue
       all++
     }
-    return all === 0 ? null : local / all
+    return { local, all }
   }
 
   /** Medians over the latest `n` AI calls; sums of today's and this month's (local time). */

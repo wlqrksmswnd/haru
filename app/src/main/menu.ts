@@ -70,6 +70,8 @@ export type TrayItems = {
   onSpotifyDisconnect: () => void
   /** Opens actions.jsonl, the log of commands that change something (stage 3.5 safety). */
   onOpenActionLog: () => void
+  /** "음성 상태 보기": the same card as "얼마나 빨라?" (stage 3.6 ①). */
+  onVoiceStats: () => void
   /** Whether any MCP integration is set up (stage 3.5-8); without one only "연동 상태" shows. */
   hasIntegrations: () => boolean
   onIntegrationStatus: () => void
@@ -127,6 +129,7 @@ export function trayTemplate(t: TrayItems, s: MenuState, a: MenuActions): Item[]
         ]
       : []),
     { label: '실행 기록 열기', click: t.onOpenActionLog },
+    { label: '음성 상태 보기', click: t.onVoiceStats },
     { type: 'separator' },
     ...menuTemplate(s, a)
   ]

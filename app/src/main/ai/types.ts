@@ -10,6 +10,7 @@ export type ExecIntent = Exclude<
       | 'choose'
       | 'misheard'
       | 'learningStats'
+      | 'voiceStats'
       | 'aiBudget'
       | 'remember'
       | 'showRules'

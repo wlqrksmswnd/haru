@@ -16,6 +16,7 @@ export const NEVER_WITHOUT_WAKE: ReadonlySet<Intent['kind']> = new Set<Intent['k
   'choose',
   'misheard',
   'learningStats',
+  'voiceStats',
   'aiBudget',
   'remember',
   'showRules',

@@ -4168,3 +4168,71 @@ describe('early run on the live text (stage 3.6 ①)', () => {
     expect(deps.killPort).not.toHaveBeenCalled()
   })
 })
+
+describe('"얼마나 빨라?" and time saved (stage 3.6 ①)', () => {
+  const summary = {
+    recordings: 20,
+    fast: { firstMs: 420, doneMs: 1500 },
+    ai: { firstMs: 1200, doneMs: 4800 },
+    emptyRate: 0.05,
+    hallucinations: 2,
+    early: 8,
+    earlySame: 6
+  }
+
+  test('the voice stats card', async () => {
+    const { orch, presented } = setup({ voiceStats: { summary: () => summary } }, { kind: 'voiceStats' })
+    await orch.handleTranscript('얼마나 빨라?')
+    expect(presented[0]).toMatchObject({
+      kind: 'card',
+      title: '음성 상태 (최근 7일)',
+      rows: [
+        { label: '빠른 길', value: '첫 반응 0.4초 · 끝 1.5초' },
+        { label: 'AI', value: '첫 반응 1.2초 · 끝 4.8초' },
+        { label: '미리 실행', value: '8번 (같게 들음 75%)' },
+        { label: '빈 받아쓰기', value: '5% (목표 3%)' },
+        { label: '걸러 낸 환각', value: '2번' }
+      ]
+    })
+  })
+
+  test('no records: a bubble', async () => {
+    const empty = { ...summary, recordings: 0, fast: { firstMs: null, doneMs: null }, ai: { firstMs: null, doneMs: null }, emptyRate: null, hallucinations: 0, early: 0, earlySame: 0 }
+    const { orch, presented } = setup({ voiceStats: { summary: () => empty } }, { kind: 'voiceStats' })
+    await orch.handleTranscript('얼마나 빨라?')
+    expect(presented).toEqual([bubble('아직 잰 기록이 없어요')])
+    const none = setup({}, { kind: 'voiceStats' })
+    await none.orch.handleTranscript('얼마나 빨라?')
+    expect(none.presented).toEqual([bubble('아직 잰 기록이 없어요')])
+  })
+
+  test('showVoiceStats (the tray item) shows the same card', () => {
+    const { orch, presented } = setup({ voiceStats: { summary: () => summary } })
+    orch.showVoiceStats()
+    expect(presented[0]).toMatchObject({ kind: 'card', title: '음성 상태 (최근 7일)' })
+  })
+
+  test('"얼마나 배웠어?" ends with the time and money saved', async () => {
+    const { orch, presented, learning } = learnSetup([], {
+      match: vi.fn(() => ({ kind: 'learningStats' as const }))
+    })
+    const budget = { calls: 10, medianUsd: 0.002, medianMs: 4000, todayUsd: 0, monthUsd: 0 }
+    learning.stats.mockReturnValue({ phrases: 23, noAiRate: 0.81, local7d: 3 } as never)
+    ;(learning as { budget?: () => typeof budget }).budget = () => budget
+    await orch.handleTranscript('얼마나 배웠어')
+    expect(presented[0]).toEqual(bubble('배운 표현 23개, 최근 7일 AI 없이 처리한 비율 81%, 아낀 시간 약 12초 · 약 $0.006'))
+    learning.stats.mockReturnValue({ phrases: 23, noAiRate: 0.81, local7d: 30 } as never)
+    await orch.handleTranscript('얼마나 배웠어')
+    expect(presented[1]).toEqual(bubble('배운 표현 23개, 최근 7일 AI 없이 처리한 비율 81%, 아낀 시간 약 2분 · 약 $0.06'))
+  })
+
+  test('no AI record: no time saved part', async () => {
+    const { orch, presented, learning } = learnSetup([], {
+      match: vi.fn(() => ({ kind: 'learningStats' as const }))
+    })
+    learning.stats.mockReturnValue({ phrases: 23, noAiRate: 0.81, local7d: 3 } as never)
+    ;(learning as { budget?: () => unknown }).budget = () => ({ calls: 0, medianUsd: null, medianMs: null, todayUsd: 0, monthUsd: 0 })
+    await orch.handleTranscript('얼마나 배웠어')
+    expect(presented[0]).toEqual(bubble('배운 표현 23개, 최근 7일 AI 없이 처리한 비율 81%'))
+  })
+})

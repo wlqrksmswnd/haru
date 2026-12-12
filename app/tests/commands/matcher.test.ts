@@ -90,7 +90,12 @@ test.each([
   ['잘못 들었어.', { kind: 'misheard' }],
   ['그거 아니야', { kind: 'misheard' }],
   ['얼마나 배웠어?', { kind: 'learningStats' }],
-  ['뭐 배웠어', { kind: 'learningStats' }]
+  ['뭐 배웠어', { kind: 'learningStats' }],
+  ['얼마나 빨라?', { kind: 'voiceStats' }],
+  ['얼마나 빨라요', { kind: 'voiceStats' }],
+  ['귀 상태 어때?', { kind: 'voiceStats' }],
+  ['받아쓰기 상태는 어때', { kind: 'voiceStats' }],
+  ['잘 들려?', { kind: 'voiceStats' }]
 ])('learning phrases: %s', (text, intent) => {
   expect(matchIntent(text)).toEqual(intent)
 })
@@ -522,4 +527,9 @@ test('a chat message reads as chatMessage, before typing and the app rules', () 
   })
   expect(matchIntent('디스코드 켜줘')).not.toMatchObject({ kind: 'chatMessage' })
   expect(matchIntent('메시지 보내는 법')).not.toMatchObject({ kind: 'chatMessage' })
+})
+
+
+test('"얼마나 빨리 켜져?" is not the voice stats question', () => {
+  expect(matchIntent('얼마나 빨리 켜져?')?.kind).not.toBe('voiceStats')
 })

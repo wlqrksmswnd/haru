@@ -50,6 +50,8 @@ const SHOW_ROUTINES = /^루틴\s*(목록)?\s*(뭐|있|보여|확인|알려)/
 const FORGET_ROUTINE = /^(\S+?)\s*번\s*루틴\s*(을|를)?\s*(지워|삭제|없애|취소|그만)/
 const MISHEARD = /^(잘못\s*(알아\s*)?들었(어|어요|네|잖아)?|그거\s*아니(야|에요|라고))$/
 const LEARNING_STATS = /^(얼마나|뭐|뭘|뭐뭐)\s*배웠(어|어요|니|나)?$/
+// "얼마나 빨라?", "귀 상태 어때?", "받아쓰기 상태는 어때?", "잘 들려?" (stage 3.6 ①)
+const VOICE_STATS = /^(얼마나\s*빨라(요)?|(귀|받아쓰기)\s*상태\s*(는|가|은|이)?\s*(어때|어떄)(요)?|잘\s*들려(요)?)$/
 const IS_GAME = /^(이것도|이거|이건|이것은|얘도|얘)\s*게임(이야|이에요|이다|임|이라고)?$/
 const NOT_GAME = /^(이거|이건|이것은|얘는|얘)\s*게임\s*(아니야|아니에요|아냐|아님|아니라고)$/
 const GAME_MODE = /^게임\s*모드\s*(켜|꺼|시작|끝|종료|그만)/
@@ -179,6 +181,7 @@ export function matchIntent(text: string, now: Date = new Date()): Intent | null
   if (NO.test(t)) return { kind: 'confirm', yes: false }
   if (MISHEARD.test(t)) return { kind: 'misheard' }
   if (LEARNING_STATS.test(t)) return { kind: 'learningStats' }
+  if (VOICE_STATS.test(t)) return { kind: 'voiceStats' }
   if (IS_GAME.test(t)) return { kind: 'markGame', game: true }
   if (NOT_GAME.test(t)) return { kind: 'markGame', game: false }
   const gameMode = t.match(GAME_MODE)

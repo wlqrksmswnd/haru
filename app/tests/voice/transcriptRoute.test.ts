@@ -82,6 +82,8 @@ test('wake without wake word: a learned phrase counts as a command', () => {
 test('wake without wake word: misheard and learning questions are not commands', () => {
   expect(routeTranscript('잘못 알아들었어', 'wake')).toMatchObject({ kind: 'ignore' })
   expect(routeTranscript('얼마나 배웠어', 'wake')).toMatchObject({ kind: 'ignore' })
+  expect(routeTranscript('얼마나 빨라?', 'wake')).toMatchObject({ kind: 'ignore' })
+  expect(routeTranscript('하루야 얼마나 빨라?', 'wake')).toMatchObject({ kind: 'handle' })
   // with the wake word they go through
   expect(routeTranscript('하루야 잘못 알아들었어', 'wake')).toMatchObject({ kind: 'handle' })
 })

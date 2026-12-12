@@ -33,6 +33,7 @@ const tray = (over: Partial<TrayItems> = {}): TrayItems => ({
   onSpotifyConnect: vi.fn(),
   onSpotifyDisconnect: vi.fn(),
   onOpenActionLog: vi.fn(),
+  onVoiceStats: vi.fn(),
   hasIntegrations: () => false,
   onIntegrationStatus: vi.fn(),
   onIntegrationKeys: vi.fn(),
@@ -105,6 +106,7 @@ test('tray: its own items first, then the same menu', () => {
     'Spotify 연결',
     '연동 상태',
     '실행 기록 열기',
+    '음성 상태 보기',
     '---',
     ...labels(menuTemplate(state(), actions()))
   ])

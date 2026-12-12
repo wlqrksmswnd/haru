@@ -143,3 +143,14 @@ test('aiBudget with no AI calls', () => {
   const log = new HistoryLog(file, () => 0)
   expect(log.aiBudget()).toEqual({ calls: 0, medianUsd: null, medianMs: null, todayUsd: 0, monthUsd: 0 })
 })
+
+test('noAiCount: the numerator of noAiRate', () => {
+  let t = 0
+  const log = new HistoryLog(file, () => t)
+  log.record({ text: 'old', source: 'hotkey', by: 'rule', result: 'ok' })
+  t = 10 * DAY
+  for (const by of ['rule', 'rule', 'learned', 'ai'] as const) log.record({ text: 'x', source: 'hotkey', by, result: 'ok' })
+  log.record({ text: 'q', source: 'hotkey', by: 'rule', result: 'unknown' })
+  expect(log.noAiCount(7)).toBe(3)
+  expect(log.noAiRate(7)).toBeCloseTo(0.75)
+})

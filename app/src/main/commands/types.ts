@@ -37,6 +37,8 @@ export type Intent =
   | { kind: 'misheard' }
   /** "얼마나 배웠어": how many phrases are learned, how often no AI was needed */
   | { kind: 'learningStats' }
+  /** "얼마나 빨라?": speed and ear stats (stage 3.6 ①). */
+  | { kind: 'voiceStats' }
   /** "이것도 게임이야" / "이건 게임 아니야": remember the program in front (stage 4) */
   | { kind: 'markGame'; game: boolean }
   /** "게임 모드 켜줘/꺼줘": same as the menu item */

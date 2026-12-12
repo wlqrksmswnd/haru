@@ -24,6 +24,7 @@ import type { ScreenTools, Shot } from './screen/types'
 import { confirmStepLabel, isConfirmStep, macroKey, stepLabel, type Macro } from './learn/macros'
 import type { AiBudget, AiSpend, HandledBy, HistoryEntry, HistoryResult } from './learn/history'
 import type { Candidate } from './learn/candidates'
+import type { VoiceSummary } from './learn/voiceStats'
 import type { GoogleTools } from './google/tools'
 import type { DesktopTools } from './tools/windows'
 import type { AskText } from './ai/oneShot'
@@ -64,8 +65,11 @@ export type Learning = {
   forget: (key: string) => void
   candidates: (text: string) => Promise<Candidate[]>
   record: (e: Omit<HistoryEntry, 'at'>) => void
-  /** noAiRate: share of the last 7 days' commands handled without AI, 0..1 */
-  stats: () => { phrases: number; noAiRate: number | null }
+  /**
+   * noAiRate: share of the last 7 days' commands handled without AI, 0..1; local7d: how many
+   * of them (for the time and money saved).
+   */
+  stats: () => { phrases: number; noAiRate: number | null; local7d?: number }
   /** "AI 얼마나 썼어": from the history's AI calls. */
   budget?: () => AiBudget
 }
@@ -100,6 +104,8 @@ export type Deps = {
   ai?: { interpreter: Interpreter; context: () => Promise<AiContext> }
   /** Without it nothing is learned or recorded. */
   learning?: Learning
+  /** "얼마나 빨라?": voiceStats.jsonl's summary (stage 3.6 ①); without it there are no records. */
+  voiceStats?: { summary(days?: number): VoiceSummary }
   learnAlias: (kind: AliasKind, spoken: string, target: string) => void
   /** "기억해" rules; without it those sentences say nothing can be kept. */
   rules?: Rules
@@ -234,6 +240,7 @@ const NOT_EXEC = new Set<string>([
   'choose',
   'misheard',
   'learningStats',
+  'voiceStats',
   'aiBudget',
   'remember',
   'showRules',
@@ -305,6 +312,11 @@ const TARGET_USD = 0.002
 const TARGET_MS = 6_000
 const dollars = (x: number): string =>
   x >= 0.01 ? `$${x.toFixed(2)}` : x === 0 ? '$0' : `$${Number(x.toPrecision(2))}`
+/** Seconds with one decimal ("0.4초"), "-" when unknown. */
+const secs = (ms: number | null): string => (ms === null ? '-' : `${(ms / 1000).toFixed(1)}초`)
+/** Under a minute in seconds, else rounded minutes ("12초", "2분"). */
+const duration = (ms: number): string =>
+  ms < 60_000 ? `${Math.round(ms / 1000)}초` : `${Math.round(ms / 60_000)}분`
 
 const FORGOT = '그 말은 잊을게요'
 /** Whisper's sentence looks at a command run early on the live text only this long after it. */
@@ -386,6 +398,8 @@ const NO_PROJECT = new Set<string>([
 /** Google commands carry a title and a date: no one-slot phrase template fits them, and the
  * history keeps no sentence for them. */
 const NOT_LEARNED = new Set<string>([
+  // a question about Haru itself, never a phrase to learn
+  'voiceStats',
   'addEvent',
   'addTask',
   'showTasks',
@@ -753,6 +767,7 @@ export class Orchestrator {
     }
     if (intent?.kind === 'misheard') return this.forgetLast(source)
     if (intent?.kind === 'learningStats') return this.showStats()
+    if (intent?.kind === 'voiceStats') return this.showVoiceStats()
     if (intent?.kind === 'markGame' || intent?.kind === 'gameMode') return this.game(intent, source)
     if (intent?.kind === 'aiBudget') return this.showBudget()
     if (intent?.kind === 'calc') return this.showCalc(intent, source)
@@ -1735,10 +1750,43 @@ export class Orchestrator {
   }
 
   private showStats(): void {
-    const s = this.deps.learning?.stats() ?? { phrases: 0, noAiRate: null }
+    const l = this.deps.learning
+    const s = l?.stats() ?? { phrases: 0, noAiRate: null }
     const rate =
       s.noAiRate === null ? '' : `, 최근 7일 AI 없이 처리한 비율 ${Math.round(s.noAiRate * 100)}%`
-    this.notify(bubble(`배운 표현 ${s.phrases}개${rate}`))
+    // what the commands handled without AI would have cost with it (the AI's median time and price)
+    const b = l?.budget?.()
+    const n = s.local7d ?? 0
+    const saved =
+      n > 0 && b && b.calls > 0 && b.medianMs !== null && b.medianUsd !== null
+        ? `, 아낀 시간 약 ${duration(n * b.medianMs)} · 약 ${dollars(n * b.medianUsd)}`
+        : ''
+    this.notify(bubble(`배운 표현 ${s.phrases}개${rate}${saved}`))
+  }
+
+  /** "얼마나 빨라?" and the tray's "음성 상태 보기": the last 7 days' speed and ear stats. */
+  showVoiceStats(): void {
+    const v = this.deps.voiceStats ? this.safely(() => this.deps.voiceStats!.summary(7)) : null
+    if (!v || v.recordings === 0) return this.notify(bubble('아직 잰 기록이 없어요'))
+    const times = (m: { firstMs: number | null; doneMs: number | null }): string =>
+      m.firstMs === null && m.doneMs === null
+        ? '기록 없음'
+        : `첫 반응 ${secs(m.firstMs)} · 끝 ${secs(m.doneMs)}`
+    const same = v.early > 0 ? ` (같게 들음 ${Math.round((v.earlySame / v.early) * 100)}%)` : ''
+    const empty = v.emptyRate === null ? '-' : `${Math.round(v.emptyRate * 100)}%`
+    this.notify({
+      kind: 'card',
+      title: '음성 상태 (최근 7일)',
+      rows: [
+        { label: '빠른 길', value: times(v.fast) },
+        { label: 'AI', value: times(v.ai) },
+        { label: '미리 실행', value: `${v.early}번${same}` },
+        { label: '빈 받아쓰기', value: `${empty} (목표 3%)` },
+        { label: '걸러 낸 환각', value: `${v.hallucinations}번` }
+      ],
+      holdMs: ANSWER_HOLD_MS,
+      dismiss: true
+    })
   }
 
   private showBudget(): void {

@@ -348,6 +348,7 @@ function start(): void {
         console.error('[haru] could not open the action log:', err)
       }
     },
+    onVoiceStats: () => orchestrator?.showVoiceStats(),
     googleState: () => google?.state ?? 'disconnected',
     googleEmail: () => google?.email ?? null,
     onGoogleConnect: () => void google?.connect(),
@@ -1108,6 +1109,7 @@ function start(): void {
     ai: { interpreter, context: aiContext },
     rules: ruleBook,
     macros: macroBook,
+    voiceStats,
     learning: {
       match: (text) => phrases.match(text),
       learn: (text, intent, spokenName) => phrases.learn(text, intent, spokenName),
@@ -1115,7 +1117,7 @@ function start(): void {
       forget: (key) => phrases.forget(key),
       candidates,
       record: (e) => history.record(e),
-      stats: () => ({ phrases: phrases.count(), noAiRate: history.noAiRate(7) }),
+      stats: () => ({ phrases: phrases.count(), noAiRate: history.noAiRate(7), local7d: history.noAiCount(7) }),
       budget: () => history.aiBudget()
     },
     rememberProject: (p) =>
