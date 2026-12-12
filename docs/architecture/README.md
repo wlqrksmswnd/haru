@@ -10,11 +10,11 @@
 
 ## 기능별 문서
 
-- [음성](voice.md) — 두 프로세스와 JSON Lines, 호출어, 후속 듣기, 마이크
+- [음성](voice.md) — 두 프로세스와 JSON Lines, 호출어, 후속 듣기, 마이크, 환각 거르기·잡음 기준·미리 실행·두 귀·음성 기록
 - [명령 흐름과 AI](commands.md) — 해석 순서, 모델 올리기, 도구 묶음, 연동 도구, 기억·묶음·말투 학습, 프로젝트 설명, 실행 기록, ToolOutcome, 개발 서버, 빌드·테스트, 포트 주인
 - [Claude Code 알림](claude-notify.md) — 훅 설치, 수신 창구, 말풍선
 - [Google 연결](google.md) — OAuth, Gmail·캘린더 지켜보기, 일정 말
-- [AI 평가 세트](eval.md) — app/eval, npm run eval
+- [AI 평가 세트](eval.md) — app/eval, npm run eval, 녹음 평가 npm run eval:voice
 - [연동(MCP)](integrations.md) — config, 연결, 관리자, 판정, 결과, 트레이·키 창
 - [Spotify](spotify.md) — 연결, 클라이언트, 서비스, Spotify 말
 - [안전](safety.md) — read/ask/block, guardExec, askOrRun, 휴지통

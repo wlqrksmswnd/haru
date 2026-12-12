@@ -252,4 +252,7 @@
 
 ## 기록
 
-(구현하면서 채운다.)
+- 2026-12-12: 사용자 Claude Code 사용량이 다 되어 클라우드 세션에서 `main`에 바로 구현(사용자 요청). 서브에이전트 검토 대신 태스크마다 테스트 먼저·통과 확인·커밋으로 진행. Task 1~8 코드·테스트·문서 끝.
+- 확인(Linux 클라우드): voice pytest 199개 통과, 1개 실패는 openwakeword가 Linux에 안 깔려서(`test_export.py`, 환경 탓). app vitest는 Windows 전용 2개(`mcpConnection`의 cmd.exe, `windows.test.ts`의 바로가기 대상) 말고 모두 통과. `npm run typecheck`·`npx electron-vite build` 통과.
+- 정한 것: 미리 실행이 못 찾으면(앱·사이트 없음) 아무것도 띄우지 않고 Whisper 글을 평소대로 처리한다. 미리 실행 뒤 Whisper가 빈 글이면 `ignored`로 두고 더 띄우지 않는다. 호출어 녹음의 미리 실행 글은 호출어를 뗀 뒷말로 저장한다. 받아쓰기(dictation)도 음성 기록에 시간만 남긴다. Python 잡음 기준은 기본값과 같으면 `collect`에 넘기지 않는다(기존 테스트 호환). 두 귀 충돌은 말풍선 없이 후속 듣기를 한 번 더 연다.
+- **못 한 것(사용자 PC 필요)**: Step 5 실제 측정과 Step 6 음성 준비 시간. 클라우드에는 녹음(`voice/data`는 커밋 안 함)·GPU·모델·Windows가 없다. PC에서 `voice/`의 `.venv\Scripts\python -m haru_voice.train.export_bench` → `app/`의 `npm run eval:voice`, 그리고 `'{"cmd":"shutdown"}' | .venv\Scripts\python -m haru_voice` 두 번으로 `models loaded in …s`를 재서 여기에 적는다. 로드맵 3.6단계 `[추가] ① 구현 결과`에 남은 확인을 적었다.
