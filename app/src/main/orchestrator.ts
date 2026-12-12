@@ -32,6 +32,7 @@ import type { FileTools } from './tools/files'
 import { siteFor } from './commands/sites'
 import { isDelegateCue } from './commands/matcher'
 import { NEVER_WITHOUT_WAKE } from './voice/transcriptRoute'
+import { EARLY_KINDS, sameIntent } from './voice/earlyRun'
 import type { TimerBook, TimerEntry } from './routine/timers'
 import type { Routine, RoutineBook } from './routine/routines'
 import { routineLabel } from './routine/routineParse'
@@ -306,6 +307,9 @@ const dollars = (x: number): string =>
   x >= 0.01 ? `$${x.toFixed(2)}` : x === 0 ? '$0' : `$${Number(x.toPrecision(2))}`
 
 const FORGOT = '그 말은 잊을게요'
+/** Whisper's sentence looks at a command run early on the live text only this long after it. */
+const EARLY_TTL_MS = 10_000
+type EarlyResult = 'same' | 'diff' | 'ignored'
 /** Only a bare "아니" forgets: "됐어", "그만" and the like are no correction. */
 const BARE_NO = /^(아니|아니요|아니야|아니에요|아냐|아뇨)$/
 const FORGET_BUTTON = { id: 'forget', label: '잘못 알아들었어' } as const
@@ -516,8 +520,62 @@ export class Orchestrator {
 
   /** Who handled the last sentence written to the history, and when (voice stats). */
   private logged: { by: HandledBy; at: number } | null = null
+  /** A command run early on sherpa's live text, waiting for Whisper's sentence (stage 3.6 ①). */
+  private early: { intent: Intent; text: string; at: number; done: Promise<void> } | null = null
+  private earlyResult: EarlyResult | null = null
 
   constructor(private readonly deps: Deps) {}
+
+  /** How this speech's early run compared with Whisper (voice stats); cleared once read. */
+  get lastEarly(): EarlyResult | null {
+    const r = this.earlyResult
+    this.earlyResult = null
+    return r
+  }
+
+  /**
+   * Runs a safe rule command on the live text before Whisper is done (stage 3.6 ①), the same way
+   * the rules would. Never while a card waits for an answer, never a kind outside EARLY_KINDS.
+   * A miss is not shown: Whisper's sentence is handled as usual then.
+   */
+  async runEarly(intent: Intent, source: SpeechSource, text = ''): Promise<void> {
+    if (this.waitingCard !== null || !EARLY_KINDS.has(intent.kind)) return
+    this.earlyResult = null
+    let finish = (): void => {}
+    const done = new Promise<void>((resolve) => (finish = resolve))
+    const early = { intent, text, at: this.now(), done }
+    this.early = early
+    const u: Utterance = { text, source, recorded: false }
+    try {
+      await this.guarded(async () => {
+        const o = await this.run(intent as ExecIntent)
+        if (isMiss(o)) {
+          if (this.early === early) this.early = null
+          return
+        }
+        this.log(u, 'rule', resultOf(o), intent as ExecIntent)
+        this.show(o)
+      }, u)
+    } finally {
+      finish()
+    }
+  }
+
+  /** Whisper's sentence was dropped (no wake word in it): true when a command had run early. */
+  dropEarly(): boolean {
+    const e = this.takeEarly()
+    if (!e) return false
+    this.earlyResult = 'ignored'
+    return true
+  }
+
+  /** The early run Whisper's sentence may look at (once, within EARLY_TTL_MS), or null. */
+  private takeEarly(): { intent: Intent; text: string; done: Promise<void> } | null {
+    const e = this.early
+    this.early = null
+    if (!e || this.now() - e.at > EARLY_TTL_MS) return null
+    return e
+  }
 
   /** The last history line's handler and time, or null (the voice stats take `by` from it). */
   get lastLogged(): { by: HandledBy; at: number } | null {
@@ -641,6 +699,30 @@ export class Orchestrator {
   async handleTranscript(
     text: string,
     opts: { ai?: boolean; aiOnNameMiss?: boolean; source?: SpeechSource } = {}
+  ): Promise<void> {
+    const early = this.takeEarly()
+    if (early) {
+      await early.done // its result shows first
+      if (text.trim() === '') {
+        this.earlyResult = 'ignored' // Whisper heard nothing: what ran early stands, nothing more shows
+        return
+      }
+      const intent = this.matchRule(text)
+      if (intent && sameIntent(intent, early.intent)) {
+        this.earlyResult = 'same' // already run, shown and logged
+        return
+      }
+      this.earlyResult = 'diff'
+      await this.handleHeard(text, opts)
+      this.notifyWhenFree(bubble(`'${early.text}'로 먼저 알아들었어요`))
+      return
+    }
+    return this.handleHeard(text, opts)
+  }
+
+  private async handleHeard(
+    text: string,
+    opts: { ai?: boolean; aiOnNameMiss?: boolean; source?: SpeechSource }
   ): Promise<void> {
     if (text.trim() === '') {
       this.notify(bubble('잘 못 들었어요'))

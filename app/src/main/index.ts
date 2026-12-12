@@ -109,6 +109,8 @@ import { SpotifyService } from './spotify/service'
 import { FollowUp } from './voice/followUp'
 import { SpeechTimer } from './voice/speechTimer'
 import { pickAnswer } from './voice/twoEars'
+import { earlyIntent } from './voice/earlyRun'
+import { splitWakeWord } from './commands/wakeWord'
 import { buildHints } from './voice/hints'
 import { routeTranscript } from './voice/transcriptRoute'
 import { AgentRunner, realAgentSpawner } from './agent/agentRunner'
@@ -1267,7 +1269,14 @@ function start(): void {
     const times = speechTimer.done()
     if (start === null || times === null) return
     const l = orch.lastLogged
-    voiceStats.record({ source, ...(l && l.at >= start ? { by: l.by } : {}), ...times, ...extra })
+    const early = orch.lastEarly
+    voiceStats.record({
+      source,
+      ...(l && l.at >= start ? { by: l.by } : {}),
+      ...times,
+      ...(early ? { early } : {}),
+      ...extra
+    })
   }
   const onVoice = (e: VoiceEvent): void => {
     const showHeard = (ignored = false, ev: VoiceEvent = e): void => {
@@ -1295,10 +1304,19 @@ function start(): void {
         return setState('listening')
       case 'partial':
         return showHeard()
-      case 'speechEnd':
+      case 'speechEnd': {
         speechTimer.ended()
         lastPartial = e.partial
+        // A safe rule command in sherpa's final text runs now, before Whisper (stage 3.6 ①)
+        const intent = orch.waitingCard === null ? earlyIntent(e.partial, e.source, matchIntent) : null
+        if (intent && (e.source === 'hotkey' || e.source === 'wake')) {
+          console.log(`[haru] early run: ${intent.kind}`)
+          // the words as the history keeps them for Whisper's sentence: without the wake word
+          const said = e.source === 'wake' ? splitWakeWord(e.partial).rest.trim() : e.partial.trim()
+          orch.runEarly(intent, e.source, said).catch((err) => console.error('[haru]', err))
+        }
         return
+      }
       case 'transcript': {
         speechTimer.heard()
         const empty = e.empty ? { empty: e.empty } : {}
@@ -1341,6 +1359,7 @@ function start(): void {
         }
         if (route.kind === 'ignore') {
           console.log(`[haru] ${e.source} ignored: ${route.reason} ${e.text}`)
+          if (orch.dropEarly()) console.log('[haru] early run kept, Whisper sentence dropped')
           finishVoice(e.source, { ...empty, ...ear })
           return
         }

@@ -4056,3 +4056,115 @@ test('lastLogged: who handled the last history line and when', async () => {
   await orch.handleTranscript('   ')
   expect(orch.lastLogged).toEqual({ by: 'rule', at: 5000 })
 })
+
+describe('early run on the live text (stage 3.6 ①)', () => {
+  const chrome: Intent = { kind: 'launchApp', app: '크롬' }
+  const edge: Intent = { kind: 'launchApp', app: '엣지' }
+
+  function earlySetup(now: { t: number }) {
+    const records: unknown[] = []
+    const s = setup({
+      match: vi.fn((t: string) => (t.includes('크롬') ? chrome : t.includes('엣지') ? edge : null)),
+      launchApp: vi.fn(async (app: string): Promise<ToolOutcome> => ({ present: bubble(`${app} 켰어요`) })),
+      now: () => now.t,
+      learning: {
+        match: () => [],
+        learn: () => null,
+        used: () => {},
+        forget: () => {},
+        candidates: async () => [],
+        record: (e) => records.push(e),
+        stats: () => ({ phrases: 0, noAiRate: null })
+      }
+    })
+    return { ...s, records }
+  }
+
+  test('the same command from Whisper is not run or logged again', async () => {
+    const now = { t: 1000 }
+    const { orch, deps, presented, records } = earlySetup(now)
+    await orch.runEarly(chrome, 'hotkey', '크롬 켜줘')
+    expect(presented).toEqual([bubble('크롬 켰어요')])
+    now.t = 1500
+    await orch.handleTranscript('크롬 켜줘')
+    expect(deps.launchApp).toHaveBeenCalledTimes(1)
+    expect(records).toHaveLength(1)
+    expect(presented).toEqual([bubble('크롬 켰어요')])
+    expect(orch.lastEarly).toBe('same')
+    expect(orch.lastEarly).toBeNull()
+  })
+
+  test('다르게 들으면 Whisper를 따름', async () => {
+    const now = { t: 1000 }
+    const { orch, deps, presented } = earlySetup(now)
+    await orch.runEarly(chrome, 'hotkey', '크롬 켜줘')
+    await orch.handleTranscript('엣지 켜줘')
+    expect(deps.launchApp).toHaveBeenCalledTimes(2)
+    expect(presented).toEqual([
+      bubble('크롬 켰어요'),
+      bubble('엣지 켰어요'),
+      { kind: 'bubble', text: "'크롬 켜줘'로 먼저 알아들었어요" }
+    ])
+    expect(orch.lastEarly).toBe('diff')
+  })
+
+  test('미리 실행 뒤 Whisper가 버려지면 다시 하지 않음', async () => {
+    const now = { t: 1000 }
+    const { orch, deps, presented } = earlySetup(now)
+    await orch.runEarly(chrome, 'wake', '하루야 크롬 켜줘')
+    expect(orch.dropEarly()).toBe(true)
+    expect(orch.dropEarly()).toBe(false)
+    expect(deps.launchApp).toHaveBeenCalledTimes(1)
+    expect(presented).toHaveLength(1)
+    expect(orch.lastEarly).toBe('ignored')
+  })
+
+  test('an empty Whisper transcript after an early run shows nothing more', async () => {
+    const now = { t: 1000 }
+    const { orch, presented } = earlySetup(now)
+    await orch.runEarly(chrome, 'hotkey', '크롬 켜줘')
+    await orch.handleTranscript('')
+    expect(presented).toEqual([bubble('크롬 켰어요')])
+    expect(orch.lastEarly).toBe('ignored')
+  })
+
+  test('a waiting card: nothing runs early', async () => {
+    const now = { t: 1000 }
+    const prompt: Presentation = { kind: 'card', title: '종료할까요?', rows: [] }
+    const { orch, deps } = earlySetup(now)
+    vi.mocked(deps.match).mockReturnValueOnce({ kind: 'killPort', port: 3000 })
+    deps.killPort = vi.fn(async () => ({ confirm: { prompt, run: async () => bubble('종료했어요') } }))
+    await orch.handleTranscript('3000 죽여')
+    expect(orch.waitingCard).not.toBeNull()
+    await orch.runEarly(chrome, 'hotkey', '크롬 켜줘')
+    expect(deps.launchApp).not.toHaveBeenCalled()
+    expect(orch.dropEarly()).toBe(false)
+  })
+
+  test('after 10 seconds Whisper does not look at the early run', async () => {
+    const now = { t: 1000 }
+    const { orch, deps } = earlySetup(now)
+    await orch.runEarly(chrome, 'hotkey', '크롬 켜줘')
+    now.t = 12_000
+    await orch.handleTranscript('크롬 켜줘')
+    expect(deps.launchApp).toHaveBeenCalledTimes(2)
+    expect(orch.lastEarly).toBeNull()
+  })
+
+  test('a miss early is not shown and Whisper handles the sentence as usual', async () => {
+    const now = { t: 1000 }
+    const { orch, deps, presented } = earlySetup(now)
+    vi.mocked(deps.launchApp).mockResolvedValueOnce({ present: bubble('못 찾았어요'), miss: true })
+    await orch.runEarly(chrome, 'hotkey', '크롬 켜줘')
+    expect(presented).toEqual([])
+    await orch.handleTranscript('크롬 켜줘')
+    expect(deps.launchApp).toHaveBeenCalledTimes(2)
+    expect(orch.lastEarly).toBeNull()
+  })
+
+  test('an unsafe kind is never run early, whoever asks', async () => {
+    const { orch, deps } = earlySetup({ t: 0 })
+    await orch.runEarly({ kind: 'killPort', port: 3000 }, 'hotkey', '3000 죽여')
+    expect(deps.killPort).not.toHaveBeenCalled()
+  })
+})
