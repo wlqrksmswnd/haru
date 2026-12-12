@@ -446,3 +446,25 @@ test('dictate() writes listen with dictation, is refused while recording, and pa
   expect(events.at(-1)).toEqual({ type: 'transcript', text: '음 내일 봐요', source: 'dictation' })
   expect(client.dictate()).toBe(true)
 })
+
+test('speechEnd and the empty reason are parsed; an unknown reason is dropped', () => {
+  const { procs, events } = setup()
+  procs[0].emit('{"type":"speechEnd","partial":"크롬 켜줘","source":"wake"}')
+  procs[0].emit('{"type":"speechEnd"}')
+  procs[0].emit('{"type":"transcript","text":"","source":"hotkey","empty":"hallucination"}')
+  procs[0].emit('{"type":"transcript","text":"","source":"hotkey","empty":"bogus"}')
+  expect(events).toEqual([
+    { type: 'speechEnd', partial: '크롬 켜줘', source: 'wake' },
+    { type: 'transcript', text: '', source: 'hotkey', empty: 'hallucination' },
+    { type: 'transcript', text: '', source: 'hotkey' }
+  ])
+})
+
+test('a speechEnd of a follow-up taken over by the hotkey counts as hotkey', () => {
+  const { procs, events, client } = setup()
+  procs[0].emit('{"type":"ready","device":"cuda"}')
+  expect(client.followUp()).toBe(true)
+  expect(client.listen()).toBe(true)
+  procs[0].emit('{"type":"speechEnd","partial":"서버 켜줘","source":"followup"}')
+  expect(events.at(-1)).toEqual({ type: 'speechEnd', partial: '서버 켜줘', source: 'hotkey' })
+})

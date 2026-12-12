@@ -53,6 +53,7 @@ import { listProjects, normalizeAlias, resolveProject } from './context/projects
 import { RecentProjects, SAMPLE_MS } from './context/recentProjects'
 import { buildCandidates } from './learn/candidates'
 import { HistoryLog } from './learn/history'
+import { VoiceStatsLog, type VoiceStat } from './learn/voiceStats'
 import { PhraseBook } from './learn/phrases'
 import { RuleBook } from './learn/rules'
 import { MacroBook } from './learn/macros'
@@ -106,6 +107,7 @@ import { GoogleService } from './google/service'
 import { SPOTIFY_PORT } from './spotify/oauth'
 import { SpotifyService } from './spotify/service'
 import { FollowUp } from './voice/followUp'
+import { SpeechTimer } from './voice/speechTimer'
 import { buildHints } from './voice/hints'
 import { routeTranscript } from './voice/transcriptRoute'
 import { AgentRunner, realAgentSpawner } from './agent/agentRunner'
@@ -117,6 +119,7 @@ import { heardFor } from './voice/heard'
 import {
   realVoiceProcess,
   VoiceClient,
+  type TranscriptSource,
   type VoiceEvent,
   type WakeSettings
 } from './voice/voiceClient'
@@ -810,6 +813,9 @@ function start(): void {
   // Macros: one name that runs several commands ("집중 모드").
   const macroBook = new MacroBook(memory)
   const history = new HistoryLog(path.join(app.getPath('userData'), 'history.jsonl'))
+  // stage 3.6 ①: speech end → reaction times and ear stats, no sentences
+  const voiceStats = new VoiceStatsLog(path.join(app.getPath('userData'), 'voiceStats.jsonl'))
+  const speechTimer = new SpeechTimer()
   // Reminders and timers: memory.json, so they survive a restart
   const timerBook = new TimerBook(
     {
@@ -1218,7 +1224,10 @@ function start(): void {
         console.error('[haru] action log failed:', err)
       }
     },
-    present,
+    present: (p) => {
+      speechTimer.reacted() // the first thing shown after speech ends
+      present(p)
+    },
     setState
   })
   orchestrator = orch
@@ -1246,6 +1255,17 @@ function start(): void {
   if (storeWarnings.length) notify(bubble(storeWarnings.join(' / ')))
 
   const followUp = new FollowUp(() => voice?.followUp() ?? false)
+  /** Ends this speech's timing and writes its voice stats line (kinds and times only). */
+  const finishVoice = (
+    source: TranscriptSource,
+    extra: Omit<VoiceStat, 'at' | 'source' | 'by' | 'asrMs' | 'firstMs' | 'doneMs'> = {}
+  ): void => {
+    const start = speechTimer.startedAt
+    const times = speechTimer.done()
+    if (start === null || times === null) return
+    const l = orch.lastLogged
+    voiceStats.record({ source, ...(l && l.at >= start ? { by: l.by } : {}), ...times, ...extra })
+  }
   const onVoice = (e: VoiceEvent): void => {
     const showHeard = (ignored = false): void => {
       const h = heardFor(e, { hidden, ignored })
@@ -1271,7 +1291,12 @@ function start(): void {
         return setState('listening')
       case 'partial':
         return showHeard()
+      case 'speechEnd':
+        speechTimer.ended()
+        return
       case 'transcript': {
+        speechTimer.heard()
+        const empty = e.empty ? { empty: e.empty } : {}
         setState('idle')
         const route = routeTranscript(
           e.text,
@@ -1283,11 +1308,15 @@ function start(): void {
         showHeard(route.kind === 'ignore')
         if (route.kind === 'dictation') {
           // typed into the window listening started in; the recording itself took no new target
-          orch.dictated(route.text).catch((err) => console.error('[haru]', err))
+          orch
+            .dictated(route.text)
+            .catch((err) => console.error('[haru]', err))
+            .finally(() => finishVoice(e.source, empty))
           return
         }
         if (route.kind === 'ignore') {
           console.log(`[haru] ${e.source} ignored: ${route.reason} ${e.text}`)
+          finishVoice(e.source, empty)
           return
         }
         orch
@@ -1298,6 +1327,7 @@ function start(): void {
           })
           .catch((err) => console.error('[haru]', err))
           .finally(() => {
+            finishVoice(e.source, empty)
             updateHints() // the most used names may have changed
             // A card now waits for an answer: listen a few seconds more, no wake word needed
             if (followUp.afterSpeech(orch.waitingCard)) console.log('[haru] follow-up listening')

@@ -514,7 +514,15 @@ export class Orchestrator {
   /** The last screen question and its answer (text only), for a follow-up; memory only. */
   private lastScreen: { question: string; answer: string; at: number } | null = null
 
+  /** Who handled the last sentence written to the history, and when (voice stats). */
+  private logged: { by: HandledBy; at: number } | null = null
+
   constructor(private readonly deps: Deps) {}
+
+  /** The last history line's handler and time, or null (the voice stats take `by` from it). */
+  get lastLogged(): { by: HandledBy; at: number } | null {
+    return this.logged
+  }
 
   /**
    * The single way anything reaches the overlay. Showing something other than the pending
@@ -1766,6 +1774,7 @@ export class Orchestrator {
   private log(u: Utterance, by: HandledBy, result: HistoryResult, intent?: ExecIntent): void {
     if (u.recorded) return
     u.recorded = true
+    this.logged = { by, at: this.now() }
     this.remember(u, result)
     const l = this.deps.learning
     if (!l) return

@@ -5,6 +5,9 @@ import { join } from 'node:path'
 /** followup: the short listen after a card that waits for an answer (no wake word needed). */
 export type TranscriptSource = 'hotkey' | 'wake' | 'followup' | 'dictation'
 export type WakeState = 'on' | 'off' | 'unavailable'
+/** Why a transcript is empty: no speech start heard / Whisper read nothing / a hallucination dropped. */
+export type EmptyReason = 'no_speech_start' | 'whisper_empty' | 'hallucination'
+const EMPTY_REASONS: ReadonlySet<string> = new Set(['no_speech_start', 'whisper_empty', 'hallucination'])
 export type WakeSettings = { enabled: boolean; threshold: number }
 
 export type VoiceEvent =
@@ -12,7 +15,9 @@ export type VoiceEvent =
   | { type: 'listening' }
   /** Text read so far while recording (sherpa, may be wrong); only between listening and transcript. */
   | { type: 'partial'; text: string }
-  | { type: 'transcript'; text: string; source: TranscriptSource }
+  /** Recording over, before Whisper: sherpa's final live text ("" when it has none). Never for dictation. */
+  | { type: 'speechEnd'; partial: string; source: TranscriptSource }
+  | { type: 'transcript'; text: string; source: TranscriptSource; empty?: EmptyReason }
   | { type: 'wake'; score: number }
   | { type: 'wakeStatus'; state: WakeState; reason?: string }
   | { type: 'error'; message: string }
@@ -28,6 +33,10 @@ export type ProcLike = {
 }
 
 const RESTART_WINDOW_MS = 60_000
+
+function sourceOf(v: unknown): TranscriptSource {
+  return v === 'wake' || v === 'followup' || v === 'dictation' ? v : 'hotkey'
+}
 
 function parseEvent(line: string): VoiceEvent | null {
   let raw: unknown
@@ -45,10 +54,14 @@ function parseEvent(line: string): VoiceEvent | null {
       return { type: 'listening' }
     case 'partial':
       return typeof o.text === 'string' ? { type: 'partial', text: o.text } : null
-    case 'transcript':
-      return typeof o.text === 'string'
-        ? { type: 'transcript', text: o.text, source: o.source === 'wake' || o.source === 'followup' || o.source === 'dictation' ? o.source : 'hotkey' }
-        : null
+    case 'speechEnd':
+      return typeof o.partial === 'string' ? { type: 'speechEnd', partial: o.partial, source: sourceOf(o.source) } : null
+    case 'transcript': {
+      if (typeof o.text !== 'string') return null
+      const t: VoiceEvent = { type: 'transcript', text: o.text, source: sourceOf(o.source) }
+      if (typeof o.empty === 'string' && EMPTY_REASONS.has(o.empty)) t.empty = o.empty as EmptyReason
+      return t
+    }
     case 'wake':
       return typeof o.score === 'number' && Number.isFinite(o.score)
         ? { type: 'wake', score: o.score }
@@ -239,6 +252,7 @@ export class VoiceClient {
       }
       if (ev.type === 'wake' || ev.type === 'listening') this.busy = true
       let out = ev
+      if (ev.type === 'speechEnd' && this.following === 'takenOver') out = { ...ev, source: 'hotkey' }
       if (ev.type === 'transcript' || ev.type === 'error') {
         if (ev.type === 'transcript' && this.following === 'takenOver') {
           out = { ...ev, source: 'hotkey' }

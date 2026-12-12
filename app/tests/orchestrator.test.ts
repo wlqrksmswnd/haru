@@ -4045,3 +4045,14 @@ describe('Spotify through the real service (fix round 1)', () => {
     expect(presented).toEqual([bubble("Spotify를 연결하면 곡을 골라 틀 수 있어요. 트레이 'Spotify 연결'")])
   })
 })
+
+test('lastLogged: who handled the last history line and when', async () => {
+  let now = 5000
+  const { orch } = setup({ now: () => now }, { kind: 'launchApp', app: '크롬' })
+  expect(orch.lastLogged).toBeNull()
+  await orch.handleTranscript('크롬 켜줘')
+  expect(orch.lastLogged).toEqual({ by: 'rule', at: 5000 })
+  now = 6000
+  await orch.handleTranscript('   ')
+  expect(orch.lastLogged).toEqual({ by: 'rule', at: 5000 })
+})
