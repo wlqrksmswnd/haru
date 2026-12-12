@@ -327,3 +327,79 @@ def test_recorder_dictation_record_uses_long_settings(monkeypatch):
     assert calls == [
         (3, False, R.FOLLOWUP_START_SECONDS, {"silence_frames": R.DICTATION_SILENCE_FRAMES, "max_seconds": R.DICTATION_MAX_SECONDS})
     ]
+
+
+# --- 마이크 잡음에 맞춘 말 시작 기준 (3.6단계 ①) ---
+
+from haru_voice.recorder import THRESHOLD, speech_threshold
+
+
+def test_speech_threshold():
+    assert speech_threshold(None) == THRESHOLD == 0.01
+    assert speech_threshold(0.002) == pytest.approx(0.006)
+    assert speech_threshold(0.0005) == pytest.approx(0.004)
+    assert speech_threshold(0.05) == pytest.approx(0.02)  # 잡음이 커도 기준은 0.02까지
+
+
+def test_noise_floor_needs_frames():
+    buf = MicBuffer()
+    for _ in range(99):
+        buf.push(frame(0.002))
+    assert buf.noise_floor() is None
+    buf.push(frame(0.002))
+    assert buf.noise_floor() == pytest.approx(0.002)
+
+
+def test_noise_floor_ignores_recording():
+    buf = MicBuffer()
+    for _ in range(100):
+        buf.push(frame(0.002))
+    buf.begin()
+    for _ in range(300):
+        buf.push(frame(0.5))
+    buf.end()
+    assert buf.noise_floor() == pytest.approx(0.002)
+
+
+def test_noise_floor_is_low_percentile_of_recent_frames():
+    buf = MicBuffer()
+    for _ in range(300):
+        buf.push(frame(0.5))  # 오래된 큰 소리는 밀려난다
+    for i in range(300):
+        buf.push(frame(0.001 if i % 2 else 0.003))
+    assert buf.noise_floor() == pytest.approx(0.001)
+
+
+def test_collect_uses_threshold():
+    sound = [frame(0.007)] * 20 + [frame(0.0)] * 100
+    audio = collect([], feeder(sound), threshold=0.006)
+    assert audio.size == 45 * FRAME_SAMPLES  # 0.006이면 말로 시작하고 0.75초 무음으로 끝
+    assert collect([], feeder(sound)).size == 0  # 기본값(0.01)이면 3초 뒤 빈 배열
+
+
+def test_collect_no_start_log_shows_threshold(capsys):
+    collect([], feeder([frame(0.0)] * 100), threshold=0.006)
+    assert "threshold 0.0060" in capsys.readouterr().err
+
+
+def test_recorder_record_uses_noise_floor_threshold(monkeypatch):
+    from haru_voice import recorder as R
+
+    rec = R.Recorder()
+
+    class Active:
+        active = True
+
+    rec._stream = Active()
+    for _ in range(150):
+        rec._buffer.push(frame(0.002))
+    monkeypatch.setattr(rec._buffer, "next", lambda timeout: frame(0.0))
+    seen = []
+
+    def spy(pre, nxt, *a, **kw):
+        seen.append(kw.get("threshold"))
+        return np.zeros(0, "float32")
+
+    monkeypatch.setattr(R, "collect", spy)
+    rec.record()
+    assert seen == [pytest.approx(0.006)]
