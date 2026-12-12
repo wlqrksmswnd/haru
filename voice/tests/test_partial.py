@@ -133,3 +133,116 @@ def test_pump_survives_a_failing_reader():
     p.push(frame())
     time.sleep(0.05)
     p.stop()
+
+
+# --- 녹음 끝에서 마지막 글 (3.6단계 ①) ---
+
+
+class FinishRec(FakeRec):
+    """input_finished() 뒤에야 마지막 글을 낸다."""
+
+    def __init__(self, results, final):
+        super().__init__(results)
+        self.final = final
+        self.finished = False
+
+    def create_stream(self):
+        s = super().create_stream()
+        rec = self
+
+        def input_finished():
+            rec.finished = True
+            rec.ready = True
+
+        s.input_finished = input_finished
+        return s
+
+    def decode_stream(self, s):
+        if self.finished:
+            self.endpoint = False
+            self.last = self.final
+            return
+        super().decode_stream(s)
+
+
+def test_reader_finish_flushes_tail():
+    rec = FinishRec(results=["크롬"], final="크롬 켜줘")
+    r = PartialReader(rec, min_interval_s=0.0, now=FakeClock(step=0.4))
+    assert r.feed(frame()) == "크롬"
+    assert r.finish() == "크롬 켜줘"
+
+
+def test_reader_finish_keeps_done_segments_and_ignores_interval():
+    rec = FinishRec(results=["하루야", "<endpoint>", "크롬"], final="크롬 켜")
+    r = PartialReader(rec, min_interval_s=100.0, now=FakeClock(step=0.1))
+    for _ in range(3):
+        r.feed(frame())
+    assert r.finish() == "하루야 크롬 켜"
+
+
+class RecordingReader:
+    def __init__(self, final="끝 글", fail=False, texts=None):
+        self.fed = 0
+        self.final = final
+        self.fail = fail
+        self.texts = list(texts or [])
+
+    def feed(self, f):
+        self.fed += 1
+        return self.texts.pop(0) if self.texts else None
+
+    def finish(self):
+        if self.fail:
+            raise RuntimeError("boom")
+        return self.final
+
+    def close(self):
+        pass
+
+
+def test_pump_finish_drains_queue():
+    reader = RecordingReader(final="크롬 켜줘")
+    got = []
+    gate = threading.Event()
+    made = threading.Event()
+
+    def factory():
+        made.set()
+        gate.wait(2)  # 프레임이 큐에 쌓이도록 늦게 시작
+        return reader
+
+    p = PartialPump(factory, emit=got.append)
+    assert made.wait(2)
+    for _ in range(5):
+        p.push(frame())
+    gate.set()
+    assert p.finish() == "크롬 켜줘"
+    assert reader.fed == 5
+    p.push(frame())  # finish 뒤에는 받지 않는다
+    time.sleep(0.05)
+    assert reader.fed == 5
+    assert got == []
+
+
+def test_pump_finish_falls_back_on_error():
+    got = []
+    reader = RecordingReader(fail=True, texts=["크롬"])
+    p = PartialPump(lambda: reader, emit=got.append)
+    p.push(frame())
+    deadline = time.monotonic() + 2
+    while not got and time.monotonic() < deadline:
+        time.sleep(0.01)
+    assert got == ["크롬"]
+    assert p.finish() == "크롬"
+
+
+def test_pump_finish_times_out_with_last_reported():
+    class Stuck(RecordingReader):
+        def finish(self):
+            time.sleep(1)
+            return "늦은 글"
+
+    p = PartialPump(lambda: Stuck(), emit=lambda t: None)
+    t0 = time.monotonic()
+    assert p.finish(timeout=0.1) == ""
+    assert time.monotonic() - t0 < 0.5

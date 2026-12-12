@@ -321,7 +321,8 @@ def run_server(
             wake.pause()
         try:
             out.emit({"type": "listening"})
-            # 실시간 글은 녹음하는 동안만: 받아쓰기 전에 펌프를 멈춰 transcript 뒤에 partial이 없게 한다
+            # 실시간 글은 녹음하는 동안만: 받아쓰기 전에 펌프를 멈춰 transcript 뒤에 partial이 없게 한다.
+            # 녹음이 끝나면 펌프의 마지막 글을 speechEnd로 먼저 보낸다(받아쓰기·빈 녹음 제외).
             pump = (
                 PartialPump(partial_factory, lambda t: out.emit({"type": "partial", "text": t}))
                 if partial_factory is not None
@@ -336,9 +337,16 @@ def run_server(
                     audio = recorder.record(
                         preroll_frames=preroll_frames, wake=source == "wake", followup=source == "followup", **kw
                     )
-                finally:
+                except BaseException:
                     if pump is not None:
                         pump.stop()
+                    raise
+                if pump is not None:
+                    if dictation or audio.size == 0:
+                        pump.stop()
+                    else:
+                        # Whisper 전에 sherpa의 마지막 글: Electron이 안전한 명령을 먼저 실행한다
+                        out.emit({"type": "speechEnd", "partial": pump.finish(), "source": source})
                 text = transcriber.transcribe(audio, use_hints=False) if dictation else transcriber.transcribe(audio)
             except Exception as e:  # 서버는 계속 살아 있어야 한다
                 out.emit({"type": "error", "message": str(e)}, end_recording=True)

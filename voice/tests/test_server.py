@@ -703,3 +703,71 @@ def test_server_transcript_empty_reason():
     lines = run(['{"cmd":"listen"}\n', '{"cmd":"shutdown"}\n'], EmptyReasonTranscriber("크롬 켜줘", None))
     t = next(l for l in lines if l["type"] == "transcript")
     assert t == {"type": "transcript", "text": "크롬 켜줘", "source": "hotkey"}
+
+
+# --- 녹음이 끝나면 sherpa 마지막 글 (speechEnd, 3.6단계 ①) ---
+
+
+class FinishReader(ScriptReader):
+    def __init__(self, texts, final):
+        super().__init__(texts)
+        self.final = final
+
+    def finish(self):
+        return self.final
+
+
+class AnyFrameRecorder(FrameRecorder):
+    def __init__(self, audio=None):
+        super().__init__()
+        if audio is not None:
+            self.audio = audio
+
+    def record(self, preroll_frames=HOTKEY_PREROLL_FRAMES, wake=False, followup=False, on_frame=None, dictation=False):
+        self.dictations.append(dictation)
+        return super().record(preroll_frames, wake, followup, on_frame)
+
+
+def test_server_emits_speech_end_before_transcript():
+    s = Server(recorder=AnyFrameRecorder(), partial_factory=lambda: FinishReader(["크롬"], "크롬 켜줘"))
+    s.send({"cmd": "listen"})
+    s.wait_type("transcript")
+    s.shutdown()
+    kinds = [l["type"] for l in s.stdout.lines if l["type"] in ("listening", "partial", "speechEnd", "transcript")]
+    assert kinds[0] == "listening" and kinds[-2:] == ["speechEnd", "transcript"]
+    end = next(l for l in s.stdout.lines if l["type"] == "speechEnd")
+    assert end == {"type": "speechEnd", "partial": "크롬 켜줘", "source": "hotkey"}
+
+
+def test_server_speech_end_has_wake_source():
+    wake = make_wake(FakeDetector(score=0.9))
+    wake.set_enabled(True)
+    s = Server(recorder=AnyFrameRecorder(), wake=wake, partial_factory=lambda: FinishReader([], "하루야 크롬 켜줘"))
+    s.wait_type("wakeStatus")
+    wake.feed(chunk_frame())
+    s.wait_type("transcript")
+    s.shutdown()
+    end = next(l for l in s.stdout.lines if l["type"] == "speechEnd")
+    assert end == {"type": "speechEnd", "partial": "하루야 크롬 켜줘", "source": "wake"}
+
+
+def test_server_no_speech_end_for_dictation_or_empty():
+    s = Server(recorder=AnyFrameRecorder(), partial_factory=lambda: FinishReader([], "긴 글"))
+    s.send({"cmd": "listen", "dictation": True})
+    s.wait_type("transcript")
+    s.shutdown()
+    assert not any(l["type"] == "speechEnd" for l in s.stdout.lines)
+
+    s = Server(recorder=AnyFrameRecorder(audio=np.zeros(0, "float32")), partial_factory=lambda: FinishReader([], "x"))
+    s.send({"cmd": "listen"})
+    s.wait_type("transcript")
+    s.shutdown()
+    assert not any(l["type"] == "speechEnd" for l in s.stdout.lines)
+
+
+def test_no_speech_end_without_partial_factory():
+    s = Server(recorder=AnyFrameRecorder())
+    s.send({"cmd": "listen"})
+    s.wait_type("transcript")
+    s.shutdown()
+    assert not any(l["type"] == "speechEnd" for l in s.stdout.lines)
