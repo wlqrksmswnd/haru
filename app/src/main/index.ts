@@ -108,6 +108,7 @@ import { SPOTIFY_PORT } from './spotify/oauth'
 import { SpotifyService } from './spotify/service'
 import { FollowUp } from './voice/followUp'
 import { SpeechTimer } from './voice/speechTimer'
+import { pickAnswer } from './voice/twoEars'
 import { buildHints } from './voice/hints'
 import { routeTranscript } from './voice/transcriptRoute'
 import { AgentRunner, realAgentSpawner } from './agent/agentRunner'
@@ -1255,6 +1256,8 @@ function start(): void {
   if (storeWarnings.length) notify(bubble(storeWarnings.join(' / ')))
 
   const followUp = new FollowUp(() => voice?.followUp() ?? false)
+  /** sherpa's final live text of the recording under way (speechEnd), for the two ears. */
+  let lastPartial: string | null = null
   /** Ends this speech's timing and writes its voice stats line (kinds and times only). */
   const finishVoice = (
     source: TranscriptSource,
@@ -1267,8 +1270,8 @@ function start(): void {
     voiceStats.record({ source, ...(l && l.at >= start ? { by: l.by } : {}), ...times, ...extra })
   }
   const onVoice = (e: VoiceEvent): void => {
-    const showHeard = (ignored = false): void => {
-      const h = heardFor(e, { hidden, ignored })
+    const showHeard = (ignored = false, ev: VoiceEvent = e): void => {
+      const h = heardFor(ev, { hidden, ignored })
       if (h !== undefined) send('haru:heard', h)
     }
     switch (e.type) {
@@ -1285,6 +1288,7 @@ function start(): void {
         }
         return
       case 'listening':
+        lastPartial = null
         return setState('listening')
       case 'wake':
         captureListenTarget()
@@ -1293,19 +1297,40 @@ function start(): void {
         return showHeard()
       case 'speechEnd':
         speechTimer.ended()
+        lastPartial = e.partial
         return
       case 'transcript': {
         speechTimer.heard()
         const empty = e.empty ? { empty: e.empty } : {}
+        const partial = lastPartial
+        lastPartial = null
         setState('idle')
+        // A card waits for a short answer: read it with both recognizers (stage 3.6 ①)
+        let text = e.text
+        let ear: { ear?: 'sherpa' } = {}
+        if (orch.waitingCard !== null && e.source !== 'dictation') {
+          const pick = pickAnswer(e.text, partial)
+          if (pick && 'conflict' in pick) {
+            // yes and no heard at once: the card stays as it is and is asked again by ear, not guessed
+            console.log('[haru] two ears disagree on the answer, listening again')
+            finishVoice(e.source, { ...empty, ear: 'conflict' })
+            showHeard(true)
+            if (followUp.again()) console.log('[haru] follow-up listening')
+            return
+          }
+          if (pick?.from === 'sherpa') {
+            text = pick.text
+            ear = { ear: 'sherpa' }
+          }
+        }
         const route = routeTranscript(
-          e.text,
+          text,
           e.source,
           (t) => phrases.match(t).length > 0 || macroBook.find(t) !== null,
           orch.waitingCard !== null
         )
         // Before the result, so the line is there when the bubble or card shows
-        showHeard(route.kind === 'ignore')
+        showHeard(route.kind === 'ignore', { ...e, text })
         if (route.kind === 'dictation') {
           // typed into the window listening started in; the recording itself took no new target
           orch
@@ -1316,7 +1341,7 @@ function start(): void {
         }
         if (route.kind === 'ignore') {
           console.log(`[haru] ${e.source} ignored: ${route.reason} ${e.text}`)
-          finishVoice(e.source, empty)
+          finishVoice(e.source, { ...empty, ...ear })
           return
         }
         orch
@@ -1327,7 +1352,7 @@ function start(): void {
           })
           .catch((err) => console.error('[haru]', err))
           .finally(() => {
-            finishVoice(e.source, empty)
+            finishVoice(e.source, { ...empty, ...ear })
             updateHints() // the most used names may have changed
             // A card now waits for an answer: listen a few seconds more, no wake word needed
             if (followUp.afterSpeech(orch.waitingCard)) console.log('[haru] follow-up listening')

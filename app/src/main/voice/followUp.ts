@@ -16,4 +16,9 @@ export class FollowUp {
     this.lastCard = waiting
     return true
   }
+
+  /** Listen once more for the same card (the two recognizers heard different answers). */
+  again(): boolean {
+    return this.start()
+  }
 }

@@ -29,3 +29,16 @@ test('a recording already under way → false, and the card may try again later'
   start.mockReturnValue(true)
   expect(f.afterSpeech(card)).toBe(true)
 })
+
+test('again() listens once more for the same card', () => {
+  let starts = 0
+  const f = new FollowUp(() => {
+    starts++
+    return true
+  })
+  const card = {}
+  expect(f.afterSpeech(card)).toBe(true)
+  expect(f.afterSpeech(card)).toBe(false)
+  expect(f.again()).toBe(true)
+  expect(starts).toBe(2)
+})
