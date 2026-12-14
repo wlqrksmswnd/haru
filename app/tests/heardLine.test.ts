@@ -102,12 +102,13 @@ test('a note has no "들은 말" prefix and goes after 4 seconds', () => {
   const t = { now: 0 }
   const h = new HeardLine(() => t.now)
   h.heard({ text: '곁에서 듣는 중', final: true, note: true })
-  expect(h.view()).toEqual({ text: '곁에서 듣는 중', mode: 'note' })
+  expect(h.noteView()).toEqual({ text: '곁에서 듣는 중' })
+  expect(h.view()).toBeNull()
   expect(h.nextCheckMs()).toBe(4_000)
   t.now = 3_999
-  expect(h.view()?.mode).toBe('note')
+  expect(h.noteView()).not.toBeNull()
   t.now = 4_000
-  expect(h.view()).toBeNull()
+  expect(h.noteView()).toBeNull()
   expect(h.nextCheckMs()).toBeNull()
 })
 
@@ -118,19 +119,31 @@ test('a note does not replace the sentence of the result on screen', () => {
   h.presented()
   h.heard({ text: '마이크가 끊겼어', final: true, note: true })
   expect(h.view()).toEqual({ text: '크롬 켜줘', mode: 'final' })
-  t.now = 60_000
+  expect(h.noteView()).toEqual({ text: '마이크가 끊겼어' }) // both visible
+  expect(h.nextCheckMs()).toBe(4_000) // the pinned sentence has no timer of its own
+  t.now = 4_000
+  expect(h.noteView()).toBeNull() // the note goes, the sentence stays
   expect(h.view()).toEqual({ text: '크롬 켜줘', mode: 'final' })
-  h.closed() // the result closes: the sentence goes, and the long-gone note does not come back
+  t.now = 60_000
+  expect(h.view()?.mode).toBe('final')
+  h.closed()
   expect(h.view()).toBeNull()
 })
 
-test('a note does not take over from live text, nor clear it, and a live text after it does not clear the note early', () => {
+test('a note sits beside live text without clearing it; a newer note replaces the older', () => {
   const t = { now: 0 }
   const h = new HeardLine(() => t.now)
   h.heard({ text: '하루', final: false })
   h.heard({ text: '안내', final: true, note: true })
   expect(h.view()).toEqual({ text: '하루', mode: 'live' })
-  h.heard(null)
-  h.heard({ text: '안내 둘', final: true, note: true })
-  expect(h.view()).toEqual({ text: '안내 둘', mode: 'note' })
+  expect(h.noteView()).toEqual({ text: '안내' })
+  h.heard(null) // clears the line, not the note
+  expect(h.noteView()).toEqual({ text: '안내' })
+  t.now = 1_000
+  h.heard({ text: '안내 둘', final: true, note: true }) // a newer note replaces the older and restarts its 4 seconds
+  expect(h.noteView()).toEqual({ text: '안내 둘' })
+  t.now = 4_999
+  expect(h.noteView()).not.toBeNull()
+  t.now = 5_000
+  expect(h.noteView()).toBeNull()
 })

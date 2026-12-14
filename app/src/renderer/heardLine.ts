@@ -7,15 +7,16 @@ const NOTE_MS = 4_000
 /** Live text that never ended (the voice paused for a game, or hung) goes this long after it last changed. */
 const STALE_LIVE_MS = 20_000
 
-export type HeardView = { text: string; mode: 'live' | 'final' | 'note' }
+export type HeardView = { text: string; mode: 'live' | 'final' }
 
 /**
  * When the "heard" line shows what (pure, so it can be tested without a DOM).
  * Live text while recording → the final sentence → kept while that sentence's result is on
  * screen, gone with it. A sentence no result follows goes 8 seconds after it came (or after Haru
  * stopped working on it). Live text that never ends goes 20 seconds after it last changed.
- * A note (Haru's own short notice) goes 4 seconds after it came and only shows while nothing else
- * would: it never replaces, clears or outlives-into the sentence of a result on screen.
+ * A note (Haru's own short notice) is separate: noteView() gives it, shown as its own row beside
+ * the sentence for 4 seconds. A newer note replaces an older one; it never pins, clears or extends
+ * the sentence.
  */
 export class HeardLine {
   private line: HeardView | null = null
@@ -88,8 +89,13 @@ export class HeardLine {
       this.line = null
       this.since = null
     }
+    return this.line
+  }
+
+  /** The note still on screen, if any. */
+  noteView(): { text: string } | null {
     if (this.note && this.now() - this.note.since >= NOTE_MS) this.note = null
-    return this.line ?? (this.note ? { text: this.note.text, mode: 'note' } : null)
+    return this.note ? { text: this.note.text } : null
   }
 
   /** Milliseconds until the line may change by itself, or null if it will not. */
