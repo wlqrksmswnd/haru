@@ -35,7 +35,7 @@ export class ListenTargets {
     // forget the oldest ids, answered or not: a capture that never answers must not pile up
     for (const id of this.kept.keys()) {
       if (id > this.last - KEEP) break
-      this.kept.delete(id)
+      if (id !== this.currentId) this.kept.delete(id) // the command under way keeps its window
     }
     if (activate) this.currentId = this.last
     return this.last

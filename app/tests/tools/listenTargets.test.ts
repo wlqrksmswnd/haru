@@ -126,6 +126,7 @@ test('old captures are forgotten after eight', () => {
   for (let i = 0; i < 7; i++) l.begin(false)
   l.use(a)
   expect(l.current()?.hwnd).toBe(10) // still the 8th newest
+  l.use(a + 1) // another is current now: the current one is never forgotten
   l.begin(false)
   l.use(a)
   expect(l.current()).toBeNull()
@@ -193,5 +194,33 @@ test('a late answer for an earlier listen never becomes the current target after
   const second = l.begin()
   l.captured(second, null, isHaru)
   l.captured(first, win(10), isHaru)
+  expect(l.current()).toBeNull()
+})
+
+test('the window of the command under way is kept however many utterances come after it', () => {
+  const { l } = setup()
+  const a = l.begin(false)
+  const b = l.begin(false)
+  l.captured(a, win(10), isHaru)
+  l.captured(b, win(20), isHaru)
+  l.use(a)
+  for (let i = 0; i < 20; i++) l.captured(l.begin(false), win(100 + i), isHaru)
+  expect(l.current()?.hwnd).toBe(10)
+  // only the current one is spared: b went with the rest, and a goes once another is current
+  l.use(b)
+  expect(l.current()).toBeNull()
+  l.begin(false)
+  l.use(a)
+  expect(l.current()).toBeNull()
+})
+
+test('a current window past the limit is not carried over to a new utterance', () => {
+  const { l } = setup()
+  const a = l.begin()
+  l.captured(a, win(10), isHaru)
+  for (let i = 0; i < 8; i++) l.begin(false)
+  const c = l.begin(false)
+  l.captured(c, win(5, HARU), isHaru)
+  l.use(c)
   expect(l.current()).toBeNull()
 })
