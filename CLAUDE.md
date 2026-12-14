@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## 프로젝트
 
-**하루(Haru)**는 Windows 11 화면 구석에 사는 캐릭터형 음성 비서다. 2026-12-06부터 개발 비서에서 Atticus 같은 범용 비서로 넓히는 중이다(로드맵 3.5단계). 단축키(나중에는 호출어 "하루야")를 누르고 한국어로 말하면, 개발 잡일(앱 실행, 포트 확인·종료, VS Code로 프로젝트 열기, 개발 서버 켜기·끄기·로그)을 처리하고 캐릭터의 말풍선·카드·로그 패널로 결과를 보여준다. 목소리(TTS)는 없다. 사용자는 지금 한 명(개발자 본인)이지만 다른 사람도 불편 없이 쓸 수 있게 만든다.
+**하루(Haru)**는 Windows 11 화면 구석에 사는 캐릭터형 음성 비서다. 2026-12-06부터 개발 비서에서 Atticus 같은 범용 비서로 넓히는 중이다(로드맵 3.5단계). 단축키(나중에는 호출어 "하루야")를 누르고 한국어로 말하면, 개발 잡일(앱 실행, 포트 확인·종료, VS Code로 프로젝트 열기, 개발 서버 켜기·끄기·로그)을 처리하고 캐릭터의 말풍선·카드·로그 패널로 결과를 보여준다. 목소리(TTS)는 아직 없고 3.6단계 ②-2에서 넣는다(2026-12-14 사용자 결정). 사용자는 지금 한 명(개발자 본인)이지만 다른 사람도 불편 없이 쓸 수 있게 만든다.
 
 - 대화와 문서는 한국어로 쓴다.
 - Windows 11 전용. 셸 호출은 Windows PowerShell 5.1(`powershell.exe -NoProfile -NonInteractive`). WSL 비지원.
@@ -13,7 +13,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 ## 로드맵과 계획 (규칙)
 
 **로드맵·설계·계획은 모두 `docs/superpowers/`에 있다.**
-- `docs/superpowers/specs/` = 설계 문서. `2026-12-01-haru-design.md`(전체 설계), `2026-12-02-haru-settings-design.md`(4~7단계 결정. 게임 모드는 이 문서가 앞 문서보다 우선), `2026-12-06-haru-general-assistant-design.md`(3.5단계 범용 비서. 처음 설계의 "보던 창을 떠나지 않는다" 원칙과 개발 전용 정의를 대체), `2026-12-10-haru-brain-design.md`(3.6단계 뇌), `2026-12-10-haru-ui-design.md`(화면 전체: 대화 판·진행 카드·별도 설정 창. 설정 설계의 5.3 메뉴·5.5 설정 창과 말풍선을 대체)
+- `docs/superpowers/specs/` = 설계 문서. `2026-12-01-haru-design.md`(전체 설계), `2026-12-02-haru-settings-design.md`(4~7단계 결정. 게임 모드는 이 문서가 앞 문서보다 우선), `2026-12-06-haru-general-assistant-design.md`(3.5단계 범용 비서. 처음 설계의 "보던 창을 떠나지 않는다" 원칙과 개발 전용 정의를 대체), `2026-12-10-haru-brain-design.md`(3.6단계 뇌), `2026-12-14-haru-conversation-voice-design.md`(3.6단계 ①-2·②-2 계속 듣기·골라 듣기·목소리. 뇌 설계의 이어 듣기를 대체), `2026-12-10-haru-ui-design.md`(화면 전체: 대화 판·진행 카드·별도 설정 창. 설정 설계의 5.3 메뉴·5.5 설정 창과 말풍선을 대체)
 - `docs/superpowers/plans/` = 단계별 구현 계획. 끝난 계획은 `plans/done/`에 있고 평소에는 읽지 않는다.
 - **전체 로드맵(1~7단계)은 `docs/roadmap.md`**다. 단계 목록과 아직 열린 `[추가]`만 둔다. 끝난 기록은 `docs/roadmap-archive.md`(평소에는 읽지 않음).
 
