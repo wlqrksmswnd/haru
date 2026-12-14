@@ -1845,16 +1845,18 @@ export class Orchestrator {
         : `첫 반응 ${secs(m.firstMs)} · 끝 ${secs(m.doneMs)}`
     const same = v.early > 0 ? ` (같게 들음 ${Math.round((v.earlySame / v.early) * 100)}%)` : ''
     const empty = v.emptyRate === null ? '-' : `${Math.round(v.emptyRate * 100)}%`
+    const rows = [
+      { label: '빠른 길', value: times(v.fast) },
+      { label: 'AI', value: times(v.ai) },
+      { label: '미리 실행', value: `${v.early}번${same}` },
+      { label: '빈 받아쓰기', value: `${empty} (목표 3%)` },
+      { label: '걸러 낸 환각', value: `${v.hallucinations}번` }
+    ]
+    if (v.ignored > 0) rows.push({ label: '넘긴 말', value: `${v.ignored}개` })
     this.notify({
       kind: 'card',
       title: '음성 상태 (최근 7일)',
-      rows: [
-        { label: '빠른 길', value: times(v.fast) },
-        { label: 'AI', value: times(v.ai) },
-        { label: '미리 실행', value: `${v.early}번${same}` },
-        { label: '빈 받아쓰기', value: `${empty} (목표 3%)` },
-        { label: '걸러 낸 환각', value: `${v.hallucinations}번` }
-      ],
+      rows,
       holdMs: ANSWER_HOLD_MS,
       dismiss: true
     })

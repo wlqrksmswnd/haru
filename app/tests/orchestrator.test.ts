@@ -4196,6 +4196,17 @@ describe('"얼마나 빨라?" and time saved (stage 3.6 ①)', () => {
     })
   })
 
+  test('the voice stats card adds a passed-over line only when there are some', async () => {
+    const { orch, presented } = setup({ voiceStats: { summary: () => ({ ...summary, ignored: 4 }) } }, { kind: 'voiceStats' })
+    await orch.handleTranscript('얼마나 빨라?')
+    const rows = (presented[0] as { rows: { label: string; value: string }[] }).rows
+    expect(rows).toHaveLength(6)
+    expect(rows[5]).toEqual({ label: '넘긴 말', value: '4개' })
+    const zero = setup({ voiceStats: { summary: () => ({ ...summary, ignored: 0 }) } }, { kind: 'voiceStats' })
+    await zero.orch.handleTranscript('얼마나 빨라?')
+    expect((zero.presented[0] as { rows: unknown[] }).rows).toHaveLength(5)
+  })
+
   test('no records: a bubble', async () => {
     const empty = { ...summary, recordings: 0, fast: { firstMs: null, doneMs: null }, ai: { firstMs: null, doneMs: null }, emptyRate: null, hallucinations: 0, early: 0, earlySame: 0 }
     const { orch, presented } = setup({ voiceStats: { summary: () => empty } }, { kind: 'voiceStats' })
