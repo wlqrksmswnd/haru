@@ -1,6 +1,6 @@
 import { matchCorrection } from '../ai/correction'
 import type { Intent } from '../commands/types'
-import { splitWakeWord } from '../commands/wakeWord'
+import { splitSessionWakeWord } from '../commands/wakeWord'
 import type { LearnedMatch } from '../learn/phrases'
 import { riskOf } from './sessionPolicy'
 
@@ -29,9 +29,12 @@ const STOP: ReadonlySet<string> = new Set(['그만', '멈춰', '취소', '아니
 /** "음", "으음", "어어", "흐음"… */
 const FILLER = /^(?:으*음+|어+|아+|흐*흠+|흐+음+|에+)$/
 
-/** The whole sentence sends Haru back ("이제 가 봐"), so "네이버 들어가줘" and "학교 가 봐" do not. */
+/**
+ * The whole sentence sends Haru back ("이제 가 봐"), so "네이버 들어가줘" and "학교 가 봐" do not.
+ * The wake word may still be in front or already be taken off.
+ */
 export function isDismiss(text: string): boolean {
-  return DISMISS.has(bare(splitWakeWord(text).rest))
+  return DISMISS.has(bare(splitSessionWakeWord(text).rest))
 }
 
 /**
@@ -51,10 +54,11 @@ export function routeSession(
   }
 ): SessionRoute {
   if (bare(text) === '') return { kind: 'ignore', reason: 'empty' }
-  const { heard, rest } = splitWakeWord(text)
+  const { heard, rest } = splitSessionWakeWord(text)
   const said = rest.trim()
   const key = bare(said)
-  if (heard && (key === '' || FILLER.test(key))) return { kind: 'called' }
+  // "하루야", or called twice ("하루야 하루야")
+  if (heard && bare(splitSessionWakeWord(said).rest) === '') return { kind: 'called' }
   const addressed = heard || ctx.fresh
 
   if (DISMISS.has(key)) return { kind: 'dismiss' }
@@ -65,14 +69,16 @@ export function routeSession(
     // Haru forgets the learned phrase just used: both go on below.
     if (key !== '멈춰' && !(key === '아니' && addressed)) return { kind: 'ignore', reason: 'nothing to stop' }
   }
-  // Before `addressed`: "음…" after F8 is the user thinking, not the first words
-  if (FILLER.test(key)) return { kind: 'ignore', reason: 'filler' }
-  if (addressed) return { kind: 'command', text: said }
-
   const intent = ctx.match(said)
-  if (ctx.card !== null && ((intent !== null && riskOf(intent) === 'answer') || matchCorrection(said) !== null)) {
-    return ctx.card === 'answerable' ? { kind: 'answer', text: said } : { kind: 'hint', hint: 'cardNeedsWake' }
-  }
+  const answers = (intent !== null && riskOf(intent) === 'answer') || matchCorrection(said) !== null
+  const filler = FILLER.test(key)
+  // Before the filler check: Whisper writes a short "응" as "음"
+  if (ctx.card === 'answerable' && answers && (filler || !addressed)) return { kind: 'answer', text: said }
+  // Before `addressed`: "음…" after F8 is the user thinking, not the first words
+  if (filler) return heard ? { kind: 'called' } : { kind: 'ignore', reason: 'filler' }
+  if (addressed) return { kind: 'command', text: said }
+  if (ctx.card !== null && answers) return { kind: 'hint', hint: 'cardNeedsWake' }
+
   const learned = intent === null ? ctx.learned(said) : null
   const command = intent ?? learned?.intent ?? null
   if (command === null || riskOf(command) === 'answer') return { kind: 'ignore', reason: 'not for haru' }

@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest'
-import { splitWakeWord } from '../../src/main/commands/wakeWord'
+import { splitSessionWakeWord, splitWakeWord } from '../../src/main/commands/wakeWord'
 
 test.each([
   ['하루야 서버 켜줘', true, '서버 켜줘'],
@@ -48,6 +48,37 @@ test.each([
 })
 
 // Whisper also writes the wake word in Latin letters (PC test 2026-12-05)
+// While Haru stays beside the user no recognizer heard "하루야" first, so everyday words that
+// end in 로야/루야 must not count
+test.each([
+  ['하루야, 서버 켜줘', true, '서버 켜줘'],
+  ['하루야', true, ''],
+  ['하로야 응', true, '응'],
+  ['다루야 서버 켜줘', true, '서버 켜줘'],
+  ['바로야 서버 켜줘', true, '서버 켜줘'],
+  ['자로야 서버 켜줘', true, '서버 켜줘'],
+  ['카루야, 테스트 돌려줘.', true, '테스트 돌려줘.'],
+  ['음, 하루야 서버 켜줘', true, '서버 켜줘'],
+  ['루야 로그 보여줘', true, '로그 보여줘'],
+  ['로 야, 서버 켜줘', true, '서버 켜줘'],
+  ['Haru야 서버 켜줘', true, '서버 켜줘'],
+  ['haru ya, 서버 켜줘', true, '서버 켜줘'],
+  ['별로야', false, '별로야'],
+  ['별로야, 그건 아닌 것 같아', false, '별로야, 그건 아닌 것 같아'],
+  ['아 별로야', false, '아 별로야'],
+  ['새로야', false, '새로야'],
+  ['서로야', false, '서로야'],
+  ['위로야', false, '위로야'],
+  ['진로야', false, '진로야'],
+  ['음 루야 서버 켜줘', false, '음 루야 서버 켜줘'],
+  ['하루아침에 다 바뀌었어', false, '하루아침에 다 바뀌었어'],
+  ['Haruka 열어줘', false, 'Haruka 열어줘']
+])('splitSessionWakeWord(%s)', (t, heard, rest) => expect(splitSessionWakeWord(t)).toEqual({ heard, rest }))
+
+test('a wake recording still takes any syllable: the recognizer heard "하루야" before it', () => {
+  expect(splitWakeWord('별로야 서버 켜줘')).toEqual({ heard: true, rest: '서버 켜줘' })
+})
+
 test.each([
   ['Haru야 Addictionary 열어줘', true, 'Addictionary 열어줘'],
   ['Haru 포트 3000번 확인해 줘', true, '포트 3000번 확인해 줘'],

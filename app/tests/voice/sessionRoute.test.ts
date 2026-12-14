@@ -45,7 +45,13 @@ const rows: [string, [string, Ctx, SessionRoute][]][] = [
       ['하루야', none, called],
       ['하루야!', waiting, called],
       ['하루야, 음…', none, called],
-      ['음, 하루야', none, called]
+      ['음, 하루야', none, called],
+      ['하루야 하루야', none, called],
+      ['하루야, 하루야!', waiting, called],
+      // everyday words, not the wake word
+      ['별로야', none, ignore('not for haru')],
+      ['별로야, 그건 아닌 것 같아', waiting, ignore('not for haru')],
+      ['별로야, 가 봐', none, ignore('not for haru')]
     ]
   ],
   [
@@ -57,6 +63,7 @@ const rows: [string, [string, Ctx, SessionRoute][]][] = [
       ['하루야 3000번 포트 꺼줘', none, command('3000번 포트 꺼줘')],
       ['하루야 크롬 켜줘', waiting, command('크롬 켜줘')],
       ['하루야, 응', waiting, command('응')],
+      ['하루야, 응', answerable, command('응')],
       ['하루야, 아니, 디스코드', waiting, command('아니, 디스코드')],
       ['하루야 멈춰', none, command('멈춰')],
       ['멈춰', fresh, command('멈춰')],
@@ -83,6 +90,8 @@ const rows: [string, [string, Ctx, SessionRoute][]][] = [
     [
       ['됐어', none, close],
       ['하루야 됐어', none, close],
+      ['하루야 그만', none, ignore('nothing to stop')],
+      ['하루야 취소', none, ignore('nothing to stop')],
       ['됐어', waiting, cancel],
       ['그만', none, ignore('nothing to stop')],
       ['취소', none, ignore('nothing to stop')],
@@ -112,8 +121,13 @@ const rows: [string, [string, Ctx, SessionRoute][]][] = [
       ['아니, 디스코드', answerable, answer('아니, 디스코드')],
       ['아니, 디스코드', waiting, cardNeedsWake],
       ['아니, 디스코드', none, ignore('not for haru')],
-      // filler comes before answers, though the rules read "음" as a yes
-      ['음', answerable, ignore('filler')]
+      // Whisper writes "응" as "음": a yes while the card may be answered, filler at any other time
+      ['음', answerable, answer('음')],
+      ['어', answerable, answer('어')],
+      ['음', { card: 'answerable', fresh: true }, answer('음')],
+      ['하루야, 음', answerable, answer('음')],
+      ['흠', answerable, ignore('filler')],
+      ['음', waiting, ignore('filler')]
     ]
   ],
   [
@@ -175,8 +189,8 @@ describe('learned phrases', () => {
 })
 
 test('isDismiss: the five sentences, with or without the wake word', () => {
-  for (const t of ['이제 가 봐', '가 봐', '들어가', '들어가 봐', '이만 들어가', '하루야, 이제 가봐.'])
+  for (const t of ['이제 가 봐', '가 봐', '들어가', '들어가 봐', '이만 들어가', '하루야, 이제 가봐.', '다루야 가 봐'])
     expect(isDismiss(t), t).toBe(true)
-  for (const t of ['', '하루야', '됐어', '네이버 들어가줘', '학교 가 봐', '이제 가 봐야 해'])
+  for (const t of ['', '하루야', '됐어', '네이버 들어가줘', '학교 가 봐', '이제 가 봐야 해', '별로야, 가 봐'])
     expect(isDismiss(t), t).toBe(false)
 })
