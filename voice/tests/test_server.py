@@ -943,7 +943,9 @@ def test_session_command_waits_for_the_recording_under_way():
     rec = SessRec()
     rec.release.clear()
     s = session_server(rec=rec, wake=wake)
+    end = time.monotonic() + TIMEOUT
     while wake._on_wake is None:  # 서버가 시작하며 거는 것을 기다린다
+        assert time.monotonic() < end
         time.sleep(0.005)
     assert wake._on_wake(0.9) is True
     assert rec.entered.wait(TIMEOUT)
@@ -1203,3 +1205,73 @@ def test_session_text_never_reaches_stderr(capsys):
     err = capsys.readouterr().err
     assert "만나요" not in err and "영상" not in err
     assert "whisper dropped hallucination" in err  # 이유만 남는다
+
+
+class EndsWhenRead(StubSession):
+    """armed 뒤 active를 처음 읽는 순간 다른 스레드가 스스로 끝났다는 줄을 내보낸다(그 스레드가 끝나길 잠깐 기다린다)."""
+
+    def __init__(self, emit):
+        super().__init__()
+        self.emit = emit
+        self.armed = False
+        self._active = False
+
+    @property
+    def active(self):
+        was = self._active
+        if self.armed and was:
+            self.armed = False
+            self._active = False
+            t = threading.Thread(
+                target=self.emit, args=({"type": "sessionStatus", "on": False, "reason": "mic", "source": "session"},)
+            )
+            t.start()
+            t.join(0.3)  # 락이 잡혀 있으면 이 스레드는 기다린다(join이 시간 초과)
+        return was
+
+    @active.setter
+    def active(self, v):
+        self._active = v
+
+
+def test_repeated_on_never_follows_a_self_end_with_on_true():
+    made = []
+
+    def factory(emit, on_audio):
+        made.append(EndsWhenRead(emit))
+        return made[0]
+
+    rec = SessRec()
+    s = Server(recorder=rec, transcriber=SessTranscriber(), session_factory=factory)
+    s.send({"cmd": "session", "on": True})
+    s.wait_type("sessionStatus", on=True)
+    made[0].armed = True
+    s.send({"cmd": "session", "on": True})
+    s.stdin.wait_reads(3)
+    lines = statuses(s.shutdown())
+    assert lines[-1] == {"type": "sessionStatus", "on": False, "reason": "mic"}  # 앱이 마지막으로 듣는 말은 사실이다
+
+
+def test_session_ended_does_not_clear_a_new_sessions_utterances():
+    wake = make_wake(FakeDetector())
+    s = session_server(wake=wake)
+    s.send({"cmd": "session", "on": True})
+    s.wait_type("sessionStatus", on=True)
+    s.made[0]._emit({"type": "sessionStatus", "on": False, "reason": "mic"})  # 옛 세션의 끝 소식이 늦게 처리되는 경우
+    s.made[0]._on_audio(9, np.ones(480, "float32"))  # 새 세션의 말이 대기 중
+    s.send({"cmd": "wake", "enabled": True})
+    s.wait_type("wakeStatus", state="on")
+    lines = s.shutdown()
+    assert transcripts(lines) and transcripts(lines)[0]["seq"] == 9
+    assert wake._paused is True
+
+
+def test_listen_pauses_the_session_object_even_when_inactive():
+    stub = StubSession(pause_result=False)  # 끈 뒤 스레드가 아직 마이크를 쥔 상태
+    s = stub_server(stub)
+    s.send({"cmd": "listen"})  # 세션을 켠 적 없다(active False)
+    s.wait_type("error")
+    lines = s.shutdown()
+    assert stub.pauses == 1 and stub.resumes == 1
+    assert s.rec.held_during_record == []
+    assert not any(l["type"] == "listening" for l in lines)

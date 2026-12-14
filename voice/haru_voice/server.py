@@ -364,7 +364,8 @@ def run_server(
         if wake is not None:
             wake.pause()
         # 세션 중의 녹음은 어떤 종류든 세션을 멈췄다 잇는다: MicBuffer.begin()이 큐를 바꿔 세션 스레드의 프레임을 가져간다
-        paused_session = session is not None and session.active
+        # 비활성이어도 부른다: 끈 뒤 스레드가 아직 마이크를 쥐고 있으면 pause가 False로 알려 준다(없거나 끝났으면 바로 True)
+        paused_session = session is not None
         try:
             if paused_session and not session.pause():
                 out.emit({"type": "error", "message": "마이크 입력이 멈췄어요"}, end_recording=True)
@@ -447,9 +448,10 @@ def run_server(
                 wake.resume()
             out.emit({"type": "sessionStatus", "on": False})
             return
-        if session.active:
-            out.emit({"type": "sessionStatus", "on": True})
-            return
+        with status_lock:  # 확인과 내보내기를 한 락 안에서: 그 사이 스스로 끝난 줄 뒤에 on:true가 나가지 않게
+            if session.active:
+                out.emit({"type": "sessionStatus", "on": True})
+                return
         closing.clear()
         utterances.clear()
         if wake is not None:
@@ -503,9 +505,10 @@ def run_server(
                 transcribe_utterance()
             elif kind == "session_ended":
                 # 세션이 스스로 끝났다(마이크·오류): 기다리던 말은 버리고 호출어를 다시 깨운다. 그새 새로 켰으면 그대로 둔다
-                utterances.clear()
-                if wake is not None and not (session is not None and session.active):
-                    wake.resume()
+                if not (session is not None and session.active):
+                    utterances.clear()
+                    if wake is not None:
+                        wake.resume()
             elif kind == "emit":
                 out.emit(arg)
     finally:
