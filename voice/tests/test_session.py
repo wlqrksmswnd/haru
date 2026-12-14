@@ -50,21 +50,25 @@ class FakeRec:
         self.reopens = 0
         self.closes = 0
         self.noise = []
+        self.token = 0
 
     def feed(self, *frames):
         for f in frames:
             self.q.put(f)
 
-    def open_stream(self, carry):
+    def open_stream(self, carry, guard=None):
         self.opens.append(carry)
         if self.open_fails > 0:
             self.open_fails -= 1
             raise OSError("no mic")
+        if guard is not None and not guard():
+            return None
         self.held = True
+        self.token += 1
         return self.carried if carry else []
 
-    def next_frame(self):
-        if not self.held:
+    def next_frame(self, token=None):
+        if not self.held or (token is not None and token != self.token):
             time.sleep(0.005)
             return None
         try:
@@ -72,9 +76,10 @@ class FakeRec:
         except queue.Empty:
             return quiet()  # 실제 마이크는 쉬지 않고 조용한 프레임을 준다
 
-    def close_stream(self):
+    def close_stream(self, token=None):
         self.closes += 1
-        self.held = False
+        if token is None or token == self.token:
+            self.held = False
 
     def reopen(self):
         self.reopens += 1
@@ -90,8 +95,17 @@ class FakeRec:
 
 
 class Harness:
-    def __init__(self, rec=None, partial_factory=None, retry_wait=0.0, vad_factory=FakeVad, on_audio=None):
+    def __init__(self, rec=None, partial_factory=None, retry_wait=0.0, vad_factory=None, on_audio=None,
+                 ack_wait=3.0, join_wait=3.0):
         self.rec = rec or FakeRec()
+        self.vads = []
+
+        def default_vad():
+            v = FakeVad()
+            self.vads.append(v)
+            return v
+
+        vad_factory = vad_factory or default_vad
         self.events = []
         self.audio = []
         self.lock = threading.Lock()
@@ -108,6 +122,7 @@ class Harness:
         self.loop = SessionLoop(
             self.rec, emit, on_audio or default_audio, vad_factory=vad_factory,
             partial_factory=partial_factory, retry_wait=retry_wait,
+            ack_wait=ack_wait, join_wait=join_wait,
         )
 
     def types(self):
@@ -238,6 +253,7 @@ def test_pause_releases_mic_and_resume_takes_it_back(make):
     h.loop.pause()
     assert h.rec.held is False and h.loop.active is True
     h.loop.pause()  # 거듭 불러도 안전
+    assert h.vads[0].resets >= 1  # 말 안 가진 VAD도 말 사이에 새로 시작한다
     h.loop.resume()
     assert h.rec.held is True
     assert h.rec.opens == [True, False]  # 되찾을 때는 직전 0.5초만
@@ -262,6 +278,17 @@ def test_pause_closes_open_utterance_with_dropped_transcript(make):
     h.loop.resume()
     h.rec.feed(*utterance())
     assert h.wait(lambda: h.has("audio", 2))  # seq는 이어진다
+
+
+def test_pause_and_resume_after_self_end_do_not_wait(make):
+    h = make(rec=FakeRec(reopen_fails=99), ack_wait=5.0)
+    h.loop.start(carry=False)
+    h.rec.feed(None)
+    assert h.wait(lambda: not h.loop.active)
+    t = time.monotonic()
+    assert h.loop.pause() is True
+    h.loop.resume()
+    assert time.monotonic() - t < 1
 
 
 def test_resume_when_not_paused_is_a_noop(make):
@@ -291,6 +318,7 @@ def test_mic_loss_closes_open_utterance_and_continues_after_reopen(make):
     h.rec.feed(None)
     assert h.wait(lambda: h.has("transcript", 1))
     assert h.rec.reopens == 1
+    assert h.vads[0].resets == 1  # 다시 열 때 VAD 상태도 비운다
     h.rec.feed(*utterance())
     assert h.wait(lambda: h.has("audio", 2))
     assert h.loop.active is True
@@ -370,12 +398,17 @@ def test_session_can_restart_after_ending_itself(make):
 def test_whisper_thread_is_never_waited_on(make):
     h = make()
     h.loop.start(carry=False)
-    frames = utterance(4) * 100
+    tags = [tagged(i) for i in range(400)]
+    frames = []
+    for k in range(100):
+        frames += tags[k * 4 : k * 4 + 4] + [quiet()] * END_FRAMES
     h.rec.feed(*frames)
     assert h.wait(lambda: h.has("audio", 100), timeout=10)
-    assert h.rec.q.qsize() == 0  # 모든 프레임을 읽었다
-    assert h.types().count(("speechEnd", None)) == 0
+    assert h.rec.q.qsize() == 0
     assert len(h.audio) == 100
+    for k, (seq, a) in enumerate(h.audio):  # 모든 프레임이 순서대로, 하나도 안 빠지고 들어 있다
+        assert seq == k + 1 and a.size == (4 + END_FRAMES) * 480
+        assert [float(a[i * 480]) for i in range(4)] == [float(t[0]) for t in tags[k * 4 : k * 4 + 4]]
 
 
 def test_slow_on_audio_only_delays_never_loses_frames(make):
@@ -400,3 +433,127 @@ def test_noise_between_utterances_is_noted(make):
 
 def test_start_frames_constant_matches_brief():
     assert START_FRAMES == 3 and END_FRAMES == 30
+
+
+# --- 늦게 끝나는 스레드: 진짜 Recorder/MicBuffer와 느리게 열리는 _open ---
+
+
+class SlowOpenRecorder:
+    """첫 _open은 gate가 열릴 때까지 걸린다(이미 시작된 느린 열기). 이후는 바로 연다."""
+
+    def __init__(self):
+        from haru_voice.recorder import Recorder
+
+        self.rec = Recorder()
+        self.gate = threading.Event()
+        self.opens = 0
+
+        class Active:
+            active = True
+
+        def _open():
+            self.opens += 1
+            if self.opens == 1:
+                self.gate.wait(10)
+            self.rec._stream = Active()
+
+        self.rec._open = _open
+
+
+def _push_frames(rec, frames):
+    for f in frames:
+        rec._buffer.push(f)
+
+
+def test_late_thread_cannot_take_over_the_dictation_queue():
+    from haru_voice.recorder import FRAME_SAMPLES
+
+    slow = SlowOpenRecorder()
+    rec = slow.rec
+    events = []
+    loop = SessionLoop(rec, events.append, lambda s, a: None, vad_factory=FakeVad, ack_wait=0.1, join_wait=0.1)
+    try:
+        loop.start(carry=False)  # 마이크 여는 데 걸려 있다
+        assert loop.pause() is False  # 제때 못 놓았다고 알린다
+
+        def feeder():  # record()가 큐를 가지면 말을 넣는다
+            while rec._buffer._queue is None:
+                time.sleep(0.005)
+            _push_frames(rec, [np.full(FRAME_SAMPLES, 0.2, "float32")] * 10)
+            late_open_done.wait(5)
+            time.sleep(0.15)  # 늦은 스레드가 물러날 틈을 준 뒤에 말을 끝낸다
+            _push_frames(rec, [np.zeros(FRAME_SAMPLES, "float32")] * 80)
+
+        late_open_done = threading.Event()
+        threading.Thread(target=feeder, daemon=True).start()
+
+        def release_late_open():  # 늦은 스레드는 record() 도중에 열기를 마친다
+            slow.gate.set()
+            late_open_done.set()
+
+        threading.Timer(0.2, release_late_open).start()
+        audio = rec.record(dictation=True)  # 큐를 빼앗기면 "마이크 입력이 멈췄어요"
+        assert audio.size > 0
+        time.sleep(0.2)
+        assert [e for e in events if e["type"] == "sessionStatus"] == []
+    finally:
+        slow.gate.set()
+        loop.stop()
+
+
+def test_late_thread_cannot_end_the_next_sessions_queue():
+    from haru_voice.recorder import FRAME_SAMPLES
+
+    slow = SlowOpenRecorder()
+    rec = slow.rec
+    events = []
+    audio = []
+    loop = SessionLoop(
+        rec, events.append, lambda s, a: audio.append(s), vad_factory=FakeVad,
+        ack_wait=0.1, join_wait=0.1, retry_wait=0.01,
+    )
+    try:
+        loop.start(carry=False)
+        loop.stop()  # 시간 안에 못 끝난다
+        threading.Timer(0.3, slow.gate.set).start()
+        loop.start(carry=False)  # 앞 스레드가 끝날 때까지 마이크를 건드리지 않고 기다린다
+        assert slow.opens == 1
+        time.sleep(0.5)  # 앞 스레드가 열기를 마치고 물러난 뒤
+        for _ in range(3):
+            _push_frames(rec, [np.full(FRAME_SAMPLES, 0.2, "float32")] * 10 + [np.zeros(FRAME_SAMPLES, "float32")] * 40)
+            time.sleep(0.05)
+        end = time.monotonic() + 3
+        while not audio and time.monotonic() < end:
+            time.sleep(0.01)
+        assert audio  # 새 세션이 듣고 있다
+        assert loop.active is True
+        assert [e for e in events if e["type"] == "sessionStatus"] == []
+    finally:
+        slow.gate.set()
+        loop.stop()
+
+
+def test_new_start_waits_interruptibly_for_the_previous_thread():
+    slow = SlowOpenRecorder()
+    loop = SessionLoop(slow.rec, lambda e: None, lambda s, a: None, vad_factory=FakeVad, ack_wait=0.05, join_wait=0.05)
+    try:
+        loop.start(carry=False)
+        loop.stop()
+        loop.start(carry=False)
+        t = time.monotonic()
+        loop.stop()  # 앞 스레드를 기다리는 중에도 먹는다
+        assert time.monotonic() - t < 1
+    finally:
+        slow.gate.set()
+        loop.stop()
+
+
+def test_start_after_self_end_never_gets_a_stale_status(make):
+    h = make(rec=FakeRec(reopen_fails=99))
+    h.loop.start(carry=False)
+    h.rec.feed(None)
+    assert h.wait(lambda: not h.loop.active)
+    h.rec.reopen_fails = 0
+    h.loop.start(carry=False)
+    assert [e["on"] for e in h.events if e["type"] == "sessionStatus"] == [False]  # 옛 실행 것 하나뿐
+    assert h.loop.active is True

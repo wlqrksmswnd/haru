@@ -442,17 +442,67 @@ def test_open_stream_opens_the_mic_when_it_is_closed(monkeypatch):
     assert opened == [1]
 
 
-def test_next_frame_close_stream_and_reopen():
+def test_next_frame_and_close_stream():
     rec = _active_recorder()
     rec.open_stream(carry=False)
     rec._buffer.push(frame(3))
     assert rec.next_frame()[0] == 3
     rec.close_stream()
     assert rec.next_frame() is None  # 큐를 놓았다
-    opened = []
-    rec._open = lambda: opened.append(1)
+
+
+def test_stale_token_cannot_read_or_end_the_current_queue():
+    rec = _active_recorder()
+    rec.open_stream(carry=False)
+    old = rec.token
+    rec.close_stream(old)
+    rec.open_stream(carry=False)  # 다른 쪽(받아쓰기 녹음 등)이 가져갔다
+    assert rec.token != old
+    rec._buffer.push(frame(5))
+    assert rec.next_frame(old) is None  # 옛 주인은 읽지 못하고
+    rec.close_stream(old)  # 놓지도 못한다
+    assert rec.next_frame(rec.token)[0] == 5
+    rec.close_stream(rec.token)
+    assert rec.next_frame() is None
+
+
+def test_open_stream_guard_false_does_not_take_the_queue():
+    rec = _active_recorder()
+    assert rec.open_stream(carry=False, guard=lambda: False) is None
+    assert rec._buffer._queue is None
+
+
+def test_reopen_reinitialises_portaudio_before_opening(monkeypatch):
+    import sys
+    import types
+
+    from haru_voice.recorder import Recorder
+
+    calls = []
+
+    class Stream:
+        active = True
+
+        def __init__(self, **kw):
+            calls.append("open")
+
+        def start(self):
+            calls.append("start")
+
+        def close(self):
+            calls.append("close")
+
+    sd = types.SimpleNamespace(
+        InputStream=Stream,
+        _terminate=lambda: calls.append("terminate"),
+        _initialize=lambda: calls.append("initialize"),
+    )
+    monkeypatch.setitem(sys.modules, "sounddevice", sd)
+    rec = Recorder()
+    rec._stream = Stream()
+    calls.clear()
     rec.reopen()
-    assert opened == [1]
+    assert calls == ["close", "terminate", "initialize", "open", "start"]
 
 
 def test_note_noise_moves_the_floor():

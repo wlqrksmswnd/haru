@@ -101,6 +101,7 @@ class MicBuffer:
         self._lock = threading.Lock()
         self._preroll: deque[np.ndarray] = deque(maxlen=preroll_frames)
         self._queue: Optional[queue.Queue[np.ndarray]] = None
+        self.token = 0  # begin()마다 올라간다: 늦게 끝난 옛 소유자가 새 소유자의 큐를 건드리지 않게
         self._sink: Optional[Callable[[np.ndarray], None]] = None
         self._noise: deque[float] = deque(maxlen=NOISE_FRAMES)  # 듣지 않는 동안의 프레임 RMS
 
@@ -132,10 +133,15 @@ class MicBuffer:
             return None
         return float(np.percentile(levels, NOISE_PERCENTILE))
 
-    def begin(self, preroll_frames: Optional[int] = None) -> list[np.ndarray]:
+    def begin(
+        self, preroll_frames: Optional[int] = None, guard: Optional[Callable[[], bool]] = None
+    ) -> Optional[list[np.ndarray]]:
         """듣기 시작: 직전 프레임 중 뒤쪽 preroll_frames개(None이면 전부)를 돌려주고,
-        이후 프레임은 next()로 받는다."""
+        이후 프레임은 next()로 받는다. guard가 False를 돌려주면(락 안에서 확인) 큐를 가지지 않고 None."""
         with self._lock:
+            if guard is not None and not guard():
+                return None
+            self.token += 1
             pre = list(self._preroll)
             if preroll_frames is not None:
                 # 쌓인 것이 preroll_frames보다 적으면 전부 (음수 시작으로 잘리지 않게)
@@ -144,17 +150,20 @@ class MicBuffer:
             self._queue = queue.Queue()
             return pre
 
-    def next(self, timeout: float) -> Optional[np.ndarray]:
+    def next(self, timeout: float, token: Optional[int] = None) -> Optional[np.ndarray]:
         q = self._queue
-        if q is None:
+        if q is None or (token is not None and token != self.token):
             return None
         try:
             return q.get(timeout=timeout)
         except queue.Empty:
             return None
 
-    def end(self) -> None:
+    def end(self, token: Optional[int] = None) -> None:
+        """큐를 놓는다. token을 주면 그 큐의 주인일 때만(이미 다른 쪽이 가져갔으면 아무 일 없음)."""
         with self._lock:
+            if token is not None and token != self.token:
+                return
             self._queue = None
 
 
@@ -278,23 +287,40 @@ class Recorder:
 
     # --- 계속 듣기(SessionLoop): record() 대신 프레임을 하나씩 받는다 ---
 
-    def open_stream(self, carry: bool) -> list[np.ndarray]:
+    @property
+    def token(self) -> int:
+        """가장 최근에 open_stream으로 가진 큐의 번호."""
+        return self._buffer.token
+
+    def open_stream(self, carry: bool, guard: Optional[Callable[[], bool]] = None) -> Optional[list[np.ndarray]]:
         """프레임을 next_frame()으로 받기 시작한다. carry면 쌓인 직전 소리 전부(약 2초), 아니면 0.5초.
-        마이크가 안 열리면 예외."""
+        마이크가 안 열리면 예외. 여는 데 오래 걸린 사이 guard가 False가 되면 큐를 가지지 않고 None."""
         if self._stream is None or not self._stream.active:
             self._open()
-        return self._buffer.begin(None if carry else PREROLL_FRAMES)
+        return self._buffer.begin(None if carry else PREROLL_FRAMES, guard)
 
-    def next_frame(self) -> Optional[np.ndarray]:
-        """프레임 하나. FRAME_WAIT_SECONDS 안에 안 오면 None(마이크가 멈춘 것)."""
-        return self._buffer.next(FRAME_WAIT_SECONDS)
+    def next_frame(self, token: Optional[int] = None) -> Optional[np.ndarray]:
+        """프레임 하나. FRAME_WAIT_SECONDS 안에 안 오면 None(마이크가 멈춘 것).
+        token을 주면 그 큐를 아직 가지고 있을 때만 읽는다(아니면 None)."""
+        return self._buffer.next(FRAME_WAIT_SECONDS, token)
 
-    def close_stream(self) -> None:
-        """큐를 놓는다(장치는 그대로). 이후 프레임은 다시 직전 소리와 호출어 쪽으로 간다."""
-        self._buffer.end()
+    def close_stream(self, token: Optional[int] = None) -> None:
+        """큐를 놓는다(장치는 그대로). 이후 프레임은 다시 직전 소리와 호출어 쪽으로 간다.
+        token을 주면 그 큐의 주인일 때만."""
+        self._buffer.end(token)
 
     def reopen(self) -> None:
         """장치 스트림을 닫고 새로 연다. 받는 큐는 그대로다. 실패하면 예외."""
+        import sounddevice as sd
+
+        self._close()
+        # PortAudio는 시작할 때 한 번만 장치 목록을 읽는다. 마이크를 뽑았다 꽂거나 바꿨으면
+        # 다시 초기화하지 않으면 새 장치를 영영 못 찾는다.
+        try:
+            sd._terminate()
+            sd._initialize()
+        except Exception as e:
+            print(f"[haru_voice] audio reinit failed: {type(e).__name__}: {e}", file=sys.stderr, flush=True)
         self._open()
 
     def note_noise(self, level: float) -> None:

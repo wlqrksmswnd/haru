@@ -24,6 +24,7 @@ QUEUE_MAX = 5  # 받아쓰기 대기: 이보다 쌓이면 가장 오래된 말�
 MAX_RETRIES = 5  # 마이크를 다시 여는 횟수
 ACK_WAIT = 3.0  # start/pause/resume이 스레드를 기다리는 한계
 JOIN_WAIT = 3.0
+PREV_POLL = 0.02  # 앞 실행이 끝나길 기다리며 stop을 확인하는 간격
 
 
 def _log(msg: str) -> None:
@@ -71,6 +72,9 @@ class _Run:
         self.opened = threading.Event()  # 마이크 열기를 한 번 시도했다(성공이든 실패든) 또는 스레드 끝
         self.released = threading.Event()  # pause를 처리했다 또는 스레드 끝
         self.holding = False  # 마이크 큐를 쥐고 있다
+        self.token: Optional[int] = None  # 쥔 큐의 번호(놓을 때·읽을 때 주인인지 확인)
+        self.done = False  # 스레드가 끝났다(cv 아래에서만 바꾼다)
+        self.prev: list = []  # 아직 끝나지 않은 앞 실행의 스레드: 그것이 끝나기 전에는 마이크를 건드리지 않는다
         self.streak = 0  # 프레임 없이 다시 연 횟수
         self.seq: Optional[int] = None  # 열려 있는 말
         self.pump: Optional[PartialPump] = None
@@ -87,6 +91,8 @@ class SessionLoop:
         vad_factory=StreamingVad,
         partial_factory=None,
         retry_wait: float = 1.0,
+        ack_wait: float = ACK_WAIT,
+        join_wait: float = JOIN_WAIT,
     ):
         self._rec = recorder
         self._emit = emit
@@ -94,6 +100,8 @@ class SessionLoop:
         self._vad_factory = vad_factory
         self._partial_factory = partial_factory
         self._retry_wait = retry_wait
+        self._ack_wait = ack_wait
+        self._join_wait = join_wait
         self._state_lock = threading.Lock()  # start/stop과 active
         self._emit_lock = threading.Lock()  # 내보내기와 stop 표시: stop 뒤에는 아무것도 나가지 않는다
         self._run: Optional[_Run] = None
@@ -106,55 +114,64 @@ class SessionLoop:
             if self.active:
                 return
             run = _Run()
+            old = self._run
+            if old is not None:
+                run.prev = [t for t in old.prev + [old.thread] if t is not None and t.is_alive()]
             self._run = run
             self.active = True
             run.thread = threading.Thread(
                 target=self._thread_main, args=(run, carry), name="haru-session", daemon=True
             )
             run.thread.start()
-        run.opened.wait(ACK_WAIT)  # 마이크 큐를 쥔 뒤(호출어 쪽이 쉰 뒤)에 돌아온다
+        run.opened.wait(self._ack_wait)  # 마이크 큐를 쥔 뒤(호출어 쪽이 쉰 뒤)에 돌아온다
 
     def stop(self) -> None:
-        run = self._run
+        with self._state_lock:
+            run = self._run
+            t = run.thread if run is not None else None
         if run is None:
             return
         with self._emit_lock:
             run.stop = True
         with run.cv:
             run.cv.notify_all()
-        t = run.thread
         if t is not None and t is not threading.current_thread():
-            t.join(timeout=JOIN_WAIT)
+            t.join(timeout=self._join_wait)
             if t.is_alive():
                 _log("session thread did not stop in time")
         with self._state_lock:
             if self._run is run:
                 self.active = False
 
-    def pause(self) -> None:
-        run = self._run
-        if run is None or not self.active:
-            return
+    def pause(self) -> bool:
+        """받아쓰기 녹음을 위해 마이크 큐를 놓는다. 제때 못 놓았으면 False(그 마이크를 쓰면 안 된다)."""
+        with self._state_lock:
+            run = self._run
+        if run is None:
+            return True
         with run.cv:
-            if run.paused or run.stop:
-                return
+            if run.done or run.paused or run.stop:
+                return True  # 쥐고 있지 않거나 이미 놓았다
             run.released.clear()
             run.paused = True
             run.cv.notify_all()
-        if not run.released.wait(ACK_WAIT):
+        if not run.released.wait(self._ack_wait):
             _log("session thread did not release the mic in time")
+            return False
+        return True
 
     def resume(self) -> None:
-        run = self._run
-        if run is None or not self.active:
+        with self._state_lock:
+            run = self._run
+        if run is None:
             return
         with run.cv:
-            if not run.paused or run.stop:
+            if run.done or not run.paused or run.stop:
                 return
             run.opened.clear()
             run.paused = False
             run.cv.notify_all()
-        run.opened.wait(ACK_WAIT)
+        run.opened.wait(self._ack_wait)
 
     # --- 내보내기 ---
 
@@ -187,6 +204,8 @@ class SessionLoop:
         finally:
             self._drop(run, emit=False)
             self._release(run)
+            with run.cv:
+                run.done = True  # pause/resume이 이미 끝난 실행을 기다리지 않게
             run.opened.set()
             run.released.set()
 
@@ -194,17 +213,17 @@ class SessionLoop:
         """스스로 끝난다: 마이크를 놓고 active를 내린 뒤 한 번 알린다."""
         self._drop(run, emit=False)
         self._release(run)
-        with self._state_lock:
+        with self._state_lock:  # active를 내리고 알리는 사이에 새 start()가 끼어들지 못하게
             if self._run is run:
                 self.active = False
-        self._send(run, {"type": "sessionStatus", "on": False, "reason": reason})
+            self._send(run, {"type": "sessionStatus", "on": False, "reason": reason})
 
     def _release(self, run: _Run) -> None:
         if not run.holding:
             return
         run.holding = False
         try:
-            self._rec.close_stream()
+            self._rec.close_stream(run.token)
         except Exception as e:
             _log(f"close_stream failed: {type(e).__name__}")
 
@@ -240,10 +259,17 @@ class SessionLoop:
     def _acquire(self, run: _Run, carry: bool):
         """마이크 큐를 쥐고 직전 소리를 돌려준다. 안 열리면 1초 간격으로 다시 시도."""
         run.streak = 0
+
+        def wanted() -> bool:  # 여는 데 오래 걸린 사이 stop/pause가 왔으면 큐를 가지지 않는다
+            return not (run.stop or run.paused)
+
         try:
-            pre = self._rec.open_stream(carry)
-            run.holding = True
+            pre = self._rec.open_stream(carry, wanted)
             run.opened.set()
+            if pre is None:
+                return _INTERRUPTED
+            run.token = self._rec.token
+            run.holding = True
             return pre
         except Exception as e:
             _log(f"mic open failed: {type(e).__name__}: {e}")
@@ -251,15 +277,25 @@ class SessionLoop:
 
         def again():
             self._rec.reopen()
-            return self._rec.open_stream(carry)
+            return self._rec.open_stream(carry, wanted)
 
         pre = self._retry(run, again)
+        if pre is None:
+            return _INTERRUPTED
         if pre is not _LOST and pre is not _INTERRUPTED:
+            run.token = self._rec.token
             run.holding = True
         return pre
 
     def _loop(self, run: _Run, carry: bool) -> None:
         rec = self._rec
+        # 앞 실행의 스레드(늦게 끝나는 중)가 마이크를 다 놓은 뒤에야 시작한다. 기다리는 동안에도 stop은 먹는다
+        for t in run.prev:
+            while t.is_alive():
+                with run.cv:
+                    if run.stop:
+                        return
+                t.join(PREV_POLL)
         run.vad = self._vad_factory()
         run.seg = Segmenter(run.vad.push, rec.threshold, rec.note_noise)
         need_open = True
@@ -287,7 +323,7 @@ class SessionLoop:
                 for f in pre:
                     self._feed(run, f)
                 continue
-            frame = rec.next_frame()
+            frame = rec.next_frame(run.token)
             with run.cv:
                 if run.stop or run.paused:
                     continue  # 그 사이 stop/pause가 왔다. 이 프레임은 버린다
