@@ -1234,6 +1234,7 @@ function start(): void {
       speechTimer.reacted() // the first thing shown after speech ends
       present(p)
     },
+    close: () => send('haru:close', null),
     setState
   })
   orchestrator = orch

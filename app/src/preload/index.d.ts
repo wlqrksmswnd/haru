@@ -14,6 +14,8 @@ declare global {
       onLook(cb: (l: Look) => void): void
       /** What Haru heard: live text while recording (final false), then the sentence; null clears. */
       onHeard(cb: (h: Heard | null) => void): void
+      /** The main process closes whatever is shown (Orchestrator.closePanel). */
+      onClose(cb: () => void): void
       drag(phase: 'start' | 'end'): void
       /** Right-click on the character: the main process pops up the menu. */
       menu(): void

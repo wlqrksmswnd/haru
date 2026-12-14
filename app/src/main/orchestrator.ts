@@ -33,6 +33,7 @@ import type { FileTools } from './tools/files'
 import { siteFor } from './commands/sites'
 import { isDelegateCue } from './commands/matcher'
 import { NEVER_WITHOUT_WAKE } from './voice/transcriptRoute'
+import { riskOf } from './voice/sessionPolicy'
 import { EARLY_KINDS, sameIntent } from './voice/earlyRun'
 import type { TimerBook, TimerEntry } from './routine/timers'
 import type { Routine, RoutineBook } from './routine/routines'
@@ -54,7 +55,7 @@ import { NOT_CONNECTED as SPOTIFY_NOT_CONNECTED, type SpotifyService } from './s
 
 export type HaruState = 'idle' | 'listening' | 'working'
 export type AliasKind = 'app' | 'project'
-export type SpeechSource = 'hotkey' | 'wake' | 'followup'
+export type SpeechSource = 'hotkey' | 'wake' | 'followup' | 'session'
 
 /** Phrase learning (phase 3-3): learned templates, candidate cards and the local history. */
 export type Learning = {
@@ -177,6 +178,8 @@ export type Deps = {
   /** actions.jsonl for integration calls that are not reads: the argument names, never values. */
   logAction?: (e: McpAction) => void
   present: (p: Presentation) => void
+  /** Closes the overlay's bubble, card and log without showing anything (IPC 'haru:close'). */
+  close?: () => void
   setState: (s: HaruState) => void
   now?: () => number
   /** Timer for deferred notices; setTimeout by default. */
@@ -573,6 +576,74 @@ export class Orchestrator {
     } finally {
       finish()
     }
+  }
+
+  /**
+   * A command heard beside the user without the wake word (it may be a video): only a kind that
+   * is harmless at once (riskOf 'now') and only while no card waits. Shown and logged like a rule
+   * command (source 'session'); a learned phrase also counts as used. 'miss' leaves no trace: no
+   * bubble, no history line, no name guess, AI or candidate card, and a waiting card stays. An
+   * early run of another sentence is not touched.
+   */
+  async runQuiet(intent: Intent, text: string, learned?: LearnedMatch): Promise<'done' | 'miss'> {
+    if (riskOf(intent) !== 'now' || this.waitingCard !== null) return 'miss'
+    if (!isExec(intent)) {
+      // "루틴 보여줘": the list, with no tool behind it
+      if (intent.kind !== 'showRoutines') return 'miss'
+      this.showRoutines()
+      return 'done'
+    }
+    const u: Utterance = { text, source: 'session', recorded: false }
+    let result: 'done' | 'miss' = 'miss'
+    await this.guarded(async () => {
+      try {
+        let o = await this.run(intent)
+        let ran: ExecIntent = intent
+        // "유튜브 켜줘" with no YouTube app: the site (a learned phrase has no such fallback)
+        const site = isMiss(o) && !learned && intent.kind === 'launchApp' ? siteFor(intent.app) : null
+        if (site) {
+          ran = { kind: 'openSite', ...site }
+          o = await this.run(ran)
+        }
+        // a miss, or a card to confirm (nothing here may ask): nothing to show
+        if (isMiss(o) || 'confirm' in o) return
+        result = 'done'
+        if (learned) this.safely(() => this.deps.learning?.used(learned.key))
+        this.log(u, learned ? 'learned' : 'rule', resultOf(o), ran)
+        // a card may have come up while the tool ran: the result waits for it
+        if (!this.isFree()) this.notifyWhenFree(o.present)
+        else if (learned && !site) this.showLearned(o, learned)
+        else this.show(o)
+      } catch (e) {
+        // no bubble: a video's speech must not show an error either
+        console.error('[haru] quiet run failed:', e instanceof Error ? e.message : String(e))
+      }
+    })
+    return result
+  }
+
+  /** The waiting card is answered no, as "아니" does; false when none waits (or it expired). */
+  async cancelCard(): Promise<boolean> {
+    if (this.waitingCard === null) return false
+    await this.answer(false, 'session')
+    return true
+  }
+
+  /**
+   * Closes the overlay without showing anything and forgets what belonged to the result on screen.
+   * A waiting card stays (closing would leave its action answerable but unseen, and dropping it
+   * silently is not for this call to do: use cancelCard). Deferred notices still show later.
+   */
+  closePanel(): void {
+    if (this.waitingCard !== null) return
+    this.safely(() => this.deps.screen?.clearPoint())
+    this.pending = null // an expired card
+    this.lastAi = null
+    this.lastLearned = null
+    this.lastRule = null
+    this.lastAnswer = null
+    this.deps.close?.()
+    if (this.deferred) this.schedule(() => this.flushDeferred(), FLUSH_DELAY_MS)
   }
 
   /** Whisper's sentence was dropped (no wake word in it): true when a command had run early. */

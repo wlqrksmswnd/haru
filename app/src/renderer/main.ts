@@ -235,6 +235,8 @@ window.haru.onPresent((p) => {
   reportPanels()
 })
 
+window.haru.onClose(() => clear())
+
 window.haru.onState((s) => {
   character.classList.remove('idle', 'listening', 'working')
   character.classList.add(s)

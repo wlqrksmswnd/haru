@@ -23,6 +23,9 @@ const haru = {
   onHeard: (cb: (h: Heard | null) => void): void => {
     ipcRenderer.on('haru:heard', (_e, h: Heard | null) => cb(h))
   },
+  onClose: (cb: () => void): void => {
+    ipcRenderer.on('haru:close', () => cb())
+  },
   drag: (phase: 'start' | 'end'): void => ipcRenderer.send('haru:drag', phase),
   menu: (): void => ipcRenderer.send('haru:menu'),
   panels: (open: boolean): void => ipcRenderer.send('haru:panels', open),

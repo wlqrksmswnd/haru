@@ -20,7 +20,7 @@ export type HistoryResult =
 export type HistoryEntry = {
   at: number
   text: string | null
-  source: 'hotkey' | 'wake' | 'followup'
+  source: 'hotkey' | 'wake' | 'followup' | 'session'
   by: HandledBy
   kind?: string
   value?: string | number
