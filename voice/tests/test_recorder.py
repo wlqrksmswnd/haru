@@ -7,6 +7,7 @@ from haru_voice.recorder import (
     SILENCE_FRAMES,
     START_TIMEOUT_SECONDS,
     HOTKEY_PREROLL_FRAMES,
+    PREROLL_FRAMES,
     WAKE_PREROLL_FRAMES,
     WAKE_MIN_VOICED_FRAMES,
     MicBuffer,
@@ -403,3 +404,60 @@ def test_recorder_record_uses_noise_floor_threshold(monkeypatch):
     monkeypatch.setattr(R, "collect", spy)
     rec.record()
     assert seen == [pytest.approx(0.006)]
+
+
+def _active_recorder():
+    from haru_voice.recorder import Recorder
+
+    class Active:
+        active = True
+
+    rec = Recorder()
+    rec._stream = Active()
+    return rec
+
+
+def test_open_stream_carry_returns_everything_since_last_recording():
+    rec = _active_recorder()
+    for i in range(60):
+        rec._buffer.push(frame(i))
+    assert [f[0] for f in rec.open_stream(carry=True)] == list(range(60))
+
+
+def test_open_stream_without_carry_returns_half_a_second():
+    rec = _active_recorder()
+    for i in range(60):
+        rec._buffer.push(frame(i))
+    got = rec.open_stream(carry=False)
+    assert [f[0] for f in got] == list(range(60 - PREROLL_FRAMES, 60))
+
+
+def test_open_stream_opens_the_mic_when_it_is_closed(monkeypatch):
+    from haru_voice.recorder import Recorder
+
+    rec = Recorder()
+    opened = []
+    monkeypatch.setattr(rec, "_open", lambda: opened.append(1))
+    rec.open_stream(carry=True)
+    assert opened == [1]
+
+
+def test_next_frame_close_stream_and_reopen():
+    rec = _active_recorder()
+    rec.open_stream(carry=False)
+    rec._buffer.push(frame(3))
+    assert rec.next_frame()[0] == 3
+    rec.close_stream()
+    assert rec.next_frame() is None  # 큐를 놓았다
+    opened = []
+    rec._open = lambda: opened.append(1)
+    rec.reopen()
+    assert opened == [1]
+
+
+def test_note_noise_moves_the_floor():
+    rec = _active_recorder()
+    assert rec.threshold() == THRESHOLD  # 모르면 고정 기준
+    for _ in range(300):
+        rec.note_noise(0.005)
+    assert rec.threshold() == pytest.approx(0.015)

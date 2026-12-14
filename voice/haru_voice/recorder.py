@@ -119,6 +119,11 @@ class MicBuffer:
             if self._sink is not None:
                 self._sink(frame)
 
+    def note_noise(self, level: float) -> None:
+        """듣는 동안 말과 말 사이의 조용한 프레임 RMS를 잡음 바닥에 더한다."""
+        with self._lock:
+            self._noise.append(level)
+
     def noise_floor(self) -> Optional[float]:
         """듣지 않는 동안 들어온 최근 프레임 RMS의 20번째 백분위. 모인 것이 적으면 None."""
         with self._lock:
@@ -270,6 +275,33 @@ class Recorder:
 
     def set_wake_sink(self, cb: Optional[Callable[[np.ndarray], None]]) -> None:
         self._buffer.set_wake_sink(cb)
+
+    # --- 계속 듣기(SessionLoop): record() 대신 프레임을 하나씩 받는다 ---
+
+    def open_stream(self, carry: bool) -> list[np.ndarray]:
+        """프레임을 next_frame()으로 받기 시작한다. carry면 쌓인 직전 소리 전부(약 2초), 아니면 0.5초.
+        마이크가 안 열리면 예외."""
+        if self._stream is None or not self._stream.active:
+            self._open()
+        return self._buffer.begin(None if carry else PREROLL_FRAMES)
+
+    def next_frame(self) -> Optional[np.ndarray]:
+        """프레임 하나. FRAME_WAIT_SECONDS 안에 안 오면 None(마이크가 멈춘 것)."""
+        return self._buffer.next(FRAME_WAIT_SECONDS)
+
+    def close_stream(self) -> None:
+        """큐를 놓는다(장치는 그대로). 이후 프레임은 다시 직전 소리와 호출어 쪽으로 간다."""
+        self._buffer.end()
+
+    def reopen(self) -> None:
+        """장치 스트림을 닫고 새로 연다. 받는 큐는 그대로다. 실패하면 예외."""
+        self._open()
+
+    def note_noise(self, level: float) -> None:
+        self._buffer.note_noise(level)
+
+    def threshold(self) -> float:
+        return speech_threshold(self._buffer.noise_floor())
 
     def record(
         self,
