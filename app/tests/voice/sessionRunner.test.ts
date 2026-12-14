@@ -44,8 +44,12 @@ class FakeOrch {
   hasEarly = false
   calls: unknown[][] = []
   onHandle: (text: string) => Promise<void> | void = () => {}
-  onEarly: () => Promise<void> | void = () => {}
-  onQuiet: (text: string) => Promise<'done' | 'miss'> | 'done' | 'miss' = () => 'done'
+  onEarly: () => Promise<void | 'miss'> | void | 'miss' = () => {}
+  /** `show`: runQuiet's onShow, called right before the result shows. */
+  onQuiet: (text: string, show: () => void) => Promise<'done' | 'miss'> | 'done' | 'miss' = (_, show) => {
+    show()
+    return 'done'
+  }
 
   get waitingCard(): object | null {
     return this.card
@@ -58,11 +62,13 @@ class FakeOrch {
     this.earlyResult = null
     return r
   }
-  async runEarly(intent: Intent, source: string, text?: string): Promise<void> {
+  async runEarly(intent: Intent, source: string, text?: string): Promise<'done' | 'miss'> {
     this.calls.push(['runEarly', intent, source, text])
     this.earlyResult = null
     this.hasEarly = true
-    await this.onEarly()
+    if ((await this.onEarly()) !== 'miss') return 'done'
+    this.hasEarly = false
+    return 'miss'
   }
   dropEarly(): boolean {
     this.calls.push(['dropEarly'])
@@ -80,10 +86,15 @@ class FakeOrch {
     this.card = null
     await this.onHandle(text)
   }
-  async runQuiet(intent: Intent, text: string, learned?: LearnedMatch): Promise<'done' | 'miss'> {
+  async runQuiet(
+    intent: Intent,
+    text: string,
+    learned?: LearnedMatch,
+    onShow?: () => void
+  ): Promise<'done' | 'miss'> {
     this.calls.push(['quiet', intent, text, learned])
     if (this.card !== null) return 'miss'
-    return this.onQuiet(text)
+    return this.onQuiet(text, onShow ?? (() => {}))
   }
   async cancelCard(): Promise<boolean> {
     this.calls.push(['cancelCard'])
@@ -279,6 +290,18 @@ describe('the line', () => {
     expect(s.orch.handled).toEqual(['하나', '둘'])
     expect(s.logs()).toContain('session command failed: TypeError')
     expect(s.logs()).toContain('session quiet failed: Error')
+  })
+
+  test('a sink that throws does not stop the line', async () => {
+    const s = setup()
+    s.sinks.push = (...x) => {
+      if (x[0][0] === 'stats') throw new Error('disk full')
+      return Array.prototype.push.apply(s.sinks, x)
+    }
+    await s.say('하루야, 하나')
+    await s.say('하루야, 둘')
+    expect(s.orch.handled).toEqual(['하나', '둘'])
+    expect(s.logs()).toContain('session command not recorded: Error')
   })
 
   test('dismissed while a command runs: the command still finishes', async () => {
@@ -678,9 +701,10 @@ describe('the heard line', () => {
 
   test('a wake-free command shows its sentence only with its result, once', async () => {
     const s = setup()
-    s.orch.onQuiet = () => {
+    s.orch.onQuiet = (_, show) => {
+      s.runner.reacted() // a notice
       expect(s.heard()).toEqual([])
-      s.runner.reacted()
+      show()
       s.runner.reacted()
       return 'done'
     }
@@ -817,24 +841,25 @@ describe('early runs', () => {
     s.read(b, '소리 키워 줘')
     await flush()
     expect(s.orch.named('quiet')).toHaveLength(1)
+    s.orch.onEarly = () => 'miss'
     const c = s.start()
     s.end(c, '하루야 유튜브 켜 줘')
-    s.orch.hasEarly = false
     s.read(c, '유튜브 켜 줘')
     await flush()
     expect(s.orch.named('quiet')).toHaveLength(2)
   })
 
-  test('a wake word only sherpa heard, and the early run misses later: nothing more is done', async () => {
+  test('a wake word only sherpa heard, and the early run misses later: the quiet command runs then', async () => {
     const s = setup()
     const slow = gate()
-    s.orch.onEarly = () => slow.wait
+    s.orch.onEarly = () => slow.wait.then(() => 'miss' as const)
     const a = s.start()
     s.end(a, '하루야 유튜브 켜 줘')
     s.read(a, '유튜브 켜 줘')
+    expect(s.orch.calls.map((c) => c[0])).toEqual(['runEarly'])
     slow.open()
     await flush()
-    expect(s.orch.calls.map((c) => c[0])).toEqual(['runEarly', 'dropEarly'])
+    expect(s.orch.calls.map((c) => c[0])).toEqual(['runEarly', 'dropEarly', 'quiet'])
   })
 
   test('sent back before the sentence was read: dropped too', () => {

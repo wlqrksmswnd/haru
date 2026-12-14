@@ -6,9 +6,9 @@ import type { Orchestrator } from '../orchestrator'
 import { earlyIntent, sameIntent } from './earlyRun'
 import type { Heard } from './heard'
 import type { VoiceSession } from './session'
-import { isStopOrDismiss, routeSession, type SessionRoute } from './sessionRoute'
+import { isCardAnswer, isStopOrDismiss, routeSession, type SessionRoute } from './sessionRoute'
 import { SpeechTimer } from './speechTimer'
-import { pickAnswer } from './twoEars'
+import { pickSessionAnswer } from './twoEars'
 import type { VoiceEvent } from './voiceClient'
 
 /** A card opened by a command said to Haru takes an answer without the wake word this long. */
@@ -20,6 +20,7 @@ export const MAX_WAITING = 3
 
 const BUSY = '앞의 일을 하고 있어요'
 const SAY_AGAIN = '다시 말해 주세요'
+const CARD_CANCELLED = '앞의 확인은 취소했어요'
 const MIC_LOST = '마이크가 끊겨서 듣기를 멈췄어요. 다시 불러 주세요'
 type Hint = Extract<SessionRoute, { kind: 'hint' }>['hint']
 const HINTS: Record<Hint, string> = {
@@ -58,6 +59,8 @@ type Deps = {
 /** One utterance. Work it starts keeps this object: seq numbers start over with each session. */
 type Utterance = {
   startedAt: number
+  /** The card waiting when it began: the only one it can be meant to answer. */
+  cardAtStart: object | null
   /** The window in front when it began. */
   target: number
   /** The latest live text; speechEnd gives the final one. */
@@ -74,7 +77,7 @@ type Extra = Pick<VoiceStat, 'empty' | 'ear' | 'early'>
 type Work = { u: Utterance } & (
   | { kind: 'early'; intent: Intent; text: string }
   | { kind: 'command' | 'answer'; text: string; sentence: string; extra: Extra }
-  | { kind: 'quiet'; route: Extract<SessionRoute, { kind: 'quiet' }>; sentence: string; shown: boolean }
+  | { kind: 'quiet'; route: Extract<SessionRoute, { kind: 'quiet' }>; sentence: string; extra: Extra }
 )
 
 /** An error's message may hold what was said; its class does not. */
@@ -95,8 +98,8 @@ export class SessionRunner {
   private readonly line: Work[] = []
   /** Work under way, last started last. More than one only for an answer, or an early run's own sentence. */
   private readonly running: Work[] = []
-  /** The utterance whose command ran early and has not met its transcript yet. */
-  private early: { u: Utterance; intent: Intent } | null = null
+  /** The utterance whose command ran early and was not settled yet. `ran`: it finished and was no miss. */
+  private early: { u: Utterance; intent: Intent; ran: boolean } | null = null
   /** The last card a command said to Haru opened, and since when it can be answered. */
   private card: { card: object; at: number } | null = null
   /** The utterance whose live text is on the heard line. */
@@ -123,15 +126,13 @@ export class SessionRunner {
     this.card = byVoice && card !== null ? { card, at: this.deps.now() } : null
   }
 
-  /** Something is about to be shown. It counts for the work started last. */
+  /**
+   * Something is about to be shown. It counts for the work started last, but not for a quiet
+   * command: runQuiet tells when its own result shows, and anything else may be a notice.
+   */
   reacted(): void {
     const w = this.running.at(-1)
-    if (!w) return
-    w.u.timer.reacted()
-    if (w.kind === 'quiet' && !w.shown) {
-      w.shown = true
-      this.showFinal(w.sentence)
-    }
+    if (w && w.kind !== 'quiet') w.u.timer.reacted()
   }
 
   /**
@@ -150,6 +151,7 @@ export class SessionRunner {
     if (e.type === 'speechStart') {
       this.open.set(e.seq, {
         startedAt: this.deps.now(),
+        cardAtStart: this.deps.orch.waitingCard,
         target: this.deps.targets.begin(),
         partial: null,
         timer: new SpeechTimer(this.deps.now)
@@ -196,7 +198,7 @@ export class SessionRunner {
     const intent = earlyIntent(partial, 'wake', match)
     if (!intent) return
     log(`session early run: ${intent.kind}`)
-    this.early = { u, intent }
+    this.early = { u, intent, ran: false }
     void this.run({ kind: 'early', u, intent, text: rest.trim() })
   }
 
@@ -210,7 +212,7 @@ export class SessionRunner {
     let text = e.text
     // A stop word stands, whatever sherpa heard: it must never turn into a yes
     if (card === 'answerable' && !isStopOrDismiss(text)) {
-      const pick = pickAnswer(text, u.partial, match)
+      const pick = pickSessionAnswer(text, u.partial, match)
       if (pick && 'conflict' in pick) {
         if (fresh) session.useFresh()
         return this.askAgain(u, extra)
@@ -234,7 +236,13 @@ export class SessionRunner {
       log('session command refused: line full')
       return this.note(BUSY)
     }
-    const early = this.dropEarly(u)
+    if (route.kind === 'quiet') {
+      this.hideLive(u)
+      // what ran early is compared when its turn comes: it may still be at work, and miss
+      if (!this.enqueue({ kind: 'quiet', u, route, sentence, extra })) this.passOver(u, 'line full')
+      return
+    }
+    this.dropEarly(u)
     if (route.kind === 'answer') {
       void this.run({ kind: 'answer', u, text: route.text, sentence, extra })
       return
@@ -245,12 +253,6 @@ export class SessionRunner {
       return this.hint(route.hint)
     }
     this.hideLive(u)
-    if (route.kind === 'quiet') {
-      // Whisper lost the "하루야" sherpa heard: the command has run, so not a second time
-      if (early && sameIntent(early, route.intent)) return this.record(u, { ...extra, early: 'same' })
-      if (!this.enqueue({ kind: 'quiet', u, route, sentence, shown: false })) this.passOver(u, 'line full')
-      return
-    }
     log(`session ${route.kind}`)
     switch (route.kind) {
       case 'cancel':
@@ -296,37 +298,62 @@ export class SessionRunner {
 
   /**
    * Starts the next command when nothing is under way. An early run of that same sentence does not
-   * count: handleTranscript waits for it and compares.
+   * count for handleTranscript, which waits for it and compares; a quiet run waits here.
    */
   private next(): void {
     const w = this.line[0]
-    if (!w || this.running.some((r) => r.u !== w.u)) return
+    if (!w || this.running.some((r) => r.u !== w.u || w.kind === 'quiet')) return
     this.line.shift()
     void this.run(w)
   }
 
-  /** Never rejects: a failure must not stop the line. */
+  /** A failure, of the work or of writing it down, must not stop the line. */
   private async run(w: Work): Promise<void> {
     const { orch, log } = this.deps
     this.running.push(w)
     if (w.u.loggedBefore === undefined) w.u.loggedBefore = orch.lastLogged
     const cardBefore = orch.waitingCard
-    let done = w.kind !== 'quiet'
     try {
-      done = await this.perform(w)
-    } catch (err) {
-      log(`session ${w.kind} failed: ${errorName(err)}`)
-    }
-    this.running.splice(this.running.indexOf(w), 1)
-    if (w.kind === 'quiet') {
-      // a card that came up meanwhile is not ours to answer by voice: this.card stays as it was
-      if (done) this.record(w.u, {})
-      else this.passOver(w.u, 'miss')
-    } else if (w.kind !== 'early') {
-      if (orch.waitingCard !== cardBefore) this.cardOpened(true)
+      if (w.kind === 'command' && this.answersUnseenCard(w.u, w.text)) return this.sayAgain(w.u)
+      let done = w.kind !== 'quiet'
+      try {
+        done = await this.perform(w)
+      } catch (err) {
+        log(`session ${w.kind} failed: ${errorName(err)}`)
+      }
+      if (w.kind === 'early') return
+      if (w.kind === 'quiet') {
+        // a card that came up meanwhile is not ours to answer by voice: this.card stays as it was
+        if (done) this.record(w.u, w.extra)
+        else this.passOver(w.u, 'miss')
+        return
+      }
+      const cardAfter = orch.waitingCard
+      if (cardAfter !== cardBefore) this.cardOpened(true)
+      // Said before the card ahead of it came up: the user may not have seen what went away
+      if (w.kind === 'command' && cardBefore !== null && cardBefore !== cardAfter && cardBefore !== w.u.cardAtStart)
+        this.note(CARD_CANCELLED)
       this.record(w.u, w.extra)
+    } catch (err) {
+      log(`session ${w.kind} not recorded: ${errorName(err)}`)
+    } finally {
+      this.running.splice(this.running.indexOf(w), 1)
+      this.next()
     }
-    this.next()
+  }
+
+  /** "하루야, 응" that waited in line while a card came up: it was said before anyone saw that card. */
+  private answersUnseenCard(u: Utterance, text: string): boolean {
+    const card = this.deps.orch.waitingCard
+    return card !== null && card !== u.cardAtStart && isCardAnswer(text, this.deps.match)
+  }
+
+  /** The card stays as it is: it came up only just now. */
+  private sayAgain(u: Utterance): void {
+    this.dropEarly(u)
+    this.hideLive(u)
+    this.deps.log('session answer: said before its card')
+    this.note(SAY_AGAIN)
   }
 
   /** False when nothing was done (a quiet miss). Calls the orchestrator before the first await. */
@@ -335,14 +362,26 @@ export class SessionRunner {
     switch (w.kind) {
       case 'early':
         targets.use(w.u.target)
-        await orch.runEarly(w.intent, 'wake', w.text)
+        if ((await orch.runEarly(w.intent, 'wake', w.text)) === 'done' && this.early?.u === w.u)
+          this.early.ran = true
         return true
       case 'quiet': {
+        // Whisper lost the "하루야" sherpa heard: what ran early is not run a second time
+        const early = this.early?.u === w.u ? this.early : null
+        this.dropEarly(w.u)
+        if (early?.ran && sameIntent(early.intent, w.route.intent)) {
+          w.extra.early = 'same'
+          return true
+        }
         // A card came up while it waited: it would miss, and must not take that card's window
         if (orch.waitingCard !== null) return false
         log(`session quiet: ${w.route.intent.kind}`)
         targets.use(w.u.target)
-        return (await orch.runQuiet(w.route.intent, w.route.text, w.route.learned)) === 'done'
+        const onShow = (): void => {
+          w.u.timer.reacted()
+          this.showFinal(w.sentence)
+        }
+        return (await orch.runQuiet(w.route.intent, w.route.text, w.route.learned, onShow)) === 'done'
       }
       case 'command':
       case 'answer':
@@ -389,20 +428,13 @@ export class SessionRunner {
     this.deps.log(`session ignored: ${reason}`)
   }
 
-  /**
-   * What ran early on this utterance stands, but no later sentence is compared with it. Gives the
-   * command that ran, or null when none did (or it found nothing).
-   */
-  private dropEarly(u: Utterance): Intent | null {
-    if (this.early?.u !== u) return null
-    const { intent } = this.early
+  /** What ran early on this utterance stands, but no later sentence is compared with it. */
+  private dropEarly(u: Utterance): void {
+    if (this.early?.u !== u) return
     this.early = null
     const { orch, log } = this.deps
-    const ran = orch.dropEarly()
+    if (orch.dropEarly()) log('session early run kept, sentence dropped')
     void orch.lastEarly // reading clears it: the next stats line is not about this one
-    if (!ran) return null
-    log('session early run kept, sentence dropped')
-    return intent
   }
 
   private forgetOpen(): void {

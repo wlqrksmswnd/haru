@@ -46,6 +46,12 @@ export function isStopOrDismiss(text: string): boolean {
   return (STOP.has(key) && key !== '아니') || DISMISS.has(key)
 }
 
+/** "응", "아니", "2번", "아니, 엣지": says something to a card that waits. Without the wake word. */
+export function isCardAnswer(said: string, match: (t: string) => Intent | null): boolean {
+  const intent = match(said)
+  return (intent !== null && riskOf(intent) === 'answer') || matchCorrection(said) !== null
+}
+
 /**
  * What to do with a sentence heard while Haru stays beside the user. It may be a video or
  * someone else talking, so without the wake word only the allow-list of sessionPolicy runs.
@@ -79,7 +85,7 @@ export function routeSession(
     if (key !== '멈춰' && !(key === '아니' && addressed)) return { kind: 'ignore', reason: 'nothing to stop' }
   }
   const intent = ctx.match(said)
-  const answers = (intent !== null && riskOf(intent) === 'answer') || matchCorrection(said) !== null
+  const answers = isCardAnswer(said, ctx.match)
   const filler = FILLER.test(key)
   // Before the filler check: Whisper writes a short "응" as "음"
   if (ctx.card === 'answerable' && answers && (filler || !addressed)) return { kind: 'answer', text: said }
