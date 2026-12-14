@@ -122,6 +122,7 @@ import { heardFor } from './voice/heard'
 import {
   realVoiceProcess,
   VoiceClient,
+  isSessionEvent,
   type TranscriptSource,
   type VoiceEvent,
   type WakeSettings
@@ -1285,6 +1286,8 @@ function start(): void {
       const h = heardFor(ev, { hidden, ignored })
       if (h !== undefined) send('haru:heard', h)
     }
+    // Continuous-listening events are handled by their own runner (not wired yet): never the old road
+    if (isSessionEvent(e)) return
     switch (e.type) {
       case 'ready':
         console.log(`[haru] voice ready (${e.device})`)
@@ -1320,6 +1323,7 @@ function start(): void {
         return
       }
       case 'transcript': {
+        if (e.source === 'session') return // narrowed for the types; isSessionEvent already returned above
         speechTimer.heard()
         const empty = e.empty ? { empty: e.empty } : {}
         const partial = lastPartial

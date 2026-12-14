@@ -362,6 +362,10 @@ body.open-down .logpanel::after {
   font-style: italic;
 }
 
+.heard.note {
+  opacity: 0.85;
+}
+
 body.open-right .heard {
   right: auto;
   left: 4px;

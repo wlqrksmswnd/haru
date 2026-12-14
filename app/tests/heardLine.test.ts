@@ -97,3 +97,40 @@ test('while Haru is working on the sentence it stays; the 8 seconds start when t
   t.now = 68_000
   expect(h.view()).toBeNull()
 })
+
+test('a note has no "들은 말" prefix and goes after 4 seconds', () => {
+  const t = { now: 0 }
+  const h = new HeardLine(() => t.now)
+  h.heard({ text: '곁에서 듣는 중', final: true, note: true })
+  expect(h.view()).toEqual({ text: '곁에서 듣는 중', mode: 'note' })
+  expect(h.nextCheckMs()).toBe(4_000)
+  t.now = 3_999
+  expect(h.view()?.mode).toBe('note')
+  t.now = 4_000
+  expect(h.view()).toBeNull()
+  expect(h.nextCheckMs()).toBeNull()
+})
+
+test('a note does not replace the sentence of the result on screen', () => {
+  const t = { now: 0 }
+  const h = new HeardLine(() => t.now)
+  h.heard({ text: '크롬 켜줘', final: true })
+  h.presented()
+  h.heard({ text: '마이크가 끊겼어', final: true, note: true })
+  expect(h.view()).toEqual({ text: '크롬 켜줘', mode: 'final' })
+  t.now = 60_000
+  expect(h.view()).toEqual({ text: '크롬 켜줘', mode: 'final' })
+  h.closed() // the result closes: the sentence goes, and the long-gone note does not come back
+  expect(h.view()).toBeNull()
+})
+
+test('a note does not take over from live text, nor clear it, and a live text after it does not clear the note early', () => {
+  const t = { now: 0 }
+  const h = new HeardLine(() => t.now)
+  h.heard({ text: '하루', final: false })
+  h.heard({ text: '안내', final: true, note: true })
+  expect(h.view()).toEqual({ text: '하루', mode: 'live' })
+  h.heard(null)
+  h.heard({ text: '안내 둘', final: true, note: true })
+  expect(h.view()).toEqual({ text: '안내 둘', mode: 'note' })
+})

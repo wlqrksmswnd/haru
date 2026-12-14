@@ -35,6 +35,7 @@ function renderHeard(): void {
   const v = heardLine.view()
   heardEl.hidden = v === null
   heardEl.classList.toggle('live', v?.mode === 'live')
+  heardEl.classList.toggle('note', v?.mode === 'note')
   placeHeard()
   heardEl.textContent = ''
   if (v) {

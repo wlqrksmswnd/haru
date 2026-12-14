@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest'
-import { VoiceClient, type ProcLike, type VoiceEvent } from '../../src/main/voice/voiceClient'
+import { VoiceClient, isSessionEvent, type ProcLike, type VoiceEvent } from '../../src/main/voice/voiceClient'
 
 class FakeProc implements ProcLike {
   written: string[] = []
@@ -467,4 +467,179 @@ test('a speechEnd of a follow-up taken over by the hotkey counts as hotkey', () 
   expect(client.listen()).toBe(true)
   procs[0].emit('{"type":"speechEnd","partial":"서버 켜줘","source":"followup"}')
   expect(events.at(-1)).toEqual({ type: 'speechEnd', partial: '서버 켜줘', source: 'hotkey' })
+})
+
+// --- 계속 듣기 (세션) ---
+
+const READY = '{"type":"ready","device":"cuda"}'
+const sessionLines = (p: FakeProc): string[] => p.written.filter((l) => l.includes('"session"'))
+
+test('session events carry seq and do not make the client busy', () => {
+  const { procs, events, client } = readyClient()
+  const p = procs[0]
+  p.emit('{"type":"speechStart","source":"session","seq":1}')
+  p.emit('{"type":"partial","text":"크롬","source":"session","seq":1}')
+  p.emit('{"type":"speechEnd","partial":"크롬 켜줘","source":"session","seq":1}')
+  p.emit('{"type":"transcript","text":"크롬 켜줘","source":"session","seq":1}')
+  p.emit('{"type":"transcript","text":"","source":"session","seq":2,"empty":"dropped"}')
+  expect(events.slice(1)).toEqual([
+    { type: 'speechStart', seq: 1 },
+    { type: 'partial', text: '크롬', seq: 1 },
+    { type: 'speechEnd', partial: '크롬 켜줘', source: 'session', seq: 1 },
+    { type: 'transcript', text: '크롬 켜줘', source: 'session', seq: 1 },
+    { type: 'transcript', text: '', source: 'session', seq: 2, empty: 'dropped' }
+  ])
+  expect(client.dictate()).toBe(true)
+})
+
+test('a session transcript does not end a recording under way, nor take a follow-up over', () => {
+  const { procs, events, client } = readyClient()
+  const p = procs[0]
+  expect(client.followUp()).toBe(true)
+  expect(client.listen()).toBe(true) // takes the follow-up over
+  p.emit('{"type":"transcript","text":"영상","source":"session","seq":1}')
+  expect(client.listen()).toBe(false) // the taken-over recording is still under way
+  expect(p.written).toHaveLength(1)
+  expect(events.at(-1)).toEqual({ type: 'transcript', text: '영상', source: 'session', seq: 1 })
+  p.emit('{"type":"transcript","text":"서버 켜줘","source":"followup"}')
+  expect(events.at(-1)).toEqual({ type: 'transcript', text: '서버 켜줘', source: 'hotkey' })
+})
+
+test('setSession sends the command once ready', () => {
+  const { procs, client } = setup()
+  client.setSession(true, true)
+  expect(procs[0].written).toEqual([])
+  procs[0].emit(READY)
+  expect(sessionLines(procs[0])).toEqual(['{"cmd":"session","on":true,"carry":true}\n'])
+  client.setSession(false)
+  expect(sessionLines(procs[0]).map((l) => JSON.parse(l)).at(-1)).toEqual({ cmd: 'session', on: false })
+})
+
+test('setSession on a ready client sends at once', () => {
+  const { procs, client } = readyClient()
+  client.setSession(true)
+  expect(sessionLines(procs[0]).map((l) => JSON.parse(l))).toEqual([{ cmd: 'session', on: true, carry: false }])
+})
+
+test('the same wish is not sent twice', () => {
+  const { procs, client } = readyClient()
+  client.setSession(true)
+  client.setSession(true, true)
+  expect(sessionLines(procs[0])).toHaveLength(1)
+  client.setSession(false)
+  client.setSession(false)
+  expect(sessionLines(procs[0])).toHaveLength(2)
+  const fresh = readyClient()
+  fresh.client.setSession(false) // a fresh process is already off
+  expect(sessionLines(fresh.procs[0])).toEqual([])
+})
+
+test('a restarted process gets the session again, without carry', () => {
+  const { procs, client } = setup()
+  client.setSession(true, true)
+  procs[0].emit(READY)
+  procs[0].exit(1)
+  procs[1].emit(READY)
+  expect(sessionLines(procs[1]).map((l) => JSON.parse(l))).toEqual([{ cmd: 'session', on: true, carry: false }])
+})
+
+test('retry keeps the session; pause and gaveUp forget it', () => {
+  const { procs, client, clock } = setup()
+  client.setSession(true)
+  procs[0].emit(READY)
+  client.retry()
+  procs[1].emit(READY)
+  expect(sessionLines(procs[1]).map((l) => JSON.parse(l))).toEqual([{ cmd: 'session', on: true, carry: false }])
+  client.pause()
+  client.resume()
+  procs[2].emit(READY)
+  expect(sessionLines(procs[2])).toEqual([])
+  client.setSession(true)
+  clock.t += 1000
+  procs[2].exit(1)
+  procs[3].exit(1) // gave up
+  expect(client.hasGivenUp).toBe(true)
+  client.retry()
+  procs[4].emit(READY)
+  expect(sessionLines(procs[4])).toEqual([])
+})
+
+test('dispose sends no session command', () => {
+  const { procs, client } = setup()
+  procs[0].emit(READY)
+  client.setSession(true)
+  client.dispose()
+  expect(sessionLines(procs[0])).toHaveLength(1) // only the one sent before
+  client.setSession(false)
+  expect(sessionLines(procs[0])).toHaveLength(1)
+  expect(procs[0].written.at(-1)).toBe('{"cmd":"shutdown"}\n')
+})
+
+test('sessionStatus off with a reason clears the wish so that setSession(true) sends again', () => {
+  for (const reason of ['mic', 'error', 'unavailable']) {
+    const { procs, events, client } = readyClient()
+    client.setSession(true)
+    procs[0].emit(`{"type":"sessionStatus","on":false,"reason":"${reason}"}`)
+    expect(events.at(-1)).toEqual({ type: 'sessionStatus', on: false, reason })
+    client.setSession(true)
+    expect(sessionLines(procs[0])).toHaveLength(2)
+  }
+})
+
+test('a reason-less off is the reply to our own off and keeps a later wish to be on', () => {
+  const { procs, events, client } = readyClient()
+  client.setSession(true)
+  procs[0].emit('{"type":"sessionStatus","on":true}')
+  client.setSession(false)
+  client.setSession(true)
+  procs[0].emit('{"type":"sessionStatus","on":false}') // reply to the off, arriving late
+  expect(events.at(-1)).toEqual({ type: 'sessionStatus', on: false })
+  expect(sessionLines(procs[0])).toHaveLength(3)
+  client.setSession(true) // still on: nothing more to send
+  expect(sessionLines(procs[0])).toHaveLength(3)
+  // and a restart still brings the session back
+  procs[0].exit(1)
+  procs[1].emit(READY)
+  expect(sessionLines(procs[1])).toHaveLength(1)
+})
+
+test('speechStart before sessionStatus on is passed on as it is', () => {
+  const { procs, events } = readyClient()
+  procs[0].emit('{"type":"speechStart","source":"session","seq":1}')
+  procs[0].emit('{"type":"sessionStatus","on":true}')
+  expect(events.slice(1)).toEqual([
+    { type: 'speechStart', seq: 1 },
+    { type: 'sessionStatus', on: true }
+  ])
+})
+
+test('a session event without a valid seq is dropped; other sources ignore seq', () => {
+  const { procs, events } = setup()
+  const p = procs[0]
+  for (const seq of ['', ',"seq":0', ',"seq":-1', ',"seq":1.5', ',"seq":"1"', ',"seq":null']) {
+    p.emit(`{"type":"speechStart","source":"session"${seq}}`)
+    p.emit(`{"type":"partial","text":"a","source":"session"${seq}}`)
+    p.emit(`{"type":"speechEnd","partial":"a","source":"session"${seq}}`)
+    p.emit(`{"type":"transcript","text":"a","source":"session"${seq}}`)
+  }
+  p.emit('{"type":"speechStart","seq":1}') // speechStart is only for the session
+  p.emit('{"type":"sessionStatus","on":"yes"}')
+  expect(events).toEqual([])
+  p.emit('{"type":"transcript","text":"b","source":"wake","seq":7}')
+  p.emit('{"type":"partial","text":"c","seq":7}')
+  expect(events).toEqual([
+    { type: 'transcript', text: 'b', source: 'wake' },
+    { type: 'partial', text: 'c' }
+  ])
+})
+
+test('isSessionEvent tells session partials and transcripts from the old ones', () => {
+  expect(isSessionEvent({ type: 'speechStart', seq: 1 })).toBe(true)
+  expect(isSessionEvent({ type: 'sessionStatus', on: true })).toBe(true)
+  expect(isSessionEvent({ type: 'partial', text: 'a', seq: 1 })).toBe(true)
+  expect(isSessionEvent({ type: 'transcript', text: 'a', source: 'session', seq: 2 })).toBe(true)
+  expect(isSessionEvent({ type: 'speechEnd', partial: 'a', source: 'session', seq: 2 })).toBe(true)
+  expect(isSessionEvent({ type: 'partial', text: 'a' })).toBe(false)
+  expect(isSessionEvent({ type: 'transcript', text: 'a', source: 'wake' })).toBe(false)
+  expect(isSessionEvent({ type: 'listening' })).toBe(false)
 })
