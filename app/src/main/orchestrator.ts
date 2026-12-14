@@ -325,6 +325,8 @@ const FORGOT = '그 말은 잊을게요'
 /** Whisper's sentence looks at a command run early on the live text only this long after it. */
 const EARLY_TTL_MS = 10_000
 type EarlyResult = 'same' | 'diff' | 'ignored'
+/** `missed` is set before `done` when it found nothing: then it counts as never run. */
+type EarlyRun = { intent: Intent; text: string; at: number; done: Promise<void>; missed: boolean }
 /** Only a bare "아니" forgets: "됐어", "그만" and the like are no correction. */
 const BARE_NO = /^(아니|아니요|아니야|아니에요|아냐|아뇨)$/
 const FORGET_BUTTON = { id: 'forget', label: '잘못 알아들었어' } as const
@@ -538,7 +540,7 @@ export class Orchestrator {
   /** Who handled the last sentence written to the history, and when (voice stats). */
   private logged: { by: HandledBy; at: number } | null = null
   /** A command run early on sherpa's live text, waiting for Whisper's sentence (stage 3.6 ①). */
-  private early: { intent: Intent; text: string; at: number; done: Promise<void> } | null = null
+  private early: EarlyRun | null = null
   private earlyResult: EarlyResult | null = null
 
   constructor(private readonly deps: Deps) {}
@@ -560,13 +562,14 @@ export class Orchestrator {
     this.earlyResult = null
     let finish = (): void => {}
     const done = new Promise<void>((resolve) => (finish = resolve))
-    const early = { intent, text, at: this.now(), done }
+    const early: EarlyRun = { intent, text, at: this.now(), done, missed: false }
     this.early = early
     const u: Utterance = { text, source, recorded: false }
     try {
       await this.guarded(async () => {
         const o = await this.run(intent as ExecIntent)
         if (isMiss(o)) {
+          early.missed = true
           if (this.early === early) this.early = null
           return
         }
@@ -655,7 +658,7 @@ export class Orchestrator {
   }
 
   /** The early run Whisper's sentence may look at (once, within EARLY_TTL_MS), or null. */
-  private takeEarly(): { intent: Intent; text: string; done: Promise<void> } | null {
+  private takeEarly(): EarlyRun | null {
     const e = this.early
     this.early = null
     if (!e || this.now() - e.at > EARLY_TTL_MS) return null
@@ -788,6 +791,7 @@ export class Orchestrator {
     const early = this.takeEarly()
     if (early) {
       await early.done // its result shows first
+      if (early.missed) return this.handleHeard(text, opts)
       if (text.trim() === '') {
         this.earlyResult = 'ignored' // Whisper heard nothing: what ran early stands, nothing more shows
         return

@@ -4162,6 +4162,25 @@ describe('early run on the live text (stage 3.6 ①)', () => {
     expect(orch.lastEarly).toBeNull()
   })
 
+  test('a miss while Whisper was still reading: its sentence is handled as usual too', async () => {
+    for (const said of ['크롬 켜줘', '엣지 켜줘']) {
+      const now = { t: 1000 }
+      const { orch, deps, presented } = earlySetup(now)
+      let miss = (): void => {}
+      vi.mocked(deps.launchApp).mockReturnValueOnce(
+        new Promise((resolve) => (miss = () => resolve({ present: bubble('못 찾았어요'), miss: true })))
+      )
+      const early = orch.runEarly(chrome, 'wake', '크롬 켜줘')
+      const done = orch.handleTranscript(said, { ai: true, source: 'wake' })
+      miss()
+      await Promise.all([early, done])
+      expect(deps.launchApp).toHaveBeenCalledTimes(2)
+      // only its own result: nothing ran early, so there is nothing to explain
+      expect(presented).toEqual([bubble(said.startsWith('크롬') ? '크롬 켰어요' : '엣지 켰어요')])
+      expect(orch.lastEarly).toBeNull()
+    }
+  })
+
   test('an unsafe kind is never run early, whoever asks', async () => {
     const { orch, deps } = earlySetup({ t: 0 })
     await orch.runEarly({ kind: 'killPort', port: 3000 }, 'hotkey', '3000 죽여')

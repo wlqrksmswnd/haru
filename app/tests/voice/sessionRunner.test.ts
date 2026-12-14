@@ -825,6 +825,18 @@ describe('early runs', () => {
     expect(s.orch.named('quiet')).toHaveLength(2)
   })
 
+  test('a wake word only sherpa heard, and the early run misses later: nothing more is done', async () => {
+    const s = setup()
+    const slow = gate()
+    s.orch.onEarly = () => slow.wait
+    const a = s.start()
+    s.end(a, '하루야 유튜브 켜 줘')
+    s.read(a, '유튜브 켜 줘')
+    slow.open()
+    await flush()
+    expect(s.orch.calls.map((c) => c[0])).toEqual(['runEarly', 'dropEarly'])
+  })
+
   test('sent back before the sentence was read: dropped too', () => {
     const s = setup()
     s.end(s.start(), '하루야 크롬 켜 줘')
