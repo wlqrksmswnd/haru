@@ -81,10 +81,19 @@
 | 후보 | 비용 | 밖으로 나가는 것 | 알아 둘 것 |
 |---|---|---|---|
 | **Supertonic 3 (기본 후보)** | 무료 | 없음 | 약 99M 파라미터, CPU에서 돎, 한국어 지원. 저장소가 2026-09-09에 보관 처리되어 고침이 없다. 모델은 OpenRAIL-M |
-| ElevenLabs v4 Turbo | 1,000자 $0.04 | 읽을 답 글 | 회사 발표 지연 약 0.1초(통신 제외). 150자 답 하루 30번이면 한 달 약 $5.4 |
+| ElevenLabs v4 Turbo | 1,000자 $0.04 | 읽을 답 글 | 회사 발표 지연 약 0.1초(통신 제외). 150자 답 하루 30번이면 한 달 약 $5.4. `[laughs]` 같은 감정 태그 지원(한국어 품질은 문서에 없음). **사용자가 마음에 들어 한 목소리: "Yunhae - Natural & Clear Female"** (2026-12-14) |
+| 타입캐스트 (SSFM 3.1) | 10만 자 약 $7~9(회사 글) | 읽을 답 글과 앞뒤 문장 | 회사 발표 첫 소리 약 0.2초. 앞뒤 문맥으로 감정을 정하는 스마트 이모션. 사용자가 마음에 드는 목소리를 찾았으나 감정 조절이 어렵다고 함(이름은 아직 모름) |
 | Microsoft 한국어 음성 | 확인 안 함 | 읽을 답 글 | 한국어 목소리가 10가지가 넘음 |
 
 **기본 후보는 Supertonic이고, 사용자가 들어 보고 정한다.** TTS를 미뤘던 이유가 품질이므로 **듣기 시험이 관문**이다. 모두 마음에 안 들면 목소리만 빼고 나머지는 그대로 낸다. 클라우드 목소리는 메일·일정이 담긴 답이 새 회사로 나가므로 사용자가 직접 고를 때만 쓴다.
+
+**감정이 묻어나는 목소리를 원한다** (2026-12-14 사용자 의견, 예: https://www.youtube.com/shorts/Es6gpn-ENn8, 이 채널은 타입캐스트와 일레븐랩스를 쓴다고 밝힘). 그래서 듣기 시험에 웃음, 머뭇거림, 담백한 짧은 답이 든 문장을 넣고 감정도 같이 본다.
+
+**Yunhae를 쓸 때 알아 둘 것** (2026-12-14 확인):
+- 음성 라이브러리 목소리라 **무료 요금제에서는 API로 쓸 수 없다.** 가장 싼 유료는 Starter 월 $6. 웹에서 들어 보는 것은 API 시험이 아니다.
+- 주인이 공유를 멈추면 사라질 수 있다. 유예 기간(notice period)이 있는지 목소리 정보에서 확인하고, 엔진과 목소리를 바꿔 끼울 수 있게 둔다.
+- 음성 ID는 `KskNcZKER6u1MvrjKobp`로 보인다(제3자 사이트 json2video 기준. 쓰기 전에 ElevenLabs에서 확인).
+- v4 Turbo는 Text to Dialogue WebSocket으로 쓴다. 약 40자·8단어가 모여야 소리를 내기 시작하므로 "네, 크롬 켰어요" 같은 짧은 답은 `flush: true`로 바로 내보낸다.
 
 ## 6. 설계
 
@@ -287,6 +296,9 @@
 
 - Supertonic: https://github.com/supertone-inc/supertonic
 - ElevenLabs 가격: https://elevenlabs.io/pricing/api
+- ElevenLabs 라이브러리 조건: https://elevenlabs.io/docs/eleven-creative/voices/voice-library
+- ElevenLabs 실시간 API: https://elevenlabs.io/docs/eleven-api/guides/how-to/websockets/realtime-tdd
+- 타입캐스트 API: https://typecast.ai/docs
 - Microsoft 음성 목록: https://learn.microsoft.com/en-us/azure/ai-services/speech-service/language-support?tabs=tts
 - 에코 제거 값: https://developer.mozilla.org/en-US/docs/Web/API/MediaTrackConstraints/echoCancellation
 - Windows 에코 제거: https://learn.microsoft.com/en-us/windows/win32/api/audioclient/nn-audioclient-iacousticechocancellationcontrol
