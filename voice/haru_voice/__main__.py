@@ -12,6 +12,7 @@ from .clips import ClipSaver
 from .partial import PartialReader
 from .recorder import FRAME_SAMPLES, FRAME_MS, Recorder
 from .server import WakeLoop, run_server
+from .session import SessionLoop
 from .transcriber import load_transcriber
 from .wake import DEFAULT_MODEL_DIR, WakeGate, load_detector
 
@@ -68,6 +69,11 @@ def partial_factory_for(wake, env) -> Optional[Callable[[], PartialReader]]:
     return lambda: PartialReader(rec)
 
 
+def session_factory_for(recorder, partial_factory):
+    """계속 듣기 세션을 만드는 함수: run_server가 줄 내보내기·말 넘기기 콜백을 넣어 부른다."""
+    return lambda emit, on_audio: SessionLoop(recorder, emit, on_audio, partial_factory=partial_factory)
+
+
 def wav_frames(path: str) -> list[np.ndarray]:
     """16kHz 모노 16비트 wav를 30ms float32 프레임으로(마지막 조각은 0으로 채움)."""
     with wave.open(path, "rb") as w:
@@ -108,6 +114,13 @@ class FeedRecorder(Recorder):
     def record(self, *a, **kw):
         self._play.set()
         return super().record(*a, **kw)
+
+    def open_owned(self, carry, guard=None):
+        # 계속 듣기: 마이크 큐를 쥘 때마다(세션을 켤 때, 받아쓰기 녹음 뒤 되찾을 때) 파일을 한 번 흘린다
+        got = super().open_owned(carry, guard)
+        if got is not None:
+            self._play.set()
+        return got
 
     def _run(self) -> None:
         silence = np.zeros(FRAME_SAMPLES, dtype="float32")
@@ -155,6 +168,7 @@ def main() -> None:
     if clips_dir:
         clips = ClipSaver(clips_dir)
         print(f"[haru_voice] saving recordings to {clips_dir}", file=sys.stderr, flush=True)
+    partial_factory = partial_factory_for(wake, os.environ)
     try:
         run_server(
             sys.stdin,
@@ -164,7 +178,8 @@ def main() -> None:
             wake=wake,
             wake_unavailable_reason=wake_reason,
             clips=clips,
-            partial_factory=partial_factory_for(wake, os.environ),
+            partial_factory=partial_factory,
+            session_factory=session_factory_for(recorder, partial_factory),
         )
     finally:
         recorder.set_wake_sink(None)

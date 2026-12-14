@@ -85,3 +85,25 @@ def test_wav_frames_cuts_a_16k_mono_file_into_30ms_frames(tmp_path):
     assert [len(f) for f in frames] == [480, 480, 480, 480]  # 마지막 조각은 0으로 채움
     assert frames[0].dtype == np.float32
     assert frames[0][1] == np.float32(1 / 32768)
+
+
+def test_session_factory_builds_a_session_loop_with_the_given_callbacks():
+    from haru_voice.__main__ import session_factory_for
+    from haru_voice.session import SessionLoop
+
+    loop = session_factory_for(object(), None)(lambda e: None, lambda s, a: None)
+    assert isinstance(loop, SessionLoop)
+
+
+def test_feed_recorder_plays_the_file_when_the_session_takes_the_mic_queue(monkeypatch, tmp_path):
+    from haru_voice.__main__ import FeedRecorder
+
+    monkeypatch.setattr(FeedRecorder, "_open", lambda self: setattr(self, "_stream", FeedRecorder._Live()))
+    rec = FeedRecorder(str(tmp_path / "x.wav"))
+    assert not rec._play.is_set()
+    got = rec.open_stream(carry=False)
+    assert got == [] and rec._play.is_set()  # 마이크 큐를 쥐면 파일을 한 번 흘린다
+    rec.close_stream()
+    rec._play.clear()
+    assert rec.open_stream(carry=False, guard=lambda: False) is None
+    assert not rec._play.is_set()  # 큐를 못 쥐었으면 흘리지 않는다

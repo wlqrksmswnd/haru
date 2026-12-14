@@ -176,6 +176,7 @@ class SessionLoop:
             if run.done or not run.paused or run.stop:
                 return
             run.opened.clear()
+            run.released.clear()  # 앞 pause의 "놓았다"가 남아 다음 pause를 속이지 않게
             run.paused = False
             run.cv.notify_all()
         run.opened.wait(self._ack_wait)

@@ -696,3 +696,26 @@ def test_waiting_for_a_stuck_previous_thread_gives_up_with_mic_status():
     finally:
         slow.gate.set()
         loop.stop()
+
+
+def test_pause_after_resume_is_false_while_the_thread_is_stuck_reopening():
+    gate = threading.Event()
+
+    class StuckAfterFirstOpen(FakeRec):
+        def open_owned(self, carry, guard=None):
+            if self.opens:  # 두 번째 열기부터 gate가 열릴 때까지 걸린다
+                gate.wait(10)
+            return super().open_owned(carry, guard)
+
+    rec = StuckAfterFirstOpen()
+    loop = SessionLoop(rec, lambda e: None, lambda s, a: None, vad_factory=FakeVad, retry_wait=0.0,
+                       ack_wait=0.5, join_wait=0.05)
+    try:
+        loop.start(carry=False)
+        assert loop.pause() is True  # released가 선다
+        loop.resume()  # 스레드가 다시 열다가 막힌다
+        assert loop.stop() is False
+        assert loop.pause() is False  # 앞의 pause가 남긴 released를 믿으면 안 된다
+    finally:
+        gate.set()
+        loop.stop()

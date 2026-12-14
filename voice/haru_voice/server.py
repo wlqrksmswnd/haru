@@ -3,7 +3,10 @@
 스레드 구조:
 - stdin 읽기 스레드: 줄을 읽어 일(job)을 큐에 넣는다. listen은 읽는 순간 녹음 중이면 버린다.
 - WakeLoop 스레드: 마이크 프레임을 감지기에 넣고, 발동하면 같은 큐에 일을 넣는다.
-- 메인 스레드(run_server): 큐에서 하나씩 꺼내 처리한다(녹음·인식·wake 명령).
+- 메인 스레드(run_server): 큐에서 하나씩 꺼내 처리한다(녹음·인식·wake·session 명령).
+- SessionLoop 스레드(계속 듣기): 말 단위로 자른 소리를 UtteranceQueue에 넣고 일을 하나 넣는다.
+  받아쓰기는 메인 스레드만 한다(모델 하나). 이 스레드의 콜백은 줄을 쓰거나 일을 넣기만 한다
+  (SessionLoop의 start/stop/pause/resume을 부르면 그쪽 락과 맞물려 멈춘다).
 stdout 쓰기는 하나의 락을 거친다. 녹음 중 표시(busy)도 같은 락으로 바꿔서, transcript를
 받자마자 Electron이 보낸 listen이 "아직 녹음 중"으로 잘못 버려지지 않게 한다.
 """
@@ -20,6 +23,7 @@ import numpy as np
 
 from .partial import PartialPump, PartialReader
 from .recorder import HOTKEY_PREROLL_FRAMES, WAKE_PREROLL_FRAMES
+from .session import SessionLoop, UtteranceQueue
 from .transcriber import clean_hints
 from .wake import SAMPLE_RATE, Rechunker, WakeDetector, WakeGate, save_clip
 
@@ -42,7 +46,7 @@ class Recorder(Protocol):
 class Transcriber(Protocol):
     device: str
 
-    def transcribe(self, audio: np.ndarray) -> str: ...
+    def transcribe(self, audio: np.ndarray) -> str: ...  # 세션 말에는 log_text=False도 넘긴다
 
     def set_hints(self, words: list[str]) -> None: ...
 
@@ -252,7 +256,12 @@ class _Output:
             return True
 
 
-def _read_stdin(stdin: TextIO, jobs: "queue.Queue[tuple]", out: _Output) -> None:
+def _read_stdin(
+    stdin: TextIO,
+    jobs: "queue.Queue[tuple]",
+    out: _Output,
+    on_session_off: Optional[Callable[[], None]] = None,
+) -> None:
     try:
         while True:
             line = stdin.readline()
@@ -278,6 +287,14 @@ def _read_stdin(stdin: TextIO, jobs: "queue.Queue[tuple]", out: _Output) -> None
                 jobs.put(("wake_cmd", msg))
             elif cmd == "hints":
                 jobs.put(("hints", msg.get("words")))  # 녹음 중이면 다음 녹음부터
+            elif cmd == "session":
+                on = msg.get("on")
+                if not isinstance(on, bool):
+                    jobs.put(("emit", {"type": "error", "message": "session needs a boolean on"}))
+                    continue
+                if not on and on_session_off is not None:
+                    on_session_off()  # 끄라는 명령을 읽는 순간 대기 중인 말을 버린다(앞 일을 기다리지 않는다)
+                jobs.put(("session", (on, msg.get("carry") is True)))
             else:
                 jobs.put(("emit", {"type": "error", "message": f"unknown cmd: {cmd}"}))
     except Exception as e:
@@ -298,10 +315,37 @@ def run_server(
     wake_unavailable_reason: Optional[str] = None,
     clips: Optional["ClipSink"] = None,
     partial_factory: Optional[Callable[[], PartialReader]] = None,
+    session_factory: Optional[Callable[[Callable[[dict], None], Callable[[int, np.ndarray], None]], SessionLoop]] = None,
 ) -> None:
-    """partial_factory(호출어 모델이 있을 때): 녹음하는 동안 실시간 글을 partial 줄로 보낸다."""
+    """partial_factory(호출어 모델이 있을 때): 녹음하는 동안 실시간 글을 partial 줄로 보낸다.
+
+    session_factory(emit, on_audio): 계속 듣기 세션을 만든다. 없으면 session 명령에 unavailable로 답한다."""
     out = _Output(stdout)
     jobs: queue.Queue[tuple] = queue.Queue()
+    utterances = UtteranceQueue()
+    closing = threading.Event()  # session off를 읽은 뒤 ~ 다음 on까지: 대기 중인 말을 더는 받아쓰지 않는다
+    status_lock = threading.Lock()  # 세션이 스스로 끝났다는 줄과 내가 보내는 on:true가 순서대로 나가게
+    session: Optional[SessionLoop] = None
+
+    def session_emit(obj: dict) -> None:  # 세션 스레드(SessionLoop의 락 안): 줄을 쓰거나 일을 넣기만 한다
+        if obj.get("type") == "sessionStatus":
+            with status_lock:
+                out.emit({k: v for k, v in obj.items() if k != "source"})
+            jobs.put(("session_ended", None))  # 호출어를 다시 깨우는 일은 메인 스레드가
+            return
+        out.emit(obj)
+
+    def session_audio(seq: int, audio: np.ndarray) -> None:  # 세션 스레드(SessionLoop의 락 안)
+        dropped = utterances.put(seq, audio)
+        if dropped is not None:  # 대기가 꽉 찼다: 가장 오래된 말은 받아쓰지 않고 닫는다
+            out.emit({"type": "transcript", "text": "", "source": "session", "seq": dropped, "empty": "dropped"})
+        jobs.put(("utterance", None))
+
+    if session_factory is not None:
+        try:
+            session = session_factory(session_emit, session_audio)
+        except Exception as e:
+            _log(f"session unavailable: {type(e).__name__}")
 
     def wake_status() -> dict:
         if wake is None:
@@ -319,7 +363,12 @@ def run_server(
         # 호출어 녹음은 recorder가 직전 소리를 다듬고 짧은 소리로는 말 시작으로 보지 않는다
         if wake is not None:
             wake.pause()
+        # 세션 중의 녹음은 어떤 종류든 세션을 멈췄다 잇는다: MicBuffer.begin()이 큐를 바꿔 세션 스레드의 프레임을 가져간다
+        paused_session = session is not None and session.active
         try:
+            if paused_session and not session.pause():
+                out.emit({"type": "error", "message": "마이크 입력이 멈췄어요"}, end_recording=True)
+                return
             out.emit({"type": "listening"})
             # 실시간 글은 녹음하는 동안만: 받아쓰기 전에 펌프를 멈춰 transcript 뒤에 partial이 없게 한다.
             # 녹음이 끝나면 펌프의 마지막 글을 speechEnd로 먼저 보낸다(받아쓰기·빈 녹음 제외).
@@ -361,8 +410,55 @@ def run_server(
                 )
             out.emit(line, end_recording=True)
         finally:
+            if paused_session:
+                session.resume()
+            # 세션이 켜져 있으면 호출어는 계속 쉰다. 쉬는 동안 세션이 스스로 끝났으면(active가 내려갔으면) 깨운다
+            if wake is not None and not (session is not None and session.active):
+                wake.resume()
+
+    def transcribe_utterance() -> None:
+        item = utterances.pop()
+        if item is None or closing.is_set() or session is None or not session.active:
+            return  # 끈 뒤의 말은 받아쓰지 않는다
+        seq, audio = item
+        line = {"type": "transcript", "text": "", "source": "session", "seq": seq}
+        try:
+            text = transcriber.transcribe(audio, log_text=False)  # 넘긴 말은 로그에 글로 남기지 않는다
+        except Exception as e:  # 말 하나가 실패해도 seq는 닫고 서버는 계속 산다. 종류만 남긴다
+            _log(f"session transcribe failed: {type(e).__name__}")
+            line["empty"] = "whisper_empty"
+            out.emit(line)
+            return
+        if not session.active:
+            return  # 받아쓰는 동안 스스로 끝났다(마이크를 잃었다 등). 끄라는 명령은 이미 받아쓰던 말까지는 보낸다
+        line["text"] = text
+        if not text:
+            line["empty"] = getattr(transcriber, "last_empty", None) or "whisper_empty"
+        out.emit(line)
+
+    def apply_session(on: bool, carry: bool) -> None:
+        if session is None:
+            out.emit({"type": "sessionStatus", "on": False, "reason": "unavailable"})
+            return
+        if not on:
+            session.stop()  # False(마이크를 제때 못 놓음)여도 앱에는 꺼졌다고 답한다
+            utterances.clear()
             if wake is not None:
                 wake.resume()
+            out.emit({"type": "sessionStatus", "on": False})
+            return
+        if session.active:
+            out.emit({"type": "sessionStatus", "on": True})
+            return
+        closing.clear()
+        utterances.clear()
+        if wake is not None:
+            wake.pause()
+        session.start(carry)
+        with status_lock:
+            # start 안에서 바로 끝났으면(이유가 이미 나갔다) 켜졌다고 하지 않는다: 앱이 마지막으로 듣는 말은 사실이어야 한다
+            if session.active:
+                out.emit({"type": "sessionStatus", "on": True})
 
     def apply_wake_cmd(msg: dict) -> None:
         if wake is not None:
@@ -378,7 +474,13 @@ def run_server(
     out.emit(wake_status())
     if wake is not None:
         wake.set_on_wake(on_wake)
-    threading.Thread(target=_read_stdin, args=(stdin, jobs, out), name="haru-stdin", daemon=True).start()
+    def on_session_off() -> None:  # 읽기 스레드
+        closing.set()
+        utterances.clear()
+
+    threading.Thread(
+        target=_read_stdin, args=(stdin, jobs, out, on_session_off), name="haru-stdin", daemon=True
+    ).start()
     try:
         while True:
             kind, arg = jobs.get()
@@ -395,9 +497,20 @@ def run_server(
                 apply_wake_cmd(arg)
             elif kind == "hints":
                 transcriber.set_hints(clean_hints(arg))
+            elif kind == "session":
+                apply_session(*arg)
+            elif kind == "utterance":
+                transcribe_utterance()
+            elif kind == "session_ended":
+                # 세션이 스스로 끝났다(마이크·오류): 기다리던 말은 버리고 호출어를 다시 깨운다. 그새 새로 켰으면 그대로 둔다
+                utterances.clear()
+                if wake is not None and not (session is not None and session.active):
+                    wake.resume()
             elif kind == "emit":
                 out.emit(arg)
     finally:
+        if session is not None:
+            session.stop()
         if wake is not None:
             wake.set_on_wake(None)
             wake.stop()

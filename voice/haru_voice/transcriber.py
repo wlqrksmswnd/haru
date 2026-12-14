@@ -98,8 +98,10 @@ class Transcriber:
     def set_hints(self, words: list[str]) -> None:
         self._hints = list(words)
 
-    def transcribe(self, audio: np.ndarray, use_hints: bool = True) -> str:
-        """use_hints=False(받아쓰기): 긴 글에서 힌트 단어가 끌려 들어오지 않게 힌트 없이 받아쓴다."""
+    def transcribe(self, audio: np.ndarray, use_hints: bool = True, log_text: bool = True) -> str:
+        """use_hints=False(받아쓰기): 긴 글에서 힌트 단어가 끌려 들어오지 않게 힌트 없이 받아쓴다.
+
+        log_text=False(계속 듣기): 버린 환각의 글을 로그에 찍지 않는다. 넘긴 말은 글로 남기지 않는다."""
         self.last_empty = None
         if audio.size == 0:
             self.last_empty = "whisper_empty"
@@ -115,7 +117,8 @@ class Transcriber:
             # 힌트가 짧은 답을 밀어내 빈 글이 되기도 한다. 힌트 없이 한 번만 더.
             text = self._run(audio, None)
         if text and is_hallucination(text):
-            print(f"[haru_voice] whisper dropped hallucination: {text}", file=sys.stderr, flush=True)
+            shown = f": {text}" if log_text else ""
+            print(f"[haru_voice] whisper dropped hallucination{shown}", file=sys.stderr, flush=True)
             self.last_empty = "hallucination"
             return ""
         if not text:

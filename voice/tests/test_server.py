@@ -771,3 +771,435 @@ def test_no_speech_end_without_partial_factory():
     s.wait_type("transcript")
     s.shutdown()
     assert not any(l["type"] == "speechEnd" for l in s.stdout.lines)
+
+
+# --- 계속 듣기: session 명령 (3.6단계 ①-2) ---
+
+from haru_voice.segmenter import END_FRAMES
+from haru_voice.session import SessionLoop
+from haru_voice.transcriber import Transcriber
+from test_session import FakeRec, FakeVad, loud, quiet
+from test_transcriber import SegModel, seg
+
+
+def utt():
+    return [loud()] * 10 + [quiet()] * END_FRAMES
+
+
+class SessRec(FakeRec):
+    """세션용 마이크(FakeRec) + record(). record가 불릴 때 세션이 큐를 놓았는지 기록한다."""
+
+    def __init__(self, **kw):
+        super().__init__(**kw)
+        self.audio = np.ones(16000, "float32")
+        self.held_during_record = []
+        self.entered = threading.Event()
+        self.release = threading.Event()
+        self.release.set()
+
+    def record(self, preroll_frames=HOTKEY_PREROLL_FRAMES, wake=False, followup=False, dictation=False, on_frame=None):
+        self.held_during_record.append(self.held)
+        self.entered.set()
+        assert self.release.wait(TIMEOUT)
+        return self.audio
+
+
+class SessTranscriber:
+    """log_text를 받는 받아쓰기. 세션 말은 "말1", "말2"…(들어온 순서). block이면 release까지 막힌다."""
+
+    device = "cpu"
+
+    def __init__(self, block=False, error_on=(), last_empty=None):
+        self.calls = []  # (use_hints, log_text)
+        self.error_on = set(error_on)
+        self.last_empty = last_empty
+        self.entered = threading.Event()
+        self.release = threading.Event()
+        if not block:
+            self.release.set()
+        self._n = 0
+
+    def set_hints(self, words):
+        pass
+
+    def transcribe(self, audio, use_hints=True, log_text=True):
+        self.calls.append((use_hints, log_text))
+        self._n += 1
+        n = self._n
+        self.entered.set()
+        assert self.release.wait(TIMEOUT)
+        if n in self.error_on:
+            raise RuntimeError("boom 비밀문장")
+        return f"말{n}"
+
+
+def session_server(rec=None, transcriber=None, wake=None, vad_factory=FakeVad, **kw):
+    rec = rec or SessRec()
+    made = []
+
+    def factory(emit, on_audio):
+        loop = SessionLoop(rec, emit, on_audio, vad_factory=vad_factory, retry_wait=0.0)
+        made.append(loop)
+        return loop
+
+    s = Server(recorder=rec, transcriber=transcriber or SessTranscriber(), wake=wake, session_factory=factory, **kw)
+    s.rec, s.made = rec, made
+    return s
+
+
+def statuses(lines):
+    return [l for l in lines if l["type"] == "sessionStatus"]
+
+
+def transcripts(lines, source="session"):
+    return [l for l in lines if l["type"] == "transcript" and l.get("source") == source]
+
+
+def test_session_on_reports_status_and_rests_wake():
+    wake = make_wake(FakeDetector())
+    s = session_server(wake=wake)
+    s.send({"cmd": "session", "on": True})
+    s.wait_type("sessionStatus", on=True)
+    assert wake._paused is True
+    assert s.rec.held is True
+    assert s.rec.opens == [False]  # carry가 없으면 false
+    lines = s.shutdown()
+    assert statuses(lines) == [{"type": "sessionStatus", "on": True}]
+    assert s.rec.held is False  # 종료할 때 마이크를 놓는다
+
+
+def test_session_carry_is_passed_on():
+    s = session_server()
+    s.send({"cmd": "session", "on": True, "carry": True})
+    s.wait_type("sessionStatus", on=True)
+    s.shutdown()
+    assert s.rec.opens == [True]
+
+
+def test_session_on_twice_replies_again_without_restart():
+    s = session_server()
+    s.send({"cmd": "session", "on": True})
+    s.send({"cmd": "session", "on": True})
+    s.stdin.wait_reads(3)
+    lines = s.shutdown()
+    assert statuses(lines) == [{"type": "sessionStatus", "on": True}] * 2
+    assert s.rec.opens == [False]
+    assert len(s.made) == 1
+
+
+def test_session_off_wakes_the_detector_again():
+    wake = make_wake(FakeDetector())
+    s = session_server(wake=wake)
+    s.send({"cmd": "session", "on": True})
+    s.wait_type("sessionStatus", on=True)
+    s.send({"cmd": "session", "on": False})
+    s.wait_type("sessionStatus", on=False)
+    assert wake._paused is False
+    assert s.rec.held is False
+    s.send({"cmd": "session", "on": False})  # 이미 꺼진 것을 또 끄기
+    s.stdin.wait_reads(4)
+    lines = s.shutdown()
+    assert statuses(lines) == [
+        {"type": "sessionStatus", "on": True},
+        {"type": "sessionStatus", "on": False},
+        {"type": "sessionStatus", "on": False},
+    ]
+
+
+def test_session_without_a_factory_is_unavailable():
+    lines = run(
+        ['{"cmd":"session","on":true}\n', '{"cmd":"session","on":false}\n', '{"cmd":"shutdown"}\n'], FakeTranscriber()
+    )
+    unavailable = {"type": "sessionStatus", "on": False, "reason": "unavailable"}
+    assert lines[2:] == [unavailable, unavailable]
+
+
+def test_session_on_must_be_a_boolean():
+    s = session_server()
+    s.send({"cmd": "session", "on": "yes"})
+    s.wait_type("error")
+    lines = s.shutdown()
+    assert statuses(lines) == []
+    assert s.rec.opens == []
+
+
+def test_wake_recording_end_does_not_resume_wake_during_session():
+    wake = make_wake(FakeDetector())
+    s = session_server(wake=wake)
+    s.send({"cmd": "session", "on": True})
+    s.wait_type("sessionStatus", on=True)
+    assert wake._on_wake(0.9) is True  # 세션 직전에 날아온 프레임이 늦게 발동한 경우
+    s.wait_type("transcript", source="wake")
+    s.send({"cmd": "wake", "enabled": True})  # 이 줄까지 처리되면 위 녹음의 뒷정리도 끝났다
+    s.wait_type("wakeStatus", state="on")
+    assert wake._paused is True
+    assert s.rec.held_during_record == [False]
+    assert s.rec.held is True  # 세션은 마이크를 되찾았다
+    s.shutdown()
+
+
+def test_session_command_waits_for_the_recording_under_way():
+    wake = make_wake(FakeDetector())
+    rec = SessRec()
+    rec.release.clear()
+    s = session_server(rec=rec, wake=wake)
+    while wake._on_wake is None:  # 서버가 시작하며 거는 것을 기다린다
+        time.sleep(0.005)
+    assert wake._on_wake(0.9) is True
+    assert rec.entered.wait(TIMEOUT)
+    s.send({"cmd": "session", "on": True})
+    s.stdin.wait_reads(2)
+    time.sleep(0.1)
+    assert statuses(s.stdout.lines) == []
+    rec.release.set()
+    s.wait_type("sessionStatus", on=True)
+    lines = s.shutdown()
+    kinds = [(l["type"], l.get("source")) for l in lines]
+    assert kinds.index(("transcript", "wake")) < kinds.index(("sessionStatus", None))
+
+
+def test_utterances_are_transcribed_in_order_with_seq():
+    t = SessTranscriber()
+    s = session_server(transcriber=t)
+    s.send({"cmd": "session", "on": True})
+    s.wait_type("sessionStatus", on=True)
+    s.rec.feed(*utt(), *utt(), *utt())
+    s.wait_type("transcript", seq=3, source="session")
+    lines = s.shutdown()
+    assert transcripts(lines) == [
+        {"type": "transcript", "text": f"말{i}", "source": "session", "seq": i} for i in (1, 2, 3)
+    ]
+    assert t.calls == [(True, False)] * 3  # 힌트는 평소대로, 글은 로그에 안 남긴다
+    # 말마다 speechStart → speechEnd → transcript 순서
+    for i in (1, 2, 3):
+        kinds = [l["type"] for l in lines if l.get("seq") == i]
+        assert kinds[0] == "speechStart" and kinds[-1] == "transcript" and "speechEnd" in kinds
+
+
+def test_empty_session_transcript_says_why():
+    t = SessTranscriber(last_empty="hallucination")
+    t.transcribe = lambda audio, use_hints=True, log_text=True: ""  # noqa: E731
+    s = session_server(transcriber=t)
+    s.send({"cmd": "session", "on": True})
+    s.wait_type("sessionStatus", on=True)
+    s.rec.feed(*utt())
+    s.wait_type("transcript", seq=1)
+    lines = s.shutdown()
+    assert transcripts(lines) == [
+        {"type": "transcript", "text": "", "source": "session", "seq": 1, "empty": "hallucination"}
+    ]
+    t2 = SessTranscriber()
+    t2.transcribe = lambda audio, use_hints=True, log_text=True: ""  # noqa: E731
+    s = session_server(transcriber=t2)
+    s.send({"cmd": "session", "on": True})
+    s.wait_type("sessionStatus", on=True)
+    s.rec.feed(*utt())
+    s.wait_type("transcript", seq=1)
+    assert transcripts(s.shutdown())[0]["empty"] == "whisper_empty"
+
+
+def test_sixth_waiting_utterance_drops_oldest():
+    t = SessTranscriber(block=True)
+    s = session_server(transcriber=t)
+    s.send({"cmd": "session", "on": True})
+    s.wait_type("sessionStatus", on=True)
+    s.rec.feed(*utt())
+    assert t.entered.wait(TIMEOUT)  # 1번은 처리 중
+    s.rec.feed(*(utt() * 6))  # 2~7번: 대기 5개가 꽉 차고 7번이 2번을 밀어낸다
+    s.wait_type("transcript", seq=2, empty="dropped")
+    t.release.set()
+    s.wait_type("transcript", seq=7, text="말6")
+    lines = s.shutdown()
+    assert {"type": "transcript", "text": "", "source": "session", "seq": 2, "empty": "dropped"} in lines
+    assert [(l["seq"], l["text"]) for l in transcripts(lines) if not l.get("empty")] == [
+        (1, "말1"), (3, "말2"), (4, "말3"), (5, "말4"), (6, "말5"), (7, "말6"),
+    ]
+    assert len(t.calls) == 6  # 버린 말은 받아쓰지 않는다
+
+
+def test_whisper_error_in_session_closes_the_seq(capsys):
+    t = SessTranscriber(error_on={1})
+    s = session_server(transcriber=t)
+    s.send({"cmd": "session", "on": True})
+    s.wait_type("sessionStatus", on=True)
+    s.rec.feed(*utt(), *utt())
+    s.wait_type("transcript", seq=2, source="session")
+    lines = s.shutdown()
+    assert not any(l["type"] == "error" for l in lines)
+    assert transcripts(lines) == [
+        {"type": "transcript", "text": "", "source": "session", "seq": 1, "empty": "whisper_empty"},
+        {"type": "transcript", "text": "말2", "source": "session", "seq": 2},
+    ]
+    err = capsys.readouterr().err
+    assert "RuntimeError" in err
+    assert "비밀문장" not in err  # 예외 글은 남기지 않고 종류만
+
+
+def test_session_off_forgets_waiting_utterances():
+    t = SessTranscriber(block=True)
+    s = session_server(transcriber=t)
+    s.send({"cmd": "session", "on": True})
+    s.wait_type("sessionStatus", on=True)
+    s.rec.feed(*utt())
+    assert t.entered.wait(TIMEOUT)
+    s.rec.feed(*utt(), *utt())
+    s.wait_type("speechEnd", seq=3)  # 2·3번은 대기 중
+    s.send({"cmd": "session", "on": False})
+    s.stdin.wait_reads(3)
+    t.release.set()
+    s.wait_type("sessionStatus", on=False)
+    lines = s.shutdown()
+    assert [l["seq"] for l in transcripts(lines)] == [1]  # 처리 중이던 것만 나온다
+    assert len(t.calls) == 1
+    assert lines[-1] == {"type": "sessionStatus", "on": False}
+
+
+@pytest.mark.parametrize(
+    "extra, source",
+    [({}, "hotkey"), ({"followup": True}, "followup"), ({"dictation": True}, "dictation")],
+)
+def test_any_listen_pauses_and_resumes_the_session(extra, source):
+    wake = make_wake(FakeDetector())
+    s = session_server(wake=wake)
+    s.send({"cmd": "session", "on": True})
+    s.wait_type("sessionStatus", on=True)
+    s.send({"cmd": "listen", **extra})
+    s.wait_type("transcript", source=source)
+    s.send({"cmd": "wake", "enabled": True})
+    s.wait_type("wakeStatus", state="on")
+    assert s.rec.held_during_record == [False]  # 녹음하는 동안 세션은 마이크 큐를 놓았다
+    assert s.rec.held is True  # 끝나면 되찾았다
+    assert wake._paused is True  # 세션 중에는 호출어를 깨우지 않는다
+    s.rec.feed(*utt())
+    s.wait_type("transcript", seq=1, source="session")
+    s.shutdown()
+
+
+class StubSession:
+    """pause/resume 호출을 기록하는 세션. pause가 False를 돌려주거나 pause 중에 스스로 끝나게 할 수 있다."""
+
+    def __init__(self, pause_result=True, ends_on_pause=False):
+        self.active = False
+        self.pause_result = pause_result
+        self.ends_on_pause = ends_on_pause
+        self.pauses = 0
+        self.resumes = 0
+
+    def start(self, carry):
+        self.active = True
+
+    def stop(self):
+        self.active = False
+        return True
+
+    def pause(self):
+        self.pauses += 1
+        if self.ends_on_pause:
+            self.active = False
+        return self.pause_result
+
+    def resume(self):
+        self.resumes += 1
+
+
+def stub_server(stub, **kw):
+    rec = SessRec()
+    s = Server(recorder=rec, transcriber=SessTranscriber(), session_factory=lambda emit, on_audio: stub, **kw)
+    s.rec = rec
+    return s
+
+
+def test_listen_when_the_mic_cannot_be_released_answers_with_an_error():
+    stub = StubSession(pause_result=False)
+    wake = make_wake(FakeDetector())
+    s = stub_server(stub, wake=wake)
+    s.send({"cmd": "session", "on": True})
+    s.wait_type("sessionStatus", on=True)
+    s.send({"cmd": "listen"})
+    s.wait_type("error")
+    s.send({"cmd": "listen"})  # 녹음 중 표시가 풀렸으면 이 listen은 버려지지 않는다
+    s.wait_type("error")
+    lines = s.shutdown()
+    assert [l["message"] for l in lines if l["type"] == "error"] == ["마이크 입력이 멈췄어요"] * 2
+    assert s.rec.held_during_record == []  # 녹음하지 않았다
+    assert not any(l["type"] == "listening" for l in lines)
+    assert stub.resumes == 2  # 그래도 resume은 부른다
+
+
+def test_session_that_ended_while_paused_leaves_the_wake_awake():
+    stub = StubSession(ends_on_pause=True)
+    wake = make_wake(FakeDetector())
+    s = stub_server(stub, wake=wake)
+    s.send({"cmd": "session", "on": True})
+    s.wait_type("sessionStatus", on=True)
+    assert wake._paused is True
+    s.send({"cmd": "listen"})
+    s.wait_type("transcript", source="hotkey")
+    s.send({"cmd": "wake", "enabled": True})
+    s.wait_type("wakeStatus", state="on")
+    assert wake._paused is False
+    s.shutdown()
+
+
+def test_session_ending_by_itself_wakes_the_detector_and_stays_off():
+    rec = SessRec(open_fails=99)  # 마이크가 안 열린다 → 다시 열어 보다가 포기
+    wake = make_wake(FakeDetector())
+    s = session_server(rec=rec, wake=wake)
+    s.send({"cmd": "session", "on": True})
+    s.wait_type("sessionStatus", on=False, reason="mic")
+    s.send({"cmd": "wake", "enabled": True})  # 앞 일(세션 끝 뒷정리)까지 처리된 뒤에 답한다
+    s.wait_type("wakeStatus", state="on")
+    assert wake._paused is False
+    lines = s.shutdown()
+    assert statuses(lines)[-1] == {"type": "sessionStatus", "on": False, "reason": "mic"}
+
+
+def test_start_that_ends_at_once_does_not_claim_on():
+    def broken_vad():
+        raise RuntimeError("no vad")
+
+    wake = make_wake(FakeDetector())
+    s = session_server(wake=wake, vad_factory=broken_vad)
+    s.send({"cmd": "session", "on": True})
+    s.wait_type("sessionStatus", on=False, reason="error")
+    s.send({"cmd": "wake", "enabled": True})
+    s.wait_type("wakeStatus", state="on")
+    lines = s.shutdown()
+    assert statuses(lines) == [{"type": "sessionStatus", "on": False, "reason": "error"}]  # on:true는 없다
+    assert wake._paused is False
+
+
+def test_session_recordings_are_never_saved_as_clips():
+    class Sink:
+        def __init__(self):
+            self.saved = []
+
+        def save(self, audio, text, source, now):
+            self.saved.append(source)
+
+    sink = Sink()
+    s = session_server(clips=sink)
+    s.send({"cmd": "session", "on": True})
+    s.wait_type("sessionStatus", on=True)
+    s.rec.feed(*utt())
+    s.wait_type("transcript", seq=1, source="session")
+    s.send({"cmd": "listen"})
+    s.wait_type("transcript", source="hotkey")
+    s.shutdown()
+    assert sink.saved == ["hotkey"]  # 세션 말은 저장하지 않는다
+
+
+def test_session_text_never_reaches_stderr(capsys):
+    t = Transcriber(SegModel([seg(" 다음 영상에서 만나요.")]), "cpu")
+    s = session_server(transcriber=t)
+    s.send({"cmd": "session", "on": True})
+    s.wait_type("sessionStatus", on=True)
+    s.rec.feed(*utt())
+    s.wait_type("transcript", seq=1, source="session")
+    lines = s.shutdown()
+    assert transcripts(lines) == [
+        {"type": "transcript", "text": "", "source": "session", "seq": 1, "empty": "hallucination"}
+    ]
+    err = capsys.readouterr().err
+    assert "만나요" not in err and "영상" not in err
+    assert "whisper dropped hallucination" in err  # 이유만 남는다
