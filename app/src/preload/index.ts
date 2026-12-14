@@ -11,6 +11,10 @@ const haru = {
   onState: (cb: (s: HaruState) => void): void => {
     ipcRenderer.on('haru:state', (_e, s: HaruState) => cb(s))
   },
+  /** Whether Haru stays beside the user and keeps listening. */
+  onBeside: (cb: (on: boolean) => void): void => {
+    ipcRenderer.on('haru:beside', (_e, on: boolean) => cb(on))
+  },
   onCharacter: (cb: (url: string) => void): void => {
     ipcRenderer.on('haru:character', (_e, url: string) => cb(url))
   },

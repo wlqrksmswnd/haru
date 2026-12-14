@@ -53,8 +53,12 @@ function seqOf(v: unknown): number | undefined {
   return typeof v === 'number' && Number.isInteger(v) && v > 0 ? v : undefined
 }
 
-/** speechStart, sessionStatus, or anything carrying a seq: events of continuous listening. */
-export function isSessionEvent(e: VoiceEvent): boolean {
+/** An event of continuous listening: speechStart, sessionStatus, or anything carrying a seq. */
+export type SessionEvent =
+  | Extract<VoiceEvent, { type: 'speechStart' | 'sessionStatus' }>
+  | (Extract<VoiceEvent, { type: 'partial' | 'speechEnd' | 'transcript' }> & { seq: number })
+
+export function isSessionEvent(e: VoiceEvent): e is SessionEvent {
   return e.type === 'speechStart' || e.type === 'sessionStatus' || ('seq' in e && e.seq !== undefined)
 }
 

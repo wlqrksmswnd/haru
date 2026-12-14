@@ -22,6 +22,8 @@ export type Config = {
   shortcutDirs: string[]
   wakeWordEnabled: boolean
   wakeThreshold: number
+  /** Once called, stay and listen until sent back (stage 3.6 ①-2). False: one command a call. */
+  continuousListening: boolean
   /** Ask before new risky actions (stage 3.5 safety). Blocked commands stay blocked either way. */
   safeMode: boolean
   /** MCP integrations as the user wrote them (stage 3.5-8); read with parseIntegrations. */
@@ -41,6 +43,7 @@ export const DEFAULT_CONFIG = (home: string): Config => ({
   shortcutDirs: defaultShortcutDirs(),
   wakeWordEnabled: true,
   wakeThreshold: 0.5,
+  continuousListening: true,
   safeMode: true,
   integrations: [],
   spotifyClientId: ''

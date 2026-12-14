@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'vitest'
 import { matchIntent } from '../../src/main/commands/matcher'
 import type { LearnedMatch } from '../../src/main/learn/phrases'
-import { isDismiss, isStopOrDismiss, routeSession, type SessionRoute } from '../../src/main/voice/sessionRoute'
+import { callIn, isDismiss, isStopOrDismiss, routeSession, type SessionRoute } from '../../src/main/voice/sessionRoute'
 
 type Ctx = { fresh?: boolean; card?: 'answerable' | 'waiting' | null; learned?: LearnedMatch }
 const route = (text: string, c: Ctx = {}): SessionRoute =>
@@ -200,4 +200,27 @@ test('isDismiss: the five sentences, with or without the wake word', () => {
 test('isStopOrDismiss: whole sentences only, and not "아니", which is an answer', () => {
   for (const t of ['멈춰', '그만!', '취소', '됐어.', '이제 가 봐', '하루야, 그만']) expect(isStopOrDismiss(t), t).toBe(true)
   for (const t of ['아니', '응', '', '하루야', '취소해 줘야 해', '노래 멈춰 줘']) expect(isStopOrDismiss(t), t).toBe(false)
+})
+
+test('callIn: a wake recording calls Haru only with the wake word in its text', () => {
+  const wake = (t: string, beside = false) => callIn(t, 'wake', beside)
+  for (const t of ['하루야, 크롬 켜 줘', '음, 하루야 크롬 켜 줘', '하루야, 응', '하루야, 멈춰']) expect(wake(t), t).toBe('command')
+  for (const t of ['하루야', '하루야!', '하루야 하루야', '하루야, 음…']) expect(wake(t), t).toBe('bare')
+  for (const t of ['하루야, 이제 가 봐', '하루야 들어가']) expect(wake(t), t).toBe('dismiss')
+  for (const t of ['', '별로야 크롬 켜 줘', '별로야', '크롬 켜 줘', '음']) {
+    expect(wake(t), t).toBeNull()
+    expect(wake(t, true), t).toBeNull()
+  }
+})
+
+test('callIn: an F8 recording counts only beside the user, the others never', () => {
+  expect(callIn('이제 가 봐', 'hotkey', true)).toBe('dismiss')
+  expect(callIn('하루야', 'hotkey', true)).toBe('bare')
+  expect(callIn('하루야, 크롬 켜 줘', 'hotkey', true)).toBe('command')
+  expect(callIn('크롬 켜 줘', 'hotkey', true)).toBeNull()
+  expect(callIn('이제 가 봐', 'hotkey', false)).toBeNull()
+  for (const t of ['이제 가 봐', '하루야', '하루야, 크롬 켜 줘']) {
+    expect(callIn(t, 'dictation', true), t).toBeNull()
+    expect(callIn(t, 'followup', false), t).toBeNull()
+  }
 })

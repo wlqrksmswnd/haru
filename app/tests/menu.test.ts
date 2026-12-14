@@ -159,3 +159,31 @@ test('tray: Spotify connect, disconnect and reconnect follow its state', () => {
   expect(on.onSpotifyDisconnect).toHaveBeenCalled()
   expect(trayTemplate(tray({ spotifyState: () => 'expired' }), state(), actions())[4].label).toBe('Spotify 다시 연결')
 })
+
+test('"돌려보내기" comes first in both menus, only while Haru is beside the user', () => {
+  const a = actions()
+  const dismiss = vi.fn()
+  const withDismiss = { ...a, dismiss }
+  const t = menuTemplate(state({ beside: true }), withDismiss)
+  expect(labels(t).slice(0, 2)).toEqual(['돌려보내기', '게임 모드 켜기'])
+  click(t[0])
+  expect(dismiss).toHaveBeenCalledTimes(1)
+  const inTray = labels(trayTemplate(tray(), state({ beside: true }), withDismiss))
+  expect(inTray[inTray.indexOf('---') + 1]).toBe('돌려보내기')
+  expect(labels(menuTemplate(state({ beside: false }), withDismiss))).not.toContain('돌려보내기')
+  expect(labels(trayTemplate(tray(), state({ beside: false }), withDismiss))).not.toContain('돌려보내기')
+})
+
+test('tray: "부르면 계속 듣기" under the wake word follows the setting', () => {
+  const toggle = vi.fn()
+  const at = (on: boolean) => {
+    const t = trayTemplate(tray({ continuous: { enabled: () => on, toggle } }), state(), actions())
+    expect(labels(t).slice(1, 4)).toEqual(['호출어 듣기', '부르면 계속 듣기', 'Claude Code 알림'])
+    return t[2]
+  }
+  expect([at(true).type, at(true).checked, at(false).checked]).toEqual(['checkbox', true, false])
+  // Electron has already flipped the item when it calls back
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  ;(at(true).click as any)({ checked: false })
+  expect(toggle).toHaveBeenCalledWith(false)
+})

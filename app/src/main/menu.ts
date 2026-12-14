@@ -3,8 +3,17 @@ import type { WakeState } from './voice/voiceClient'
 type Item = Electron.MenuItemConstructorOptions
 
 /** What the menu shows (stage 4, settings design 5.3). */
-export type MenuState = { gameMode: boolean; hidden: boolean; size: number; opacity: number }
+export type MenuState = {
+  gameMode: boolean
+  hidden: boolean
+  size: number
+  opacity: number
+  /** Haru stays beside the user and listens (stage 3.6 ①-2). */
+  beside: boolean
+}
 export type MenuActions = {
+  /** Sends Haru back to resting. */
+  dismiss: () => void
   gameMode: (on: boolean) => void
   hide: (hidden: boolean) => void
   size: (px: number) => void
@@ -23,6 +32,7 @@ export const OPACITIES = [1, 0.8, 0.6, 0.4]
 /** The character's right-click menu; the tray shows the same after its own items. */
 export function menuTemplate(s: MenuState, a: MenuActions): Item[] {
   return [
+    ...(s.beside ? [{ label: '돌려보내기', click: a.dismiss }] : []),
     { label: s.gameMode ? '게임 모드 끄기' : '게임 모드 켜기', click: () => a.gameMode(!s.gameMode) },
     { label: s.hidden ? '하루 보이기' : '하루 숨기기', click: () => a.hide(!s.hidden) },
     {
@@ -58,6 +68,8 @@ export type TrayItems = {
   wakeEnabled: () => boolean
   wakeState: () => WakeState
   onToggleWake: (on: boolean) => void
+  /** "부르면 계속 듣기" (config continuousListening); without it the item is left out. */
+  continuous?: { enabled: () => boolean; toggle: (on: boolean) => void }
   /** Whether Haru's hooks are in ~/.claude/settings.json (read from the file each time). */
   claudeNotifyEnabled: () => boolean
   onToggleClaudeNotify: (on: boolean) => void
@@ -103,6 +115,7 @@ function spotifyItem(t: TrayItems): Item {
 /** Rebuilt on every change (wake status, game mode, …) so the checkboxes follow. */
 export function trayTemplate(t: TrayItems, s: MenuState, a: MenuActions): Item[] {
   const unavailable = t.wakeState() === 'unavailable'
+  const continuous = t.continuous
   return [
     { label: '캐릭터 이미지 바꾸기', click: t.onChangeCharacter },
     ...(t.voiceGaveUp() ? [{ label: '음성 다시 켜기', click: t.onRetryVoice }] : []),
@@ -113,6 +126,16 @@ export function trayTemplate(t: TrayItems, s: MenuState, a: MenuActions): Item[]
       checked: t.wakeEnabled(),
       click: (item: Electron.MenuItem) => t.onToggleWake(item.checked)
     },
+    ...(continuous
+      ? [
+          {
+            type: 'checkbox' as const,
+            label: '부르면 계속 듣기',
+            checked: continuous.enabled(),
+            click: (item: Electron.MenuItem) => continuous.toggle(item.checked)
+          }
+        ]
+      : []),
     {
       type: 'checkbox',
       label: 'Claude Code 알림',

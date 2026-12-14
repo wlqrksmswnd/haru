@@ -238,10 +238,18 @@ window.haru.onPresent((p) => {
 window.haru.onClose(() => clear())
 
 window.haru.onState((s) => {
+  const worked = character.classList.contains('working')
   character.classList.remove('idle', 'listening', 'working')
   character.classList.add(s)
-  heardLine.working(s === 'working')
+  // Beside the user every utterance turns listening on and off: only the end of work may give
+  // the sentence on screen its time again, or a video would keep it there
+  if (s === 'working' || worked || !character.classList.contains('beside'))
+    heardLine.working(s === 'working')
   renderHeard()
+})
+
+window.haru.onBeside((on) => {
+  character.classList.toggle('beside', on)
 })
 
 window.haru.onLook((l) => {

@@ -3,6 +3,7 @@ import type { Intent } from '../commands/types'
 import { splitSessionWakeWord } from '../commands/wakeWord'
 import type { LearnedMatch } from '../learn/phrases'
 import { riskOf } from './sessionPolicy'
+import type { TranscriptSource } from './voiceClient'
 
 /** `hint` and `ignore` never carry the words: speech passed over is kept nowhere. */
 export type SessionRoute =
@@ -44,6 +45,25 @@ export function isDismiss(text: string): boolean {
 export function isStopOrDismiss(text: string): boolean {
   const key = bare(splitSessionWakeWord(text).rest)
   return (STOP.has(key) && key !== '아니') || DISMISS.has(key)
+}
+
+/**
+ * What a one-shot recording asks of the session before it is handled, or null. A wake recording
+ * calls Haru only when the stricter wake word is in Whisper's text too: the detector may have
+ * woken on a video. `bare`: no command after it, so nothing is handled and the next words count
+ * as said to Haru. An F8 recording (a follow-up taken over) counts only beside the user.
+ */
+export function callIn(
+  text: string,
+  source: TranscriptSource,
+  beside: boolean
+): 'bare' | 'command' | 'dismiss' | null {
+  if (source !== 'wake' && !(source === 'hotkey' && beside)) return null
+  if (isDismiss(text)) return 'dismiss'
+  const { heard, rest } = splitSessionWakeWord(text)
+  if (!heard) return null
+  const left = bare(splitSessionWakeWord(rest.trim()).rest)
+  return left === '' || FILLER.test(left) ? 'bare' : 'command'
 }
 
 /** "응", "아니", "2번", "아니, 엣지": says something to a card that waits. Without the wake word. */
