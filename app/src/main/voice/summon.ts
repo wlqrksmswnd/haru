@@ -34,6 +34,37 @@ export function goodbyeFor(why: DismissWhy | null, cardWaiting: boolean): string
 }
 
 /**
+ * The one-shot recording under way (wake word, F8, follow-up, dictation), and whether Haru was
+ * sent back during it: what it heard must not call her again (oneShotPlan).
+ */
+export class OneShotRecording {
+  private underWay = false
+  private back = false
+
+  get sentBack(): boolean {
+    return this.back
+  }
+
+  /** Asked for or begun. Told more than once for one recording ("wake", then "listening"). */
+  started(): void {
+    this.underWay = true
+  }
+
+  /** Haru was sent back, for whatever reason. */
+  dismissed(): void {
+    if (this.underWay) this.back = true
+  }
+
+  /** It was read, failed, or its process is gone. True when Haru was sent back during it. */
+  over(): boolean {
+    const was = this.back
+    this.underWay = false
+    this.back = false
+    return was
+  }
+}
+
+/**
  * The PC locked or asleep: Haru was sent back and says so once when the user is back, however
  * many of the four events came. A wake-up behind the lock screen is not being back yet.
  */

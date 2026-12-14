@@ -1,6 +1,6 @@
 import { expect, test } from 'vitest'
 import type { DismissWhy } from '../../src/main/voice/session'
-import { Away, GOODBYE, goodbyeFor, hotkeyPress } from '../../src/main/voice/summon'
+import { Away, GOODBYE, goodbyeFor, hotkeyPress, OneShotRecording } from '../../src/main/voice/summon'
 
 type Now = Parameters<typeof hotkeyPress>[0]
 const press = (over: Partial<Now> = {}): string =>
@@ -46,6 +46,31 @@ test('a goodbye only when the user sent Haru back and no card waits', () => {
   }
   for (const why of silent) expect(goodbyeFor(why, false), why).toBeNull()
   expect(goodbyeFor(null, false)).toBeNull() // called
+})
+
+test('one-shot recording: a dismissal counts only while it is under way', () => {
+  const r = new OneShotRecording()
+  r.dismissed() // none under way
+  r.started()
+  expect(r.sentBack).toBe(false)
+  r.dismissed()
+  expect(r.sentBack).toBe(true)
+  r.started() // "listening" after "wake": still the same recording
+  expect(r.sentBack).toBe(true)
+  expect(r.over()).toBe(true)
+})
+
+test('one-shot recording: forgotten once it is over (read, failed or the process died)', () => {
+  const r = new OneShotRecording()
+  r.started()
+  r.dismissed()
+  r.over()
+  expect(r.sentBack).toBe(false)
+  r.dismissed() // between two recordings
+  r.started()
+  expect(r.sentBack).toBe(false)
+  expect(r.over()).toBe(false)
+  expect(r.over()).toBe(false)
 })
 
 test('away: told once on coming back, only when Haru was beside', () => {

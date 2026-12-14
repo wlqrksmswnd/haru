@@ -1,4 +1,4 @@
-import { describe, expect, test } from 'vitest'
+import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
 import { matchIntent } from '../../src/main/commands/matcher'
 import type { Intent } from '../../src/main/commands/types'
 import type { LearnedMatch } from '../../src/main/learn/phrases'
@@ -8,6 +8,7 @@ import {
   CARD_ANSWER_MS,
   HINT_GAP_MS,
   MAX_WAITING,
+  MAX_WORK_MS,
   SessionRunner
 } from '../../src/main/voice/sessionRunner'
 
@@ -965,6 +966,136 @@ describe('work outside the session', () => {
     s.orch.card = {}
     await s.say('취소')
     expect(s.orch.named('cancelCard')).toHaveLength(1)
+  })
+
+  test('what follows it is told once, before the line goes on, and its failure stops nothing', async () => {
+    const s = setup()
+    const told: unknown[] = []
+    s.runner.during(Promise.reject(new Error('x')), (inTime) => {
+      told.push([inTime, s.orch.handled.length])
+      throw new RangeError('하나')
+    })
+    await s.say('하루야, 하나')
+    expect(told).toEqual([[true, 0]])
+    expect(s.orch.handled).toEqual(['하나'])
+    expect(s.logs()).toContain('session outside work: RangeError')
+  })
+})
+
+describe('work that never ends', () => {
+  beforeEach(() => void vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] }))
+  afterEach(() => void vi.useRealTimers())
+
+  test('two minutes', () => expect(MAX_WORK_MS).toBe(120_000))
+
+  test('outside work lets the line go on after the limit, and once only', async () => {
+    const s = setup()
+    const hung = gate()
+    const second = gate()
+    const told: boolean[] = []
+    s.runner.during(hung.wait, (inTime) => told.push(inTime))
+    await s.say('하루야, 하나')
+    vi.advanceTimersByTime(MAX_WORK_MS - 1)
+    await flush()
+    expect(s.orch.handled).toEqual([])
+    vi.advanceTimersByTime(1)
+    await flush()
+    expect(s.orch.handled).toEqual(['하나'])
+    expect(told).toEqual([])
+    expect(s.logs()).toContain('session outside work not over in time: the line goes on')
+    // other outside work is under way when it ends at last: still waited for
+    s.runner.during(second.wait)
+    await s.say('하루야, 둘')
+    hung.open()
+    await flush()
+    expect(told).toEqual([false])
+    expect(s.orch.handled).toEqual(['하나'])
+    second.open()
+    await flush()
+    expect(s.orch.handled).toEqual(['하나', '둘'])
+  })
+
+  test('a command of the session lets the line go on after the limit', async () => {
+    const s = setup()
+    const hung = gate()
+    const next = gate()
+    s.orch.onHandle = (t) => (t === '하나' ? hung.wait : t === '둘' ? next.wait : undefined)
+    await s.say('하루야, 하나')
+    await s.say('하루야, 둘')
+    vi.advanceTimersByTime(MAX_WORK_MS)
+    await flush()
+    expect(s.orch.handled).toEqual(['하나', '둘'])
+    expect(s.logs()).toContain('session command not over in time: the line goes on')
+    expect(s.logs().join()).not.toContain('하나')
+    // it ends while the next one is at work, and after a card of that one came up
+    await s.say('하루야, 셋')
+    const stats = s.stats().length
+    s.orch.card = { card: 2 }
+    hung.open()
+    await flush()
+    expect(s.orch.handled).toEqual(['하나', '둘'])
+    expect(s.stats()).toHaveLength(stats)
+    await s.say('응') // not answerable: its command is not over, and the late one may not say so
+    expect(s.orch.handled).toEqual(['하나', '둘'])
+    expect(s.heard().at(-1)).toEqual(note(CARD_NEEDS_WAKE))
+    s.orch.card = null
+    next.open()
+    await flush()
+    expect(s.orch.handled).toEqual(['하나', '둘', '셋'])
+  })
+
+  test('something shown after the limit is not its reaction', async () => {
+    const s = setup()
+    const hung = gate()
+    s.orch.onHandle = () => hung.wait
+    await s.say('하루야, 하나')
+    vi.advanceTimersByTime(MAX_WORK_MS)
+    s.runner.reacted()
+    hung.open()
+    await flush()
+    expect(s.stats()).toEqual([])
+    s.orch.onHandle = () => {}
+    await s.say('하루야, 둘')
+    expect(s.stats()).toHaveLength(1)
+    expect(s.stats()[0]).not.toHaveProperty('firstMs')
+  })
+
+  test('an early run that hangs is not run again by its own sentence', async () => {
+    const s = setup()
+    s.orch.onEarly = () => gate().wait
+    const a = s.start()
+    s.end(a, '하루야 소리 줄여 줘')
+    s.read(a, '소리 줄여 줘') // Whisper lost the wake word: waits for the early run
+    vi.advanceTimersByTime(MAX_WORK_MS)
+    await flush()
+    expect(s.orch.named('runEarly')).toHaveLength(1)
+    expect(s.orch.named('quiet')).toEqual([])
+    await s.say('하루야, 둘')
+    expect(s.orch.handled).toEqual(['둘'])
+  })
+
+  test('a quiet command that misses late is not counted as passed over', async () => {
+    const s = setup()
+    const hung = gate()
+    s.orch.onQuiet = () => hung.wait.then(() => 'miss' as const)
+    await s.say('크롬 켜 줘')
+    vi.advanceTimersByTime(MAX_WORK_MS)
+    hung.open()
+    await flush()
+    s.runner.clear()
+    expect(s.stats()).toEqual([])
+  })
+
+  test('work that ends in time leaves no timer behind', async () => {
+    const s = setup()
+    s.runner.during(Promise.resolve())
+    s.runner.during(Promise.reject(new Error('x')))
+    await flush()
+    await s.say('하루야, 하나')
+    await s.say('소리 줄여 줘')
+    s.orch.onHandle = () => Promise.reject(new Error('x'))
+    await s.say('하루야, 둘')
+    expect(vi.getTimerCount()).toBe(0)
   })
 })
 

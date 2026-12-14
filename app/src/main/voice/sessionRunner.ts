@@ -17,6 +17,8 @@ export const CARD_ANSWER_MS = 6_000
 export const HINT_GAP_MS = 60_000
 /** Commands waiting behind the one under way; one more is refused. */
 export const MAX_WAITING = 3
+/** The line waits this long for one piece of work; it may hang (a PowerShell that never answers). */
+export const MAX_WORK_MS = 120_000
 
 const BUSY = '앞의 일을 하고 있어요'
 const SAY_AGAIN = '다시 말해 주세요'
@@ -80,6 +82,9 @@ type Work = { u: Utterance } & (
   | { kind: 'quiet'; route: Extract<SessionRoute, { kind: 'quiet' }>; sentence: string; extra: Extra }
 )
 
+/** The line's wait for one piece of work: let go once, when it ends or after MAX_WORK_MS. */
+type Hold = { held: boolean; release: () => void }
+
 /** An error's message may hold what was said; its class does not. */
 const errorName = (err: unknown): string => (err instanceof Error ? err.constructor.name : typeof err)
 
@@ -100,7 +105,10 @@ export class SessionRunner {
   private readonly running: Work[] = []
   /** Commands under way that came in another way (the first "하루야 …"): see during(). */
   private outside = 0
-  /** The utterance whose command ran early and was not settled yet. `ran`: it finished and was no miss. */
+  /**
+   * The utterance whose command ran early and was not settled yet. `ran`: it finished and was no
+   * miss, or was not over in time (it may still do it).
+   */
   private early: { u: Utterance; intent: Intent; ran: boolean } | null = null
   /** The last card a command said to Haru opened, and since when it can be answered. */
   private card: { card: object; at: number } | null = null
@@ -130,15 +138,42 @@ export class SessionRunner {
 
   /**
    * A command is at work that did not come in here (the first "하루야 …", a dictation): the line
-   * waits until it is over, however it ends. Its caller reports a failure, not this.
+   * waits until it is over, however it ends, but at most MAX_WORK_MS. Its caller reports a
+   * failure, not this. `after` is called when the work ends, before the line goes on; `inTime`
+   * false: the line did not wait that long, so a card on screen may belong to another command.
    */
-  during(work: Promise<unknown>): void {
+  during(work: Promise<unknown>, after?: (inTime: boolean) => void): void {
     this.outside += 1
+    const hold = this.hold('outside work', () => void (this.outside -= 1))
     const over = (): void => {
-      this.outside -= 1
-      this.next()
+      try {
+        after?.(hold.held)
+      } catch (err) {
+        this.deps.log(`session outside work: ${errorName(err)}`)
+      } finally {
+        hold.release()
+      }
     }
     void work.then(over, over)
+  }
+
+  /** Makes the line wait until release() or the time limit, whichever comes first; `letGo` runs once. */
+  private hold(kind: string, letGo: () => void): Hold {
+    const hold: Hold = {
+      held: true,
+      release: () => {
+        if (!hold.held) return
+        hold.held = false
+        clearTimeout(limit)
+        letGo()
+        this.next()
+      }
+    }
+    const limit = setTimeout(() => {
+      this.deps.log(`session ${kind} not over in time: the line goes on`)
+      hold.release()
+    }, MAX_WORK_MS)
+    return hold
   }
 
   /**
@@ -322,10 +357,21 @@ export class SessionRunner {
     void this.run(w)
   }
 
-  /** A failure, of the work or of writing it down, must not stop the line. */
+  /** `w` is over, or took too long: nothing after this counts as its own. */
+  private letGo(w: Work, finished: boolean): void {
+    this.running.splice(this.running.indexOf(w), 1)
+    if (finished || this.early?.u !== w.u) return
+    // An early run that hangs may still do it: its own sentence must not do it a second time
+    if (w.kind === 'early') this.early.ran = true
+    else this.dropEarly(w.u)
+  }
+
+  /** A failure, of the work or of writing it down, must not stop the line; nor may one that hangs. */
   private async run(w: Work): Promise<void> {
     const { orch, log } = this.deps
+    let finished = false
     this.running.push(w)
+    const hold = this.hold(w.kind, () => this.letGo(w, finished))
     if (w.u.loggedBefore === undefined) w.u.loggedBefore = orch.lastLogged
     const cardBefore = orch.waitingCard
     try {
@@ -336,7 +382,8 @@ export class SessionRunner {
       } catch (err) {
         log(`session ${w.kind} failed: ${errorName(err)}`)
       }
-      if (w.kind === 'early') return
+      // Let go already: the card, the times and the heard line may belong to a later command
+      if (!hold.held || w.kind === 'early') return
       if (w.kind === 'quiet') {
         // a card that came up meanwhile is not ours to answer by voice: this.card stays as it was
         if (done) this.record(w.u, w.extra)
@@ -352,8 +399,8 @@ export class SessionRunner {
     } catch (err) {
       log(`session ${w.kind} not recorded: ${errorName(err)}`)
     } finally {
-      this.running.splice(this.running.indexOf(w), 1)
-      this.next()
+      finished = true
+      hold.release()
     }
   }
 

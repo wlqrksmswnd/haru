@@ -1,7 +1,15 @@
 import { describe, expect, test } from 'vitest'
 import { matchIntent } from '../../src/main/commands/matcher'
 import type { LearnedMatch } from '../../src/main/learn/phrases'
-import { callIn, isDismiss, isStopOrDismiss, routeSession, type SessionRoute } from '../../src/main/voice/sessionRoute'
+import {
+  callIn,
+  earlyAllowed,
+  isDismiss,
+  isStopOrDismiss,
+  oneShotPlan,
+  routeSession,
+  type SessionRoute
+} from '../../src/main/voice/sessionRoute'
 
 type Ctx = { fresh?: boolean; card?: 'answerable' | 'waiting' | null; learned?: LearnedMatch }
 const route = (text: string, c: Ctx = {}): SessionRoute =>
@@ -211,6 +219,52 @@ test('callIn: a wake recording calls Haru only with the wake word in its text', 
     expect(wake(t), t).toBeNull()
     expect(wake(t, true), t).toBeNull()
   }
+})
+
+describe('oneShotPlan', () => {
+  const now = { calls: true, beside: false, sentBack: false }
+  const back = { ...now, sentBack: true }
+
+  test('without a dismissal: what callIn says, else handled as always', () => {
+    expect(oneShotPlan('하루야', 'wake', now)).toBe('called')
+    expect(oneShotPlan('하루야, 크롬 켜 줘', 'wake', now)).toBe('summon')
+    expect(oneShotPlan('하루야, 이제 가 봐', 'wake', now)).toBe('dismiss')
+    expect(oneShotPlan('별로야 크롬 켜 줘', 'wake', now)).toBe('handle')
+    expect(oneShotPlan('크롬 켜 줘', 'hotkey', { ...now, beside: true })).toBe('handle')
+    expect(oneShotPlan('응', 'followup', now)).toBe('handle')
+  })
+
+  test('continuous listening off (or nobody there): always handled as before', () => {
+    for (const source of ['wake', 'hotkey', 'followup', 'dictation'] as const)
+      for (const t of ['', '하루야', '하루야, 크롬 켜 줘', '하루야, 이제 가 봐', '응'])
+        expect(oneShotPlan(t, source, { ...now, calls: false }), `${source} ${t}`).toBe('handle')
+  })
+
+  test('sent back during a wake recording: its command runs once, and Haru is not called again', () => {
+    for (const ctx of [back, { ...back, beside: true }, { ...back, calls: false }]) {
+      expect(oneShotPlan('하루야, 크롬 켜 줘', 'wake', ctx)).toBe('once')
+      expect(oneShotPlan('하루야', 'wake', ctx)).toBe('drop')
+      expect(oneShotPlan('하루야, 음…', 'wake', ctx)).toBe('drop')
+      expect(oneShotPlan('하루야, 이제 가 봐', 'wake', ctx)).toBe('drop')
+    }
+    expect(oneShotPlan('크롬 켜 줘', 'wake', back)).toBe('once') // as at rest, with no follow-up
+  })
+
+  test('sent back during a taken-over or follow-up recording: whatever it heard is dropped', () => {
+    for (const source of ['hotkey', 'followup'] as const)
+      for (const t of ['', '크롬 켜 줘', '하루야, 크롬 켜 줘', '응', '이제 가 봐'])
+        expect(oneShotPlan(t, source, back), `${source} ${t}`).toBe('drop')
+  })
+
+  test('a dictation is typed all the same', () => {
+    for (const t of ['', '이제 가 봐', '하루야']) expect(oneShotPlan(t, 'dictation', back), t).toBe('handle')
+  })
+
+  test('no early run on a recording that will be dropped', () => {
+    expect(earlyAllowed('hotkey', true)).toBe(false)
+    expect(earlyAllowed('wake', true)).toBe(true)
+    for (const s of ['hotkey', 'wake'] as const) expect(earlyAllowed(s, false)).toBe(true)
+  })
 })
 
 test('callIn: an F8 recording counts only beside the user, the others never', () => {

@@ -66,6 +66,40 @@ export function callIn(
   return left === '' || FILLER.test(left) ? 'bare' : 'command'
 }
 
+/**
+ * What to do with a one-shot recording. `called`: "하루야" alone, Haru stays and nothing is
+ * handled. `summon`: she stays and the command is handled. `handle`: handled as without
+ * continuous listening. `once`: the same, but with no follow-up recording. `drop`: nothing at all.
+ */
+export type OneShotPlan = 'called' | 'summon' | 'dismiss' | 'handle' | 'once' | 'drop'
+
+/**
+ * `calls`: whether the wake word may make Haru stay now. `sentBack`: she was sent back during this
+ * recording. Then it never calls her again, and only a wake recording's command still counts: any
+ * other recording goes on after the dismissal and may hold a video. A dictation is always typed.
+ */
+export function oneShotPlan(
+  text: string,
+  source: TranscriptSource,
+  now: { calls: boolean; beside: boolean; sentBack: boolean }
+): OneShotPlan {
+  if (source === 'dictation') return 'handle'
+  if (now.sentBack) {
+    if (source !== 'wake') return 'drop'
+    const call = callIn(text, source, now.beside)
+    return call === 'bare' || call === 'dismiss' ? 'drop' : 'once'
+  }
+  const call = now.calls ? callIn(text, source, now.beside) : null
+  if (call === 'bare') return 'called'
+  if (call === 'command') return 'summon'
+  return call ?? 'handle'
+}
+
+/** Whether a command may run early on this recording's live text: not on one that will be dropped. */
+export function earlyAllowed(source: TranscriptSource, sentBack: boolean): boolean {
+  return !sentBack || source === 'wake'
+}
+
 /** "응", "아니", "2번", "아니, 엣지": says something to a card that waits. Without the wake word. */
 export function isCardAnswer(said: string, match: (t: string) => Intent | null): boolean {
   const intent = match(said)
