@@ -2,7 +2,7 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-> **시작 전에 고칠 것 (2026-12-14):** 듣는 방식이 "답마다 6초 이어 듣기"에서 "돌려보낼 때까지 계속 듣기"로 바뀌었다. Task 6의 `LISTEN_MS`와 6초 막대는 만들지 않고 `specs/2026-12-14-haru-conversation-voice-design.md` 6.8대로 바꾼다. "됐어"는 판을 닫지만 하루를 돌려보내지는 않는다(같은 문서 6.2 표). 이 계획은 ②-2 뒤에 한다.
+> **시작 전에 고칠 것 (2026-12-14):** 듣는 방식이 "답마다 6초 이어 듣기"에서 "돌려보낼 때까지 계속 듣기"로 바뀌었다. Task 6의 `LISTEN_MS`와 6초 막대는 만들지 않고 `specs/2026-12-14-haru-conversation-voice-design.md` 6.8대로 바꾼다. "됐어"는 판을 닫지만 하루를 돌려보내지는 않는다(같은 문서 6.2 표). 순서는 ②-2 뒤를 추천한다. 먼저 하게 되면 "말하는 중 · ■ 멈춤" 자리만 비워 둔다.
 
 **Goal:** 말풍선·카드·로그를 한 투명 창에 그리던 오버레이를, 캐릭터 창 + 화면 끝 대화 판 + 위쪽 진행 카드 창으로 나누고 모든 표시를 새 규칙으로 보낸다.
 
