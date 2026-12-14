@@ -4289,7 +4289,7 @@ describe('runQuiet, cancelCard, closePanel', () => {
     expect(orch.lastLogged).toEqual(before) // the kill card's line, not a new one
   })
 
-  test('quiet miss with a card that came up meanwhile leaves the card', async () => {
+  test('quiet run whose result comes after a card came up waits for the card', async () => {
     let orchRef: Orchestrator | null = null
     const k = confirmKill()
     const launchApp = vi.fn(async (): Promise<ToolOutcome> => {
@@ -4369,10 +4369,33 @@ describe('runQuiet, cancelCard, closePanel', () => {
       throw new Error('boom')
     })
     const { orch, presented, states } = learnSetup([], { launchApp })
-    vi.spyOn(console, 'error').mockImplementation(() => {})
+    const err = vi.spyOn(console, 'error').mockImplementation(() => {})
     expect(await orch.runQuiet(launch, '디스코드 켜줘')).toBe('miss')
+    expect(JSON.stringify(err.mock.calls)).not.toContain('boom')
+    err.mockRestore()
     expect(presented).toEqual([])
     expect(states.at(-1)).toBe('idle')
+  })
+
+  test('a confirm outcome is a silent miss', async () => {
+    const k = confirmKill()
+    const { orch, presented } = learnSetup([], { launchApp: vi.fn(async () => ({ confirm: { prompt: k.prompt, run: k.run } })) })
+    expect(await orch.runQuiet(launch, '디스코드 켜줘')).toBe('miss')
+    expect(presented).toEqual([])
+    expect(orch.waitingCard).toBeNull()
+  })
+
+  test('quiet showRoutines shows the list, but not while a card waits', async () => {
+    const routines = { list: () => [], add: vi.fn(), remove: vi.fn(), due: vi.fn() } as never
+    const { orch, presented } = learnSetup([], { routines })
+    expect(await orch.runQuiet({ kind: 'showRoutines' }, '루틴 보여줘')).toBe('done')
+    expect(presented).toEqual([bubble('만든 루틴이 없어요')])
+    const e = cardSetup({ routines })
+    vi.mocked(e.deps.match).mockReturnValueOnce({ kind: 'killPort', port: 3000 })
+    await e.orch.handleTranscript('3000 죽여')
+    const n = e.presented.length
+    expect(await e.orch.runQuiet({ kind: 'showRoutines' }, '루틴 보여줘')).toBe('miss')
+    expect(e.presented.length).toBe(n)
   })
 
   test('cancelCard answers no', async () => {

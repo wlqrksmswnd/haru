@@ -615,8 +615,8 @@ export class Orchestrator {
         else if (learned && !site) this.showLearned(o, learned)
         else this.show(o)
       } catch (e) {
-        // no bubble: a video's speech must not show an error either
-        console.error('[haru] quiet run failed:', e instanceof Error ? e.message : String(e))
+        // no bubble, and never the message (it may hold what was said): a video's speech leaves no trace
+        console.error('[haru] quiet run failed:', intent.kind, e instanceof Error ? e.name : typeof e)
       }
     })
     return result
