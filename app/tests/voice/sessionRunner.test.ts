@@ -887,6 +887,87 @@ describe('early runs', () => {
   })
 })
 
+describe('work outside the session', () => {
+  test('the line waits for it, and goes on in spoken order', async () => {
+    const s = setup()
+    const first = gate()
+    s.runner.during(first.wait)
+    await s.say('하루야, 하나')
+    await s.say('소리 줄여 줘')
+    expect(s.orch.calls).toEqual([])
+    first.open()
+    await flush()
+    expect(s.orch.calls.map((c) => c[0])).toEqual(['handle', 'quiet'])
+  })
+
+  test('work that fails does not stop the line', async () => {
+    const s = setup()
+    const first = gate()
+    s.runner.during(first.wait.then(() => Promise.reject(new Error('x'))))
+    await s.say('하루야, 하나')
+    first.open()
+    await flush()
+    expect(s.orch.handled).toEqual(['하나'])
+  })
+
+  test('every one of them is waited for', async () => {
+    const s = setup()
+    const [a, b] = [gate(), gate()]
+    s.runner.during(a.wait)
+    s.runner.during(b.wait)
+    await s.say('하루야, 하나')
+    a.open()
+    await flush()
+    expect(s.orch.handled).toEqual([])
+    b.open()
+    await flush()
+    expect(s.orch.handled).toEqual(['하나'])
+  })
+
+  test('nothing runs early meanwhile', async () => {
+    const s = setup()
+    const first = gate()
+    s.runner.during(first.wait)
+    s.end(s.start(), '하루야 크롬 켜 줘')
+    expect(s.orch.named('runEarly')).toEqual([])
+    first.open()
+    await flush()
+    const t = setup()
+    t.runner.during(Promise.resolve())
+    await flush()
+    t.end(t.start(), '하루야 크롬 켜 줘')
+    expect(t.orch.named('runEarly')).toHaveLength(1)
+  })
+
+  test('its card can be answered by voice, told before the line goes on', async () => {
+    const s = setup()
+    const first = gate()
+    const card = { card: 1 }
+    s.runner.during(
+      first.wait.finally(() => {
+        s.orch.card = card
+        s.runner.cardOpened(true)
+      })
+    )
+    await s.say('하루야, 응') // said before that card came up: it must not answer it
+    first.open()
+    await flush()
+    expect(s.orch.handled).toEqual([])
+    expect(s.orch.card).toBe(card)
+    expect(s.heard().at(-1)).toEqual(note(AGAIN))
+    await s.say('응')
+    expect(s.orch.calls.at(-1)).toEqual(['handle', '응', followup])
+  })
+
+  test('a stop word still acts at once', async () => {
+    const s = setup()
+    s.runner.during(gate().wait)
+    s.orch.card = {}
+    await s.say('취소')
+    expect(s.orch.named('cancelCard')).toHaveLength(1)
+  })
+})
+
 describe('listening state and the end of a session', () => {
   test('listening while any utterance is open, told only on a change', () => {
     const s = setup()

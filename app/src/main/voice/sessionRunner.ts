@@ -98,6 +98,8 @@ export class SessionRunner {
   private readonly line: Work[] = []
   /** Work under way, last started last. More than one only for an answer, or an early run's own sentence. */
   private readonly running: Work[] = []
+  /** Commands under way that came in another way (the first "하루야 …"): see during(). */
+  private outside = 0
   /** The utterance whose command ran early and was not settled yet. `ran`: it finished and was no miss. */
   private early: { u: Utterance; intent: Intent; ran: boolean } | null = null
   /** The last card a command said to Haru opened, and since when it can be answered. */
@@ -124,6 +126,19 @@ export class SessionRunner {
   cardOpened(byVoice: boolean): void {
     const card = this.deps.orch.waitingCard
     this.card = byVoice && card !== null ? { card, at: this.deps.now() } : null
+  }
+
+  /**
+   * A command is at work that did not come in here (the first "하루야 …", a dictation): the line
+   * waits until it is over, however it ends. Its caller reports a failure, not this.
+   */
+  during(work: Promise<unknown>): void {
+    this.outside += 1
+    const over = (): void => {
+      this.outside -= 1
+      this.next()
+    }
+    void work.then(over, over)
   }
 
   /**
@@ -192,7 +207,7 @@ export class SessionRunner {
   /** A safe command in the final live text runs before Whisper is done: only said to Haru, and only when nothing comes before it. */
   private tryEarly(u: Utterance, partial: string): void {
     const { orch, match, log } = this.deps
-    if (this.open.size > 1 || this.running.length > 0 || this.line.length > 0) return
+    if (this.open.size > 1 || this.outside > 0 || this.running.length > 0 || this.line.length > 0) return
     const { heard, rest } = splitSessionWakeWord(partial)
     if (!heard || orch.waitingCard !== null) return
     const intent = earlyIntent(partial, 'wake', match)
@@ -302,7 +317,7 @@ export class SessionRunner {
    */
   private next(): void {
     const w = this.line[0]
-    if (!w || this.running.some((r) => r.u !== w.u || w.kind === 'quiet')) return
+    if (!w || this.outside > 0 || this.running.some((r) => r.u !== w.u || w.kind === 'quiet')) return
     this.line.shift()
     void this.run(w)
   }
