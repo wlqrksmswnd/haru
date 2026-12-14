@@ -38,6 +38,15 @@ export function isDismiss(text: string): boolean {
 }
 
 /**
+ * The whole sentence stops something or sends Haru back, so no second ear is asked about it.
+ * Not "아니": that is an answer, and may have been a yes.
+ */
+export function isStopOrDismiss(text: string): boolean {
+  const key = bare(splitSessionWakeWord(text).rest)
+  return (STOP.has(key) && key !== '아니') || DISMISS.has(key)
+}
+
+/**
  * What to do with a sentence heard while Haru stays beside the user. It may be a video or
  * someone else talking, so without the wake word only the allow-list of sessionPolicy runs.
  * `fresh`: the first words after "하루야" or F8, which count as said to Haru.

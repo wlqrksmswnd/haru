@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'vitest'
 import { matchIntent } from '../../src/main/commands/matcher'
 import type { LearnedMatch } from '../../src/main/learn/phrases'
-import { isDismiss, routeSession, type SessionRoute } from '../../src/main/voice/sessionRoute'
+import { isDismiss, isStopOrDismiss, routeSession, type SessionRoute } from '../../src/main/voice/sessionRoute'
 
 type Ctx = { fresh?: boolean; card?: 'answerable' | 'waiting' | null; learned?: LearnedMatch }
 const route = (text: string, c: Ctx = {}): SessionRoute =>
@@ -195,4 +195,9 @@ test('isDismiss: the five sentences, with or without the wake word', () => {
     expect(isDismiss(t), t).toBe(true)
   for (const t of ['', '하루야', '됐어', '네이버 들어가줘', '학교 가 봐', '이제 가 봐야 해', '별로야, 가 봐'])
     expect(isDismiss(t), t).toBe(false)
+})
+
+test('isStopOrDismiss: whole sentences only, and not "아니", which is an answer', () => {
+  for (const t of ['멈춰', '그만!', '취소', '됐어.', '이제 가 봐', '하루야, 그만']) expect(isStopOrDismiss(t), t).toBe(true)
+  for (const t of ['아니', '응', '', '하루야', '취소해 줘야 해', '노래 멈춰 줘']) expect(isStopOrDismiss(t), t).toBe(false)
 })

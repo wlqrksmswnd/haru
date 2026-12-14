@@ -532,6 +532,33 @@ describe('cards', () => {
     expect(s.orch.handled.at(-1)).toBe('응')
   })
 
+  test('a stop word from Whisper wins over a yes from sherpa', async () => {
+    for (const t of ['멈춰', '그만', '취소', '됐어', '하루야, 멈춰']) {
+      const s = setup()
+      await withCard(s)
+      await s.say(t, '응')
+      expect(s.orch.named('cancelCard'), t).toHaveLength(1)
+      expect(s.orch.handled, t).toEqual(['8080 포트 꺼 줘'])
+      expect(s.heard(), t).not.toContainEqual(note(AGAIN))
+    }
+    const s = setup()
+    await withCard(s)
+    await s.say('이제 가 봐', '네')
+    expect(s.whys).toEqual(['said'])
+    expect(s.orch.handled).toHaveLength(1)
+  })
+
+  test('"아니" against a yes is still a disagreement, alone it cancels', async () => {
+    const s = setup()
+    const card = await withCard(s)
+    await s.say('아니', '네')
+    expect(s.orch.card).toBe(card)
+    expect(s.orch.named('cancelCard')).toEqual([])
+    expect(s.heard().at(-1)).toEqual(note(AGAIN))
+    await s.say('아니', '아니')
+    expect(s.orch.named('cancelCard')).toHaveLength(1)
+  })
+
   test('a disagreement uses up the first words', async () => {
     const s = setup({ bare: true })
     s.orch.card = {}

@@ -6,7 +6,7 @@ import type { Orchestrator } from '../orchestrator'
 import { earlyIntent, sameIntent } from './earlyRun'
 import type { Heard } from './heard'
 import type { VoiceSession } from './session'
-import { routeSession, type SessionRoute } from './sessionRoute'
+import { isStopOrDismiss, routeSession, type SessionRoute } from './sessionRoute'
 import { SpeechTimer } from './speechTimer'
 import { pickAnswer } from './twoEars'
 import type { VoiceEvent } from './voiceClient'
@@ -208,7 +208,8 @@ export class SessionRunner {
     const card = this.cardFor(u)
     const extra: Extra = e.empty ? { empty: e.empty } : {}
     let text = e.text
-    if (card === 'answerable') {
+    // A stop word stands, whatever sherpa heard: it must never turn into a yes
+    if (card === 'answerable' && !isStopOrDismiss(text)) {
       const pick = pickAnswer(text, u.partial, match)
       if (pick && 'conflict' in pick) {
         if (fresh) session.useFresh()
