@@ -4162,6 +4162,14 @@ describe('early run on the live text (stage 3.6 ①)', () => {
     expect(orch.lastEarly).toBeNull()
   })
 
+  test('it tells whether it ran or found nothing', async () => {
+    const { orch, deps } = earlySetup({ t: 0 })
+    expect(await orch.runEarly(chrome, 'wake', '크롬 켜줘')).toBe('done')
+    vi.mocked(deps.launchApp).mockResolvedValueOnce({ present: bubble('못 찾았어요'), miss: true })
+    expect(await orch.runEarly(chrome, 'wake', '크롬 켜줘')).toBe('miss')
+    expect(await orch.runEarly({ kind: 'killPort', port: 3000 }, 'wake', '3000 죽여')).toBe('miss')
+  })
+
   test('a miss while Whisper was still reading: its sentence is handled as usual too', async () => {
     for (const said of ['크롬 켜줘', '엣지 켜줘']) {
       const now = { t: 1000 }
@@ -4294,6 +4302,18 @@ describe('runQuiet, cancelCard, closePanel', () => {
     expect(orch.lastLogged?.by).toBe('rule')
   })
 
+  test('onShow comes right before its own result, and never for a miss', async () => {
+    const { orch, presented } = learnSetup([], { launchApp: launcher() })
+    const at: number[] = []
+    const onShow = (): void => void at.push(presented.length)
+    await orch.runQuiet({ kind: 'launchApp', app: '문' }, '문 열어 줘', undefined, onShow)
+    expect(at).toEqual([])
+    await orch.runQuiet(launch, '디스코드 켜줘', undefined, onShow)
+    await orch.runQuiet({ kind: 'showRoutines' }, '루틴 보여줘', undefined, onShow)
+    expect(at).toEqual([0, 1])
+    expect(presented).toHaveLength(2)
+  })
+
   test('quiet miss shows nothing and keeps the card', async () => {
     const k = confirmKill()
     const { orch, presented, deps, learning, interpret } = learnSetup([], { launchApp: launcher(), killPort: k.killPort })
@@ -4329,8 +4349,10 @@ describe('runQuiet, cancelCard, closePanel', () => {
     })
     const s = learnSetup([], { launchApp })
     orchRef = s.orch
-    expect(await s.orch.runQuiet(launch, '디스코드 켜줘')).toBe('done')
+    const onShow = vi.fn()
+    expect(await s.orch.runQuiet(launch, '디스코드 켜줘', undefined, onShow)).toBe('done')
     expect(s.presented).toEqual([]) // the result waits, the card stays
+    expect(onShow).not.toHaveBeenCalled()
     expect(s.orch.waitingCard).not.toBeNull()
   })
 

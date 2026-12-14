@@ -555,10 +555,11 @@ export class Orchestrator {
   /**
    * Runs a safe rule command on the live text before Whisper is done (stage 3.6 ①), the same way
    * the rules would. Never while a card waits for an answer, never a kind outside EARLY_KINDS.
-   * A miss is not shown: Whisper's sentence is handled as usual then.
+   * A miss is not shown: Whisper's sentence is handled as usual then. 'done' also for an error
+   * (it was shown).
    */
-  async runEarly(intent: Intent, source: SpeechSource, text = ''): Promise<void> {
-    if (this.waitingCard !== null || !EARLY_KINDS.has(intent.kind)) return
+  async runEarly(intent: Intent, source: SpeechSource, text = ''): Promise<'done' | 'miss'> {
+    if (this.waitingCard !== null || !EARLY_KINDS.has(intent.kind)) return 'miss'
     this.earlyResult = null
     let finish = (): void => {}
     const done = new Promise<void>((resolve) => (finish = resolve))
@@ -579,6 +580,7 @@ export class Orchestrator {
     } finally {
       finish()
     }
+    return early.missed ? 'miss' : 'done'
   }
 
   /**
@@ -586,13 +588,20 @@ export class Orchestrator {
    * is harmless at once (riskOf 'now') and only while no card waits. Shown and logged like a rule
    * command (source 'session'); a learned phrase also counts as used. 'miss' leaves no trace: no
    * bubble, no history line, no name guess, AI or candidate card, and a waiting card stays. An
-   * early run of another sentence is not touched.
+   * early run of another sentence is not touched. `onShow` is called right before this command's
+   * own result shows (not for one that waits behind a card, nor for a notice that comes meanwhile).
    */
-  async runQuiet(intent: Intent, text: string, learned?: LearnedMatch): Promise<'done' | 'miss'> {
+  async runQuiet(
+    intent: Intent,
+    text: string,
+    learned?: LearnedMatch,
+    onShow?: () => void
+  ): Promise<'done' | 'miss'> {
     if (riskOf(intent) !== 'now' || this.waitingCard !== null) return 'miss'
     if (!isExec(intent)) {
       // "루틴 보여줘": the list, with no tool behind it
       if (intent.kind !== 'showRoutines') return 'miss'
+      onShow?.()
       this.showRoutines()
       return 'done'
     }
@@ -614,8 +623,9 @@ export class Orchestrator {
         if (learned) this.safely(() => this.deps.learning?.used(learned.key))
         this.log(u, learned ? 'learned' : 'rule', resultOf(o), ran)
         // a card may have come up while the tool ran: the result waits for it
-        if (!this.isFree()) this.notifyWhenFree(o.present)
-        else if (learned && !site) this.showLearned(o, learned)
+        if (!this.isFree()) return this.notifyWhenFree(o.present)
+        onShow?.()
+        if (learned && !site) this.showLearned(o, learned)
         else this.show(o)
       } catch (e) {
         // no bubble, and never the message (it may hold what was said): a video's speech leaves no trace
