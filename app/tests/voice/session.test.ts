@@ -101,6 +101,19 @@ test('"하루야" alone while beside opens a new window, and nothing while resti
   expect(calls).toHaveLength(2)
 })
 
+test('after "하루야" alone the window runs from when it ended, not from when it was read', () => {
+  const { clock, session } = setup()
+  session.summon('wake', false)
+  const ended = clock.t + 60_000
+  clock.t = ended + 2_000 // Whisper took two seconds to read it
+  session.called(ended)
+  expect(session.isFresh(ended - 1)).toBe(false)
+  expect(session.isFresh(ended)).toBe(true)
+  expect(session.isFresh(ended + 500)).toBe(true) // begun while "하루야" was still being read
+  expect(session.isFresh(ended + FRESH_MS)).toBe(true)
+  expect(session.isFresh(ended + FRESH_MS + 1)).toBe(false)
+})
+
 test('dismiss stops listening once and says why', () => {
   const { clock, calls, session } = setup()
   expect(session.dismiss('menu')).toBe(false)

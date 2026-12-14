@@ -161,6 +161,7 @@ for (const [name, cases] of rows) {
 
 describe('learned phrases', () => {
   const slack: LearnedMatch = { key: '업무 준비', intent: { kind: 'launchApp', app: 'Slack' } }
+  const ask: LearnedMatch = { key: '화면 좀', intent: { kind: 'askScreen', question: '이거 뭐야', where: false } }
   const kill: LearnedMatch = { key: '{} 날려', intent: { kind: 'killPort', port: 3000 } }
 
   test('one with little harm runs quietly', () => {
@@ -173,6 +174,7 @@ describe('learned phrases', () => {
   })
 
   test('the risk table and a waiting card hold for it too', () => {
+    expect(route('화면 좀', { learned: ask })).toStrictEqual(needWake)
     expect(route('삼천 날려', { learned: kill })).toStrictEqual(needWake)
     expect(route('업무 준비', { learned: slack, card: 'waiting' })).toStrictEqual(needWake)
   })

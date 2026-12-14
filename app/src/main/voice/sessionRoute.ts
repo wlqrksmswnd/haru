@@ -84,5 +84,5 @@ export function routeSession(
   if (command === null || riskOf(command) === 'answer') return { kind: 'ignore', reason: 'not for haru' }
   // The result of a command takes the waiting card away, which a video must not do
   if (riskOf(command) !== 'now' || ctx.card !== null) return { kind: 'hint', hint: 'needWake' }
-  return learned ? { kind: 'quiet', text: said, intent: command, learned } : { kind: 'quiet', text: said, intent: command }
+  return { kind: 'quiet', text: said, intent: command, ...(learned ? { learned } : {}) }
 }

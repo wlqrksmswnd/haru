@@ -10,7 +10,7 @@ export type DismissWhy = 'said' | 'hotkey' | 'menu' | 'game' | 'lock' | 'sleep' 
  */
 export class VoiceSession {
   private on = false
-  /** When the window for the first words opened; null when there is none. */
+  /** When the window for the first words begins; null when there is none. */
   private freshFrom: number | null = null
 
   constructor(
@@ -36,9 +36,9 @@ export class VoiceSession {
     this.deps.changed(true, null)
   }
 
-  /** "하루야" alone, heard while beside the user. */
-  called(): void {
-    if (this.on) this.freshFrom = this.deps.now()
+  /** "하루야" alone, heard while beside the user. `since`: when that utterance ended (its speechEnd), not when it was read. */
+  called(since: number = this.deps.now()): void {
+    if (this.on) this.freshFrom = since
   }
 
   /** False, with nothing done, when Haru was resting already. */

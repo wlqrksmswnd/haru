@@ -1,4 +1,7 @@
 // Whisper spells the wake word in a few ways; extend the variants from real transcripts.
+// Two rules: splitWakeWord for a recording the wake recognizer started (any first syllable), and
+// splitSessionWakeWord for speech heard while Haru stays beside the user (only spellings seen).
+// Everything else is the same for both.
 // After 야/아 must come the end or a space/punctuation, so "하루아침에" is not a wake word.
 //
 // The wake recording starts a little before "하루야", so the transcript may also begin with
