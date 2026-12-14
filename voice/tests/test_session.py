@@ -56,6 +56,10 @@ class FakeRec:
         for f in frames:
             self.q.put(f)
 
+    def open_owned(self, carry, guard=None):
+        pre = self.open_stream(carry, guard)
+        return None if pre is None else (self.token, pre)
+
     def open_stream(self, carry, guard=None):
         self.opens.append(carry)
         if self.open_fails > 0:
@@ -81,7 +85,7 @@ class FakeRec:
         if token is None or token == self.token:
             self.held = False
 
-    def reopen(self):
+    def reopen(self, guard=None):
         self.reopens += 1
         if self.reopen_fails > 0:
             self.reopen_fails -= 1
@@ -96,7 +100,7 @@ class FakeRec:
 
 class Harness:
     def __init__(self, rec=None, partial_factory=None, retry_wait=0.0, vad_factory=None, on_audio=None,
-                 ack_wait=3.0, join_wait=3.0):
+                 ack_wait=3.0, join_wait=3.0, prev_wait=10.0):
         self.rec = rec or FakeRec()
         self.vads = []
 
@@ -122,7 +126,7 @@ class Harness:
         self.loop = SessionLoop(
             self.rec, emit, on_audio or default_audio, vad_factory=vad_factory,
             partial_factory=partial_factory, retry_wait=retry_wait,
-            ack_wait=ack_wait, join_wait=join_wait,
+            ack_wait=ack_wait, join_wait=join_wait, prev_wait=prev_wait,
         )
 
     def types(self):
@@ -557,3 +561,138 @@ def test_start_after_self_end_never_gets_a_stale_status(make):
     h.loop.start(carry=False)
     assert [e["on"] for e in h.events if e["type"] == "sessionStatus"] == [False]  # 옛 실행 것 하나뿐
     assert h.loop.active is True
+
+
+# --- 장치 공유 / pause 확인 / 앞 스레드 기다리는 한계 ---
+
+
+class FakeSd:
+    """열린 스트림 수와 순서를 센다. gate가 닫혀 있으면 첫 InputStream 생성이 거기서 기다린다."""
+
+    def __init__(self, gate=None):
+        import types
+
+        self.gate = gate
+        self.streams = []
+        self.calls = []
+        outer = self
+
+        class Stream:
+            def __init__(self, callback=None, **kw):
+                self.callback = callback
+                self.active = False
+                self.closed = False
+                if outer.gate is not None and not outer.streams:
+                    outer.streams.append(self)
+                    outer.gate.wait(10)
+                else:
+                    outer.streams.append(self)
+
+            def start(self):
+                self.active = True
+
+            def close(self):
+                self.active = False
+                self.closed = True
+
+        self.mod = types.SimpleNamespace(
+            InputStream=Stream,
+            _terminate=lambda: self.calls.append("terminate"),
+            _initialize=lambda: self.calls.append("initialize"),
+        )
+
+    def live(self):
+        return [st for st in self.streams if not st.closed]
+
+
+def test_timed_out_stop_then_record_shares_one_stream(monkeypatch):
+    import sys
+
+    from haru_voice.recorder import FRAME_SAMPLES, Recorder
+
+    gate = threading.Event()
+    sd = FakeSd(gate)
+    monkeypatch.setitem(sys.modules, "sounddevice", sd.mod)
+    rec = Recorder()
+    loop = SessionLoop(rec, lambda e: None, lambda s, a: None, vad_factory=FakeVad,
+                       ack_wait=0.1, join_wait=0.1, retry_wait=0.01)
+    try:
+        loop.start(carry=False)  # 첫 스트림을 여는 중(느림)
+        assert loop.stop() is False
+        out = {}
+
+        def run_record():
+            out["audio"] = rec.record(dictation=True)
+
+        t = threading.Thread(target=run_record, daemon=True)
+        t.start()  # 장치 락을 기다린다
+        time.sleep(0.2)
+        gate.set()  # 느린 열기가 끝나면 record()는 그 스트림을 쓴다
+        end = time.monotonic() + 3
+        while rec._buffer._queue is None and time.monotonic() < end:
+            time.sleep(0.005)
+        live = sd.live()
+        assert len(live) == 1  # 열린 스트림은 하나뿐
+        frames = [np.full(FRAME_SAMPLES, 0.2, "float32") + i * 1e-4 for i in range(10)] + [
+            np.zeros(FRAME_SAMPLES, "float32")
+        ] * 80
+        for f in frames:
+            live[0].callback(f[:, None], FRAME_SAMPLES, None, None)
+        t.join(5)
+        audio = out["audio"]
+        loud_first = audio[:: FRAME_SAMPLES][:10]
+        assert len([x for x in loud_first if x > 0.1]) == 10  # 프레임마다 한 번씩만 들어갔다
+        assert audio.size == (10 + 67) * FRAME_SAMPLES  # 말 10프레임 + 끝 무음 67프레임, 중복 없음
+    finally:
+        gate.set()
+        loop.stop()
+
+
+def test_pause_is_false_while_the_thread_is_stuck_every_time(make):
+    slow = SlowOpenRecorder()
+    loop = SessionLoop(slow.rec, lambda e: None, lambda s, a: None, vad_factory=FakeVad, ack_wait=0.05, join_wait=0.05)
+    try:
+        loop.start(carry=False)
+        assert loop.pause() is False
+        assert loop.pause() is False  # 두 번째도 확인한다
+        assert loop.stop() is False
+        assert loop.pause() is False  # 멈추려 했지만 아직 안 끝난 스레드
+        slow.gate.set()
+        assert loop.stop() is True
+        assert loop.pause() is True
+    finally:
+        slow.gate.set()
+        loop.stop()
+
+
+def test_pause_counts_previous_threads_still_alive():
+    slow = SlowOpenRecorder()
+    loop = SessionLoop(slow.rec, lambda e: None, lambda s, a: None, vad_factory=FakeVad,
+                       ack_wait=0.05, join_wait=0.05, prev_wait=30)
+    try:
+        loop.start(carry=False)
+        loop.stop()
+        loop.start(carry=False)  # 앞 스레드가 아직 산다
+        assert loop.pause() is False
+    finally:
+        slow.gate.set()
+        loop.stop()
+
+
+def test_waiting_for_a_stuck_previous_thread_gives_up_with_mic_status():
+    slow = SlowOpenRecorder()
+    events = []
+    loop = SessionLoop(slow.rec, events.append, lambda s, a: None, vad_factory=FakeVad,
+                       ack_wait=0.05, join_wait=0.05, prev_wait=0.2)
+    try:
+        loop.start(carry=False)
+        loop.stop()
+        loop.start(carry=False)
+        end = time.monotonic() + 3
+        while loop.active and time.monotonic() < end:
+            time.sleep(0.01)
+        assert loop.active is False
+        assert [e["reason"] for e in events if e["type"] == "sessionStatus"] == ["mic"]
+    finally:
+        slow.gate.set()
+        loop.stop()

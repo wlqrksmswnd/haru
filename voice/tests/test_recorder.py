@@ -453,16 +453,15 @@ def test_next_frame_and_close_stream():
 
 def test_stale_token_cannot_read_or_end_the_current_queue():
     rec = _active_recorder()
-    rec.open_stream(carry=False)
-    old = rec.token
+    old, _ = rec.open_owned(carry=False)
     rec.close_stream(old)
-    rec.open_stream(carry=False)  # 다른 쪽(받아쓰기 녹음 등)이 가져갔다
-    assert rec.token != old
+    new, _ = rec.open_owned(carry=False)  # 다른 쪽(받아쓰기 녹음 등)이 가져갔다
+    assert new != old
     rec._buffer.push(frame(5))
     assert rec.next_frame(old) is None  # 옛 주인은 읽지 못하고
     rec.close_stream(old)  # 놓지도 못한다
-    assert rec.next_frame(rec.token)[0] == 5
-    rec.close_stream(rec.token)
+    assert rec.next_frame(new)[0] == 5
+    rec.close_stream(new)
     assert rec.next_frame() is None
 
 
@@ -511,3 +510,52 @@ def test_note_noise_moves_the_floor():
     for _ in range(300):
         rec.note_noise(0.005)
     assert rec.threshold() == pytest.approx(0.015)
+
+
+def test_reopen_tries_initialize_even_when_terminate_fails(monkeypatch):
+    import sys
+    import types
+
+    from haru_voice.recorder import Recorder
+
+    calls = []
+
+    def bad_terminate():
+        calls.append("terminate")
+        raise OSError("x")
+
+    class Stream:
+        active = True
+
+        def __init__(self, **kw):
+            pass
+
+        def start(self):
+            calls.append("start")
+
+        def close(self):
+            pass
+
+    sd = types.SimpleNamespace(
+        InputStream=Stream, _terminate=bad_terminate, _initialize=lambda: calls.append("initialize")
+    )
+    monkeypatch.setitem(sys.modules, "sounddevice", sd)
+    assert Recorder().reopen() is True
+    assert calls == ["terminate", "initialize", "start"]
+
+
+def test_reopen_with_a_refusing_guard_touches_nothing(monkeypatch):
+    import sys
+    import types
+
+    from haru_voice.recorder import Recorder
+
+    calls = []
+    sd = types.SimpleNamespace(
+        InputStream=lambda **kw: calls.append("open"),
+        _terminate=lambda: calls.append("terminate"),
+        _initialize=lambda: calls.append("initialize"),
+    )
+    monkeypatch.setitem(sys.modules, "sounddevice", sd)
+    assert Recorder().reopen(guard=lambda: False) is False
+    assert calls == []

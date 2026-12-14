@@ -133,11 +133,16 @@ class MicBuffer:
             return None
         return float(np.percentile(levels, NOISE_PERCENTILE))
 
-    def begin(
-        self, preroll_frames: Optional[int] = None, guard: Optional[Callable[[], bool]] = None
-    ) -> Optional[list[np.ndarray]]:
+    def begin(self, preroll_frames: Optional[int] = None) -> list[np.ndarray]:
         """듣기 시작: 직전 프레임 중 뒤쪽 preroll_frames개(None이면 전부)를 돌려주고,
-        이후 프레임은 next()로 받는다. guard가 False를 돌려주면(락 안에서 확인) 큐를 가지지 않고 None."""
+        이후 프레임은 next()로 받는다."""
+        return self.begin_owned(preroll_frames)[1]
+
+    def begin_owned(
+        self, preroll_frames: Optional[int] = None, guard: Optional[Callable[[], bool]] = None
+    ) -> Optional[tuple[int, list[np.ndarray]]]:
+        """begin()과 같되 (큐 번호, 직전 프레임)을 함께 돌려준다. 번호는 next(token)·end(token)에 쓴다.
+        guard가 False를 돌려주면(락 안에서 확인) 큐를 가지지 않고 None."""
         with self._lock:
             if guard is not None and not guard():
                 return None
@@ -148,7 +153,7 @@ class MicBuffer:
                 pre = pre[max(0, len(pre) - preroll_frames) :] if preroll_frames > 0 else []
             self._preroll.clear()
             self._queue = queue.Queue()
-            return pre
+            return self.token, pre
 
     def next(self, timeout: float, token: Optional[int] = None) -> Optional[np.ndarray]:
         q = self._queue
@@ -247,6 +252,8 @@ class Recorder:
     def __init__(self) -> None:
         self._buffer = MicBuffer()
         self._stream = None
+        # 장치(스트림) 열기·닫기·다시 초기화는 한 번에 한 쪽만. 오디오 콜백은 이 락을 잡지 않는다.
+        self._dev_lock = threading.RLock()
 
     def start(self) -> None:
         """마이크를 연다. 실패해도 죽지 않고, 다음 record()에서 다시 시도한다."""
@@ -258,6 +265,10 @@ class Recorder:
     def _open(self) -> None:
         import sounddevice as sd
 
+        with self._dev_lock:
+            self._open_locked(sd)
+
+    def _open_locked(self, sd) -> None:
         self._close()
 
         def callback(indata, frames, time, status):  # 오디오 스레드
@@ -273,7 +284,21 @@ class Recorder:
         stream.start()
         self._stream = stream
 
+    def _ensure_open(self, guard: Optional[Callable[[], bool]] = None) -> bool:
+        """스트림이 살아 있지 않으면 연다. 락을 기다리는 사이 다른 쪽이 열어 두었으면 그것을 쓴다.
+        기다린 끝에 guard가 False면 열지 않고 False."""
+        with self._dev_lock:
+            if guard is not None and not guard():
+                return False
+            if self._stream is None or not self._stream.active:
+                self._open()
+            return True
+
     def _close(self) -> None:
+        with self._dev_lock:
+            self._close_locked()
+
+    def _close_locked(self) -> None:
         stream, self._stream = self._stream, None
         if stream is None:
             return
@@ -287,17 +312,19 @@ class Recorder:
 
     # --- 계속 듣기(SessionLoop): record() 대신 프레임을 하나씩 받는다 ---
 
-    @property
-    def token(self) -> int:
-        """가장 최근에 open_stream으로 가진 큐의 번호."""
-        return self._buffer.token
-
     def open_stream(self, carry: bool, guard: Optional[Callable[[], bool]] = None) -> Optional[list[np.ndarray]]:
         """프레임을 next_frame()으로 받기 시작한다. carry면 쌓인 직전 소리 전부(약 2초), 아니면 0.5초.
         마이크가 안 열리면 예외. 여는 데 오래 걸린 사이 guard가 False가 되면 큐를 가지지 않고 None."""
-        if self._stream is None or not self._stream.active:
-            self._open()
-        return self._buffer.begin(None if carry else PREROLL_FRAMES, guard)
+        got = self.open_owned(carry, guard)
+        return None if got is None else got[1]
+
+    def open_owned(
+        self, carry: bool, guard: Optional[Callable[[], bool]] = None
+    ) -> Optional[tuple[int, list[np.ndarray]]]:
+        """open_stream과 같되 (큐 번호, 직전 소리)를 함께 돌려준다. 번호는 next_frame·close_stream에 쓴다."""
+        if not self._ensure_open(guard):
+            return None
+        return self._buffer.begin_owned(None if carry else PREROLL_FRAMES, guard)
 
     def next_frame(self, token: Optional[int] = None) -> Optional[np.ndarray]:
         """프레임 하나. FRAME_WAIT_SECONDS 안에 안 오면 None(마이크가 멈춘 것).
@@ -309,19 +336,24 @@ class Recorder:
         token을 주면 그 큐의 주인일 때만."""
         self._buffer.end(token)
 
-    def reopen(self) -> None:
-        """장치 스트림을 닫고 새로 연다. 받는 큐는 그대로다. 실패하면 예외."""
+    def reopen(self, guard: Optional[Callable[[], bool]] = None) -> bool:
+        """장치 스트림을 닫고 새로 연다. 받는 큐는 그대로다. 실패하면 예외.
+        락을 기다린 끝에 guard가 False면(세션이 이미 끝났다) 아무것도 건드리지 않고 False."""
         import sounddevice as sd
 
-        self._close()
-        # PortAudio는 시작할 때 한 번만 장치 목록을 읽는다. 마이크를 뽑았다 꽂거나 바꿨으면
-        # 다시 초기화하지 않으면 새 장치를 영영 못 찾는다.
-        try:
-            sd._terminate()
-            sd._initialize()
-        except Exception as e:
-            print(f"[haru_voice] audio reinit failed: {type(e).__name__}: {e}", file=sys.stderr, flush=True)
-        self._open()
+        with self._dev_lock:
+            if guard is not None and not guard():
+                return False
+            self._close()
+            # PortAudio는 시작할 때 한 번만 장치 목록을 읽는다. 마이크를 뽑았다 꽂거나 바꿨으면
+            # 다시 초기화하지 않으면 새 장치를 영영 못 찾는다. 둘은 따로 시도한다(앞이 실패해도 뒤는 한다).
+            for name in ("_terminate", "_initialize"):
+                try:
+                    getattr(sd, name)()
+                except Exception as e:
+                    print(f"[haru_voice] audio {name} failed: {type(e).__name__}: {e}", file=sys.stderr, flush=True)
+            self._open()
+            return True
 
     def note_noise(self, level: float) -> None:
         self._buffer.note_noise(level)
@@ -345,8 +377,7 @@ class Recorder:
         followup=True(카드 뒤 후속 듣기)면 짧은 소리로는 시작하지 않고, 말 시작을 더 오래
         기다리며, 끝내 말이 없으면 빈 배열이다.
         """
-        if self._stream is None or not self._stream.active:
-            self._open()  # 실패하면 예외 → 서버가 error 줄로 보낸다
+        self._ensure_open()  # 실패하면 예외 → 서버가 error 줄로 보낸다
         threshold = speech_threshold(self._buffer.noise_floor())  # begin 전에: 녹음 소리는 들어가지 않는다
         pre = self._buffer.begin(preroll_frames)
         if wake:

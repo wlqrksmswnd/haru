@@ -12,6 +12,7 @@ on_audio로 넘기기만 한다(UtteranceQueue에 넣는 일). 막히면 마이�
 """
 import sys
 import threading
+import time
 from collections import deque
 from typing import Callable, Optional
 
@@ -24,6 +25,7 @@ QUEUE_MAX = 5  # 받아쓰기 대기: 이보다 쌓이면 가장 오래된 말�
 MAX_RETRIES = 5  # 마이크를 다시 여는 횟수
 ACK_WAIT = 3.0  # start/pause/resume이 스레드를 기다리는 한계
 JOIN_WAIT = 3.0
+PREV_WAIT = 10.0  # 앞 실행의 스레드가 끝나길 기다리는 한계. 넘으면 마이크 문제로 끝낸다
 PREV_POLL = 0.02  # 앞 실행이 끝나길 기다리며 stop을 확인하는 간격
 
 
@@ -93,6 +95,7 @@ class SessionLoop:
         retry_wait: float = 1.0,
         ack_wait: float = ACK_WAIT,
         join_wait: float = JOIN_WAIT,
+        prev_wait: float = PREV_WAIT,
     ):
         self._rec = recorder
         self._emit = emit
@@ -102,6 +105,7 @@ class SessionLoop:
         self._retry_wait = retry_wait
         self._ack_wait = ack_wait
         self._join_wait = join_wait
+        self._prev_wait = prev_wait
         self._state_lock = threading.Lock()  # start/stop과 active
         self._emit_lock = threading.Lock()  # 내보내기와 stop 표시: stop 뒤에는 아무것도 나가지 않는다
         self._run: Optional[_Run] = None
@@ -125,23 +129,26 @@ class SessionLoop:
             run.thread.start()
         run.opened.wait(self._ack_wait)  # 마이크 큐를 쥔 뒤(호출어 쪽이 쉰 뒤)에 돌아온다
 
-    def stop(self) -> None:
+    def stop(self) -> bool:
+        """멈춘다. 스레드가 제때 끝나지 않았으면 False(그 마이크는 아직 놓이지 않았을 수 있다)."""
         with self._state_lock:
             run = self._run
             t = run.thread if run is not None else None
         if run is None:
-            return
+            return True
         with self._emit_lock:
             run.stop = True
         with run.cv:
             run.cv.notify_all()
         if t is not None and t is not threading.current_thread():
             t.join(timeout=self._join_wait)
-            if t.is_alive():
-                _log("session thread did not stop in time")
+        alive = t is not None and t.is_alive()
+        if alive:
+            _log("session thread did not stop in time")
         with self._state_lock:
             if self._run is run:
                 self.active = False
+        return not alive
 
     def pause(self) -> bool:
         """받아쓰기 녹음을 위해 마이크 큐를 놓는다. 제때 못 놓았으면 False(그 마이크를 쓰면 안 된다)."""
@@ -150,12 +157,12 @@ class SessionLoop:
         if run is None:
             return True
         with run.cv:
-            if run.done or run.paused or run.stop:
-                return True  # 쥐고 있지 않거나 이미 놓았다
-            run.released.clear()
-            run.paused = True
-            run.cv.notify_all()
-        if not run.released.wait(self._ack_wait):
+            if not (run.done or run.paused or run.stop):
+                run.released.clear()
+                run.paused = True
+                run.cv.notify_all()
+        # 이미 멈춘 실행도 스레드가 끝나야(또는 놓았다고 알려야) released가 선다. 앞 실행의 스레드도 다 끝나야 한다
+        if not run.released.wait(self._ack_wait) or any(t.is_alive() for t in run.prev):
             _log("session thread did not release the mic in time")
             return False
         return True
@@ -256,19 +263,22 @@ class SessionLoop:
                 _log(f"mic reopen failed: {type(e).__name__}: {e}")
         return _LOST
 
+    @staticmethod
+    def _wanted(run: _Run) -> Callable[[], bool]:
+        """장치·큐를 만지기 직전에 확인한다: 그 사이 stop/pause가 왔으면 건드리지 않는다."""
+        return lambda: not (run.stop or run.paused)
+
     def _acquire(self, run: _Run, carry: bool):
         """마이크 큐를 쥐고 직전 소리를 돌려준다. 안 열리면 1초 간격으로 다시 시도."""
         run.streak = 0
 
-        def wanted() -> bool:  # 여는 데 오래 걸린 사이 stop/pause가 왔으면 큐를 가지지 않는다
-            return not (run.stop or run.paused)
-
+        wanted = self._wanted(run)
         try:
-            pre = self._rec.open_stream(carry, wanted)
+            got = self._rec.open_owned(carry, wanted)
             run.opened.set()
-            if pre is None:
+            if got is None:
                 return _INTERRUPTED
-            run.token = self._rec.token
+            run.token, pre = got
             run.holding = True
             return pre
         except Exception as e:
@@ -276,25 +286,32 @@ class SessionLoop:
         run.opened.set()
 
         def again():
-            self._rec.reopen()
-            return self._rec.open_stream(carry, wanted)
+            if self._rec.reopen(wanted) is False:
+                return None
+            return self._rec.open_owned(carry, wanted)
 
-        pre = self._retry(run, again)
-        if pre is None:
+        got = self._retry(run, again)
+        if got is None:
             return _INTERRUPTED
-        if pre is not _LOST and pre is not _INTERRUPTED:
-            run.token = self._rec.token
-            run.holding = True
+        if got is _LOST or got is _INTERRUPTED:
+            return got
+        run.token, pre = got
+        run.holding = True
         return pre
 
     def _loop(self, run: _Run, carry: bool) -> None:
         rec = self._rec
         # 앞 실행의 스레드(늦게 끝나는 중)가 마이크를 다 놓은 뒤에야 시작한다. 기다리는 동안에도 stop은 먹는다
+        deadline = time.monotonic() + self._prev_wait
         for t in run.prev:
             while t.is_alive():
                 with run.cv:
                     if run.stop:
                         return
+                if time.monotonic() >= deadline:
+                    _log("previous session thread never finished")
+                    self._finish(run, "mic")
+                    return
                 t.join(PREV_POLL)
         run.vad = self._vad_factory()
         run.seg = Segmenter(run.vad.push, rec.threshold, rec.note_noise)
@@ -330,7 +347,8 @@ class SessionLoop:
             if frame is None:
                 # 마이크가 멈췄다: 모으던 말을 닫고 장치를 다시 연다
                 self._drop(run, emit=True)
-                result = self._retry(run, rec.reopen)
+                wanted = self._wanted(run)
+                result = self._retry(run, lambda: rec.reopen(wanted))
                 if result is _LOST:
                     self._finish(run, "mic")
                     return
