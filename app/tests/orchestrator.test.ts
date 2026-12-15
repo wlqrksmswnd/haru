@@ -1,7 +1,7 @@
 import { describe, expect, test, vi } from 'vitest'
 import { matchIntent as matchIntentReal } from '../src/main/commands/matcher'
 import { Orchestrator, type Deps, type HaruState } from '../src/main/orchestrator'
-import type { Intent, Presentation, ToolOutcome } from '../src/main/commands/types'
+import type { Intent, PresentMeta, Presentation, ToolOutcome } from '../src/main/commands/types'
 import type { Project } from '../src/main/context/projects'
 import { TimerBook, type TimerEntry } from '../src/main/routine/timers'
 import { RoutineBook } from '../src/main/routine/routines'
@@ -200,7 +200,7 @@ test('tool throwing → bubble "문제가 생겼어요: <message>" and state idl
     { kind: 'checkPort', port: 1 }
   )
   await orch.handleTranscript('x')
-  expect(presented).toEqual([bubble('문제가 생겼어요: boom')])
+  expect(presented).toEqual([{ ...bubble('문제가 생겼어요: boom'), tone: 'danger' }])
   expect(states).toEqual(['working', 'idle'])
 })
 
@@ -214,7 +214,7 @@ test('pending run throwing → bubble "문제가 생겼어요: <message>", state
   vi.mocked(deps.match).mockReturnValueOnce({ kind: 'killPort', port: 3000 })
   await orch.handleTranscript('x')
   await orch.handleAction('yes')
-  expect(presented[1]).toEqual(bubble('문제가 생겼어요: nope'))
+  expect(presented[1]).toEqual({ ...bubble('문제가 생겼어요: nope'), tone: 'danger' })
   expect(states.at(-1)).toBe('idle')
   await orch.handleAction('yes')
   expect(run).toHaveBeenCalledTimes(1)
@@ -4520,4 +4520,56 @@ describe('runQuiet, cancelCard, closePanel', () => {
     scheduled.forEach((f) => f())
     expect(presented).toEqual([bubble('나중에')])
   })
+})
+
+// ── Where a presentation comes from (stage 3.6 ③) ──
+
+function metaSetup() {
+  const s = deferSetup()
+  const metas: { p: Presentation; meta: PresentMeta }[] = []
+  let t = 0
+  const timers: (() => void)[] = []
+  const orch = new Orchestrator({
+    ...s.deps,
+    now: () => t,
+    schedule: (fn) => void timers.push(fn),
+    present: (p, meta) => metas.push({ p, meta })
+  })
+  return { ...s, orch, metas, flush: () => timers.splice(0).forEach((f) => f()), advance: (ms: number) => (t += ms) }
+}
+
+test('a reply and a notice are told apart', () => {
+  const { orch, metas } = metaSetup()
+  orch.notify(bubble('a'))
+  orch.notifyWhenFree(bubble('b'), { priority: true })
+  orch.notifyWhenFree(bubble('c'))
+  expect(metas.map((x) => x.meta)).toEqual([{ from: 'reply' }, { from: 'notice', priority: true }, { from: 'notice' }])
+})
+
+test('a deferred notice keeps its meta', async () => {
+  const { orch, metas, deps, flush, advance } = metaSetup()
+  vi.mocked(deps.match).mockReturnValueOnce({ kind: 'killPort', port: 3000 })
+  await orch.handleTranscript('3000 포트 꺼줘')
+  orch.notifyWhenFree(bubble('타이머'), { priority: true })
+  advance(30_000)
+  flush()
+  expect(metas.at(-1)).toEqual({ p: bubble('타이머'), meta: { from: 'notice', priority: true } })
+})
+
+test('progress is shown without dropping the waiting confirm', async () => {
+  const { orch, metas, deps, run } = metaSetup()
+  vi.mocked(deps.match).mockReturnValueOnce({ kind: 'killPort', port: 3000 })
+  await orch.handleTranscript('3000 포트 꺼줘')
+  orch.progress({ kind: 'progress', id: 'agent', title: 't' })
+  expect(metas.at(-1)).toEqual({ p: { kind: 'progress', id: 'agent', title: 't' }, meta: { from: 'notice' } })
+  await orch.handleAction('yes')
+  expect(run).toHaveBeenCalledTimes(1)
+})
+
+test('the cancel button of a progress card stops the delegated work', async () => {
+  const cancel = vi.fn((): ToolOutcome => ({ present: bubble('그만뒀어요') }))
+  const { orch, presented } = setup({ agent: { cancel, delegate: vi.fn(), status: vi.fn(), act: vi.fn() } })
+  await orch.handleAction('agentCancel')
+  expect(cancel).toHaveBeenCalledTimes(1)
+  expect(presented).toEqual([bubble('그만뒀어요')])
 })

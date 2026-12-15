@@ -7,6 +7,8 @@ import {
   type Intent,
   type PendingAction,
   type Presentation,
+  type PresentMeta,
+  type ProgressP,
   type ToolOutcome
 } from './commands/types'
 import { CORRECTION_TTL_MS, matchCorrection } from './ai/correction'
@@ -177,7 +179,7 @@ export type Deps = {
   safeMode?: () => boolean
   /** actions.jsonl for integration calls that are not reads: the argument names, never values. */
   logAction?: (e: McpAction) => void
-  present: (p: Presentation) => void
+  present: (p: Presentation, meta: PresentMeta) => void
   /** Closes the overlay's bubble, card and log without showing anything (IPC 'haru:close'). */
   close?: () => void
   setState: (s: HaruState) => void
@@ -191,6 +193,7 @@ export type McpAction = { op: 'mcp'; integration: string; tool: string; keys: st
 type IntegrationCall = Extract<ExecIntent, { kind: 'integrationCall' }>
 
 const bubble = (text: string): Presentation => ({ kind: 'bubble', text })
+const noticeMeta = (priority: boolean): PresentMeta => ({ from: 'notice', ...(priority ? { priority } : {}) })
 /** How `run` was asked: see its comment. */
 type RunHow = { said?: string; step?: true; noAi?: true }
 /** A macro or routine step that would ask first is not run. */
@@ -687,6 +690,18 @@ export class Orchestrator {
    * The same goes for a correctable AI command and an answer card's buttons.
    */
   notify(p: Presentation): void {
+    this.emit(p, { from: 'reply' })
+  }
+
+  /**
+   * Work under way (a delegated task). Its card stands apart from the results, so nothing else on
+   * screen is replaced: a waiting confirm stays answerable.
+   */
+  progress(p: ProgressP): void {
+    this.deps.present(p, { from: 'notice' })
+  }
+
+  private emit(p: Presentation, meta: PresentMeta): void {
     // a ring pointed on screen belongs to the answer before (the pointing comes after its card)
     this.safely(() => this.deps.screen?.clearPoint())
     if (this.pending && p !== this.pending.action.prompt) this.pending = null
@@ -694,7 +709,7 @@ export class Orchestrator {
     if (this.lastLearned && p !== this.lastLearned.shown) this.lastLearned = null
     if (this.lastRule && p !== this.lastRule.shown) this.lastRule = null
     if (this.lastAnswer && p !== this.lastAnswer.shown) this.lastAnswer = null
-    this.deps.present(p)
+    this.deps.present(p, meta)
     // Whatever ended the pending card (answer, choice, new command) has just been shown:
     // the waiting notice follows a little later so that result can be read first.
     if (this.deferred && !this.pending) this.schedule(() => this.flushDeferred(), FLUSH_DELAY_MS)
@@ -710,7 +725,7 @@ export class Orchestrator {
     if (this.isFree()) {
       this.deferred = null
       this.deferredPriority = false
-      return this.notify(p)
+      return this.emit(p, noticeMeta(priority))
     }
     if (this.deferred && this.deferredPriority && !priority) return
     this.deferred = p
@@ -738,9 +753,10 @@ export class Orchestrator {
     const p = this.deferred
     if (!p) return
     if (!this.isFree()) return this.scheduleAtExpiry() // a newer card came up meanwhile
+    const meta = noticeMeta(this.deferredPriority)
     this.deferred = null
     this.deferredPriority = false
-    this.notify(p)
+    this.emit(p, meta)
   }
 
   /**
@@ -1012,6 +1028,10 @@ export class Orchestrator {
     if (id.startsWith('watch:')) return void this.safely(() => this.deps.watchers?.act(Number(id.slice(6))))
     if (id.startsWith('agent:')) return this.agentAction(Number(id.slice(6)))
     if (id === 'forget') return this.forgetLast('hotkey')
+    if (id === 'agentCancel') {
+      const agent = this.deps.agent
+      return agent ? this.guarded(async () => this.show(agent.cancel())) : undefined
+    }
     if (id.startsWith('reveal:')) return this.revealPick(Number(id.slice(7)))
     if (id.startsWith('pick:')) await this.choose(Number(id.slice(5)))
     else await this.answer(id === 'yes')
@@ -2199,7 +2219,7 @@ export class Orchestrator {
     } catch (e) {
       if (u) this.log(u, 'none', 'error')
       const message = e instanceof Error ? e.message : String(e)
-      this.notify(bubble(`문제가 생겼어요: ${message}`))
+      this.notify({ kind: 'bubble', text: `문제가 생겼어요: ${message}`, tone: 'danger' })
     } finally {
       this.deps.setState('idle')
     }

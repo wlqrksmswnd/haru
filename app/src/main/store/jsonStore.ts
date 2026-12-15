@@ -30,6 +30,12 @@ export type Config = {
   integrations: unknown[]
   /** Public client id of the user's own Spotify app (not a secret). */
   spotifyClientId: string
+  /** Text size in the sheet, 12..20 px. */
+  sheetFontSize: number
+  /** How long a short result card stays, 3..30 seconds. */
+  resultCardSeconds: number
+  /** The sheet's background: Windows' blur, or a plain dark one where it does not work. */
+  sheetGlass: 'acrylic' | 'solid'
 }
 
 export const DEFAULT_CONFIG = (home: string): Config => ({
@@ -46,7 +52,10 @@ export const DEFAULT_CONFIG = (home: string): Config => ({
   continuousListening: true,
   safeMode: true,
   integrations: [],
-  spotifyClientId: ''
+  spotifyClientId: '',
+  sheetFontSize: 14,
+  resultCardSeconds: 4,
+  sheetGlass: 'acrylic'
 })
 
 /**
@@ -64,6 +73,8 @@ const clampNum = (n: unknown, lo: number, hi: number, dflt: number): number =>
   typeof n !== 'number' || !Number.isFinite(n) ? dflt : Math.min(hi, Math.max(lo, n))
 export const clampSize = (n: unknown): number => Math.round(clampNum(n, 80, 240, 140))
 export const clampOpacity = (n: unknown): number => clampNum(n, 0.2, 1, 1)
+export const clampFontPx = (n: unknown): number => Math.round(clampNum(n, 12, 20, 14))
+export const clampCardSeconds = (n: unknown): number => clampNum(n, 3, 30, 4)
 
 /** Wake word threshold: non-finite or non-number falls back to 0.5, otherwise clamped to 0.05..0.95. */
 export function clampThreshold(n: unknown): number {

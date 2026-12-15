@@ -6,6 +6,8 @@ import {
   DEFAULT_CONFIG,
   DEFAULT_MEMORY,
   clampThreshold,
+  clampCardSeconds,
+  clampFontPx,
   clampOpacity,
   clampSize,
   migrateHotkeys,
@@ -223,4 +225,10 @@ test('continuous listening is on by default, also for an old config.json', () =>
   expect(new JsonStore(f, DEFAULT_CONFIG('C:/Users/me')).get().continuousListening).toBe(true)
   fs.writeFileSync(f, JSON.stringify({ continuousListening: false }))
   expect(new JsonStore(f, DEFAULT_CONFIG('C:/Users/me')).get().continuousListening).toBe(false)
+})
+
+test('sheet font size and card time are kept in range', () => {
+  expect([clampFontPx('x'), clampFontPx(5), clampFontPx(99), clampFontPx(15.6)]).toEqual([14, 12, 20, 16])
+  expect([clampCardSeconds(undefined), clampCardSeconds(1), clampCardSeconds(99), clampCardSeconds(6)]).toEqual([4, 3, 30, 6])
+  expect(DEFAULT_CONFIG('C:/Users/me')).toMatchObject({ sheetFontSize: 14, resultCardSeconds: 4, sheetGlass: 'acrylic' })
 })

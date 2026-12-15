@@ -1056,7 +1056,7 @@ function start(): void {
       })
   }
   recentTimer = setTimeout(sampleFront, SAMPLE_MS)
-  const devServers = new DevServerManager(spawner, exec, memory, notify, (dir) =>
+  const devServers = new DevServerManager(spawner, exec, memory, notifyWhenFree, (dir) =>
     JSON.parse(fs.readFileSync(path.join(dir, 'package.json'), 'utf8'))
   )
   servers = devServers

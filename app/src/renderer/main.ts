@@ -210,6 +210,7 @@ logPanel.addEventListener('mouseleave', () => {
 logClose.addEventListener('click', () => clear())
 
 window.haru.onPresent((p) => {
+  if (p.kind === 'progress') return
   clear(false)
   if (p.kind === 'log') {
     showLog(p)

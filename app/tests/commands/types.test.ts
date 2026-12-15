@@ -33,3 +33,7 @@ test('isActionId accepts agent:<n> (stage 3.5-5)', () => {
   expect(isActionId('agent:x')).toBe(false)
   expect(isActionId('agent:1234567')).toBe(false)
 })
+
+test('isActionId accepts agentCancel', () => {
+  expect(isActionId('agentCancel')).toBe(true)
+})

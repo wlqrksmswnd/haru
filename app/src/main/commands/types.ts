@@ -145,6 +145,8 @@ export type ActionId =
   | 'showClaude'
   /** On a confirm card that a learned phrase brought up: cancel and forget that phrase. */
   | 'forget'
+  /** A progress card's "취소": stop the delegated work, as "맡긴 일 그만해줘" does. */
+  | 'agentCancel'
   | `pick:${number}`
   | `open:${number}`
   /** A file card: show the i-th found file in its folder (stage 3.5-3). */
@@ -163,15 +165,26 @@ export function isActionId(v: unknown): v is ActionId {
     v === 'copy' ||
     v === 'showClaude' ||
     v === 'forget' ||
+    v === 'agentCancel' ||
     (typeof v === 'string' && (/^pick:\d{1,2}$/.test(v) || /^open:\d$/.test(v) || /^reveal:\d$/.test(v) || /^google:\d{1,6}$/.test(v) || /^watch:\d{1,6}$/.test(v) || /^agent:\d{1,6}$/.test(v)))
   )
 }
+/**
+ * What a card or line is about, for its colours (docs/design-colors.md): danger: a deletion to
+ * confirm, or a failure. warning: someone waits for a permission. outward: a change outside this PC.
+ */
+export type Tone = 'danger' | 'warning' | 'outward'
+/**
+ * Who asked for what is shown. reply: the user did, just now. notice: it came by itself; `priority`
+ * (timers, watches, verification codes) is never held back behind a full-screen program.
+ */
+export type PresentMeta = { from: 'reply' | 'notice'; priority?: boolean }
 export type Presentation =
   /**
    * `holdMs`: stay this long instead of the usual few seconds (a click closes it).
    * `onClick`: a click sends this action, then closes the bubble.
    */
-  | { kind: 'bubble'; text: string; holdMs?: number; onClick?: ActionId }
+  | { kind: 'bubble'; text: string; holdMs?: number; onClick?: ActionId; tone?: Tone }
   | {
       kind: 'card'
       title: string
@@ -180,9 +193,16 @@ export type Presentation =
       holdMs?: number
       /** A click on the card itself (not a button) closes it, even with buttons (answer cards). */
       dismiss?: boolean
+      tone?: Tone
     }
-  /** Dev-server output shown in the overlay's log panel. */
+  /** Dev-server output, shown in the sheet. */
   | { kind: 'log'; title: string; lines: string[]; running: boolean }
+  /**
+   * Work under way: one card per `id`, replaced by a newer one and taken away by `done`.
+   * `cancel`: the action of its "취소" button.
+   */
+  | { kind: 'progress'; id: string; title: string; detail?: string; cancel?: ActionId; done?: boolean }
+export type ProgressP = Extract<Presentation, { kind: 'progress' }>
 /** Notices and build/test results that arrive while the user may be away stay up to 10 minutes. */
 export const HOLD_MS = 600_000
 /** A confirmation must be answered within this time; the renderer hides the card after the same. */
