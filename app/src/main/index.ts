@@ -33,7 +33,7 @@ import { descriptionsOf, refreshDescriptions } from './context/descriptions'
 import { readProjectSource } from './context/projectInfo'
 import type { AiContext } from './ai/types'
 import { matchIntent } from './commands/matcher'
-import { HOLD_MS, isActionId, type Presentation } from './commands/types'
+import { HOLD_MS, type PresentMeta, type Presentation } from './commands/types'
 import { claudeEventText, type ClaudeEvent } from './claude/events'
 import {
   defaultClaudeSettingsPath,
@@ -46,7 +46,7 @@ import {
 import { newToken, startNotifyServer, type NotifyServer } from './claude/notifyServer'
 import { isClaudeInFront, showClaudeTool } from './claude/window'
 import { foreground, frontWindow, type FrontProgram } from './context/foreground'
-import { exeName, isGame } from './game/detect'
+import { exeName, isFullscreen, isGame, type WindowInfo } from './game/detect'
 import { readGameBarList } from './game/gameBar'
 import { GameMode, type Change, type GameSeen } from './game/gameMode'
 import { CharacterState } from './characterState'
@@ -74,7 +74,10 @@ import type { ChatProfile } from './tools/appProfiles'
 import type { ListenTarget } from './tools/uiTypes'
 import { RoutineBook } from './routine/routines'
 import type { Look } from './overlay'
-import { createOverlayWindow, initialLayout, OverlayMover } from './overlayWindow'
+import { createOverlayWindow, initialLayout, OverlayMover, workAreaAt } from './overlayWindow'
+import { isCardAction } from './ui/cardStack'
+import { Surfaces } from './ui/surfaces'
+import { asSurface, createCardsWindow, createSheetWindow, slidingSurface } from './ui/surfaceWindows'
 import { realExec } from './shell'
 import { ActionLog } from './safety/actionLog'
 import { guardExec, guardHostSpawner, guardMcpSpawner, guardSpawner } from './safety/guard'
@@ -88,6 +91,8 @@ import {
   DEFAULT_CONFIG,
   DEFAULT_MEMORY,
   clampOpacity,
+  clampCardSeconds,
+  clampFontPx,
   clampSize,
   clampThreshold,
   JsonStore,
@@ -126,7 +131,7 @@ import { AgentService } from './agent/agentService'
 import { resolveFolders } from './agent/folders'
 import { findClaude, listWorkFiles, oldRunDirs } from './agent/agentFs'
 import { recycle } from './safety/recycle'
-import { heardFor } from './voice/heard'
+import { heardFor, type Heard } from './voice/heard'
 import {
   realVoiceProcess,
   VoiceClient,
@@ -176,11 +181,12 @@ let scheduler: Scheduler | null = null
 const GAME_BAR_REFRESH_MS = 30 * 60_000
 let quitting = false
 /**
- * Hidden by the menu or the hide hotkey (not saved: Haru always starts visible). While hidden a
- * notice shows the overlay (`revealed`) and it hides again once the renderer has no panel open.
+ * Hidden by the menu or the hide hotkey (not saved: Haru always starts visible). Only the
+ * character hides: the sheet and the cards still show what there is, and go by themselves.
  */
 let hidden = false
-let revealed = false
+/** What is shown where (stage 3.6 ③): the sheet, the cards, the character beside them. */
+let surfaces: Surfaces | null = null
 
 const bubble = (text: string): Presentation => ({ kind: 'bubble', text })
 
@@ -219,6 +225,8 @@ const listenLoopback = listenLoopbackOn(0)
 const SHORTCUT_NAMES_TTL_MS = 60_000
 /** The desktop helper starts this long after the voice is ready (both load at start-up). */
 const HOST_START_DELAY_MS = 5_000
+/** While the sheet is open the window in front is looked at this often. */
+const FRONT_WATCH_MS = 300
 /** Watched things are checked this often. */
 const WATCH_TICK_MS = 5_000
 /** Open windows, front first, for the window tools (get-windows, no PowerShell). */
@@ -254,16 +262,22 @@ function send(channel: string, payload: unknown): void {
   else wc.send(channel, payload)
 }
 /** Raw channel; only the orchestrator calls it (as deps.present). Everything else uses notify. */
-const present = (p: Presentation): void => {
-  if (hidden && overlay && !overlay.isDestroyed() && !overlay.isVisible()) {
-    revealed = true
-    overlay.showInactive()
-  }
-  send('haru:present', p)
+const present = (p: Presentation, meta: PresentMeta = { from: 'reply' }): void => {
+  surfaces?.present(p, meta)
+  // the sentence beside the character now stands with its result
+  if (meta.from === 'reply') send('haru:shown', null)
+}
+/** What Haru heard, beside the character and for the sheet or card of the reply. */
+const showSentence = (h: Heard | null): void => {
+  send('haru:heard', h)
+  surfaces?.heard(h)
 }
 /** Everything shown goes through the orchestrator so a replaced confirm card is also cancelled. */
 const notify = (p: Presentation): void => (orchestrator ? orchestrator.notify(p) : present(p))
-const characterState = new CharacterState((s) => send('haru:state', s))
+const characterState = new CharacterState((s) => {
+  send('haru:state', s)
+  surfaces?.state(s)
+})
 /** The orchestrator's side; one-shot recordings use characterState.record(). */
 const setState = (s: HaruState): void => characterState.set(s)
 /** Notices nobody asked for: they wait while a confirm/choice card waits for its answer. */
@@ -415,6 +429,7 @@ function start(): void {
       characterState.stay(beside)
       refreshTray()
       send('haru:beside', beside)
+      surfaces?.beside(beside)
       const goodbye = goodbyeFor(why, orch.waitingCard !== null)
       if (goodbye) notify(bubble(goodbye))
     }
@@ -529,7 +544,8 @@ function start(): void {
         kind: 'bubble',
         text: claudeEventText(e),
         holdMs: HOLD_MS,
-        onClick: 'showClaude'
+        onClick: 'showClaude',
+        ...(e.kind === 'permission' ? { tone: 'warning' as const } : {})
       })
     })
   }
@@ -580,8 +596,71 @@ function start(): void {
   win.webContents.on('did-finish-load', () => win.webContents.send('haru:beside', session.beside))
   ipcMain.on('haru:drag', (e, phase: unknown) => {
     if (e.sender !== win.webContents) return
-    if (phase === 'start') mover.start()
-    else if (phase === 'end') mover.end()
+    if (phase === 'start') {
+      mover.start()
+      ui.dragStart()
+    } else if (phase === 'end') {
+      mover.end()
+      ui.dragEnd()
+    }
+  })
+
+  // ── The sheet and the cards (stage 3.6 ③) ──
+  const sheetWin = createSheetWindow(config.get().sheetGlass === 'solid' ? 'solid' : 'acrylic')
+  const cardsWin = createCardsWindow()
+  let frontTimer: NodeJS.Timeout | null = null
+  /** Only while the sheet is open: the user going to another window closes it. */
+  const watchFront = (): void => {
+    frontTimer = setTimeout(() => {
+      host
+        .request({ op: 'front' })
+        .then((r) => {
+          if (r.ok && r.front) ui.foreground({ hwnd: r.front.hwnd, own: isHaruWindow(r.front) })
+        })
+        .catch(() => {})
+        .finally(() => {
+          if (frontTimer !== null && !quitting) watchFront()
+        })
+    }, FRONT_WATCH_MS)
+  }
+  const ui = new Surfaces({
+    sheet: slidingSurface(sheetWin),
+    cards: asSurface(cardsWin),
+    character: {
+      show: () => void (win.isDestroyed() || win.showInactive()),
+      hide: () => void (win.isDestroyed() || win.hide()),
+      aside: (p) => mover.aside(p),
+      pos: () => mover.home,
+      size: charSize
+    },
+    work: () => workAreaAt(mover.home, charSize()),
+    now: Date.now,
+    fontPx: () => clampFontPx(config.get().sheetFontSize),
+    resultMs: () => clampCardSeconds(config.get().resultCardSeconds) * 1000,
+    onOpen: (open) => {
+      if (frontTimer) clearTimeout(frontTimer)
+      frontTimer = null
+      if (open) watchFront()
+    }
+  })
+  surfaces = ui
+  const moved = (): void => ui.refresh()
+  screen.on('display-metrics-changed', moved)
+  screen.on('display-removed', moved)
+  ipcMain.on('haru:open-sheet', (e) => {
+    if (e.sender === win.webContents) ui.openSheet()
+  })
+  const onSheet = (channel: string, fn: (v: unknown) => void): void =>
+    void ipcMain.on(channel, (e, v: unknown) => {
+      if (e.sender === sheetWin.webContents) fn(v)
+    })
+  onSheet('haru:sheet:height', (px) => typeof px === 'number' && ui.sheetHeight(px))
+  onSheet('haru:sheet:pin', (on) => ui.pin(on === true))
+  onSheet('haru:sheet:close', () => ui.closeSheet())
+  onSheet('haru:copy', (text) => typeof text === 'string' && clipboard.writeText(text))
+  onSheet('haru:open-url', (url) => typeof url === 'string' && openWebUrl(url))
+  ipcMain.on('haru:cards:hover', (e, on: unknown) => {
+    if (e.sender === cardsWin.webContents) ui.cardsHover(on === true)
   })
 
   // ── Game mode and overlay controls (stage 4) ──
@@ -604,7 +683,7 @@ function start(): void {
       voice?.pause() // the Python process ends: VRAM, RAM and the microphone are given back
       // MCP servers use CPU, memory and network; the next call after game mode starts them again
       void integrations?.stopAll()
-      send('haru:heard', null) // a recording cut short sends nothing more
+      showSentence(null) // a recording cut short sends nothing more
       oneShot.over()
       characterState.record('idle')
       notify(bubble('게임 모드: 쉬는 중이에요'))
@@ -618,19 +697,9 @@ function start(): void {
   }
   const setHidden = (h: boolean): void => {
     hidden = h
-    revealed = false
-    if (win.isDestroyed()) return
-    if (h) win.hide()
-    else win.showInactive()
+    ui.setHidden(h)
     refreshTray()
   }
-  ipcMain.on('haru:panels', (e, open: unknown) => {
-    if (e.sender !== win.webContents) return
-    if (open === false && hidden && revealed) {
-      revealed = false
-      win.hide()
-    }
-  })
   const menuState = (): MenuState => ({
     gameMode: gameMode.on,
     hidden,
@@ -647,6 +716,7 @@ function start(): void {
         c.characterSize = px
       })
       mover.resize(charSize())
+      ui.refresh()
       sendLook()
       refreshTray()
     },
@@ -718,14 +788,16 @@ function start(): void {
       }
     }
   }
-  const gameSeen = (p: FrontProgram | null): GameSeen | null => {
-    if (!p) return null
+  const onDisplay = (p: FrontProgram): WindowInfo => {
     // get-windows gives screen pixels; Electron's displays are in DIP (scaled monitors).
     const bounds = screen.screenToDipRect(null, p.bounds)
-    const display = screen.getDisplayMatching(bounds).bounds
+    return { path: p.path, pid: p.pid, bounds, display: screen.getDisplayMatching(bounds).bounds }
+  }
+  const gameSeen = (p: FrontProgram | null): GameSeen | null => {
+    if (!p) return null
     const m = memory.get().games
     const lists = { include: m.include, exclude: m.exclude, gameBar }
-    return isGame({ path: p.path, pid: p.pid, bounds, display }, lists)
+    return isGame(onDisplay(p), lists)
       ? { pid: p.pid, exe: exeName(p.path) }
       : null
   }
@@ -1048,6 +1120,7 @@ function start(): void {
         const p = fw.program
         if (p && p.pid !== process.pid) lastTarget = { hwnd: p.hwnd, title: p.title, pid: p.pid }
         applyGame(gameMode.sample(gameSeen(fw.program), isAlive))
+        ui.fullscreen(p !== null && isFullscreen(onDisplay(p)))
       })
       .catch((e) => console.error('[haru] front window sample failed:', e))
       .finally(() => {
@@ -1262,7 +1335,7 @@ function start(): void {
     noAiKey: () => noKey,
     // stage 3.5-6: screen questions; Haru's own windows are left out of the photo
     screen: createScreenTools({
-      ownWindows: () => [overlay, marker.window()].filter((w): w is BrowserWindow => w !== null),
+      ownWindows: () => [overlay, sheetWin, cardsWin, marker.window()].filter((w): w is BrowserWindow => w !== null),
       marker
     }),
     askScreen: createScreenAsk(() => new Anthropic()),
@@ -1299,12 +1372,14 @@ function start(): void {
         console.error('[haru] action log failed:', err)
       }
     },
-    present: (p) => {
-      speechTimer.reacted() // the first thing shown after speech ends
-      sessionRunner.reacted()
-      present(p)
+    present: (p, meta) => {
+      if (p.kind !== 'progress') {
+        speechTimer.reacted() // the first thing shown after speech ends
+        sessionRunner.reacted()
+      }
+      present(p, meta)
     },
-    close: () => send('haru:close', null),
+    close: () => ui.dismissShown(),
     setState
   })
   orchestrator = orch
@@ -1321,7 +1396,7 @@ function start(): void {
     targets: { begin: () => captureListenTarget(false), use: (id) => listenTargets.use(id) },
     heard: (h) => {
       if (hidden && h && !h.final) return // as heardFor: no live text while hidden
-      send('haru:heard', h)
+      showSentence(h)
     },
     state: (s) => characterState.hear(s),
     stats: (s) => {
@@ -1348,6 +1423,7 @@ function start(): void {
       return () => clearInterval(h)
     },
     tasks: [
+      () => ui.tick(),
       () => orch.checkTimers(),
       () => void orch.checkRoutines().catch((e) => console.error('[haru] routine', e)),
       () => {
@@ -1394,7 +1470,7 @@ function start(): void {
     if (isSessionEvent(e)) return sessionRunner.onEvent(e)
     const showHeard = (ignored = false, ev: VoiceEvent = e): void => {
       const h = heardFor(ev, { hidden, ignored })
-      if (h !== undefined) send('haru:heard', h)
+      if (h !== undefined) showSentence(h)
     }
     switch (e.type) {
       case 'ready':
@@ -1559,13 +1635,16 @@ function start(): void {
   voice = new VoiceClient(() => realVoiceProcess(voiceDir), onVoice, { wakeSettings })
   updateHints()
 
-  ipcMain.on('haru:action', (e, id: unknown) => {
-    if (e.sender !== overlay?.webContents) return
-    if (isActionId(id)) orch.handleAction(id).catch((err) => console.error('[haru]', err))
+  ipcMain.on('haru:act', (e, n: unknown, id: unknown) => {
+    const from = e.sender === sheetWin.webContents ? 'sheet' : e.sender === cardsWin.webContents ? 'cards' : null
+    if (from === null || typeof n !== 'number' || !isCardAction(id)) return
+    const action = ui.act(from, n, id)
+    if (action) orch.handleAction(action).catch((err) => console.error('[haru]', err))
   })
+  // The sheet takes the mouse everywhere; the character and the cards only where they are drawn
   ipcMain.on('haru:interactive', (e, on: unknown) => {
-    if (e.sender !== overlay?.webContents) return
-    overlay.setIgnoreMouseEvents(on !== true, { forward: true })
+    const w = [win, cardsWin].find((x) => !x.isDestroyed() && x.webContents === e.sender)
+    w?.setIgnoreMouseEvents(on !== true, { forward: true })
   })
 
   // Last, so a bad hotkey in config.json can never keep the rest of the app from starting.

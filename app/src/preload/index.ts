@@ -1,13 +1,11 @@
 import { contextBridge, ipcRenderer } from 'electron'
-import type { ActionId, Presentation } from '../main/commands/types'
 import type { HaruState } from '../main/orchestrator'
 import type { Look, Side } from '../main/overlay'
+import type { CardAction } from '../main/ui/cardStack'
+import type { CardsView, SheetView } from '../main/ui/surfaces'
 import type { Heard } from '../main/voice/heard'
 
 const haru = {
-  onPresent: (cb: (p: Presentation) => void): void => {
-    ipcRenderer.on('haru:present', (_e, p: Presentation) => cb(p))
-  },
   onState: (cb: (s: HaruState) => void): void => {
     ipcRenderer.on('haru:state', (_e, s: HaruState) => cb(s))
   },
@@ -27,14 +25,33 @@ const haru = {
   onHeard: (cb: (h: Heard | null) => void): void => {
     ipcRenderer.on('haru:heard', (_e, h: Heard | null) => cb(h))
   },
-  onClose: (cb: () => void): void => {
-    ipcRenderer.on('haru:close', () => cb())
+  /** A reply is on the sheet or a card, with the sentence that asked for it. */
+  onShown: (cb: () => void): void => {
+    ipcRenderer.on('haru:shown', () => cb())
   },
+  openSheet: (): void => ipcRenderer.send('haru:open-sheet'),
   drag: (phase: 'start' | 'end'): void => ipcRenderer.send('haru:drag', phase),
   menu: (): void => ipcRenderer.send('haru:menu'),
-  panels: (open: boolean): void => ipcRenderer.send('haru:panels', open),
-  action: (id: ActionId): void => ipcRenderer.send('haru:action', id),
+  /** A button of the sheet's item or the card numbered `n`. */
+  act: (n: number, id: CardAction): void => ipcRenderer.send('haru:act', n, id),
   setInteractive: (on: boolean): void => ipcRenderer.send('haru:interactive', on),
+  sheet: {
+    onView: (cb: (v: SheetView) => void): void => {
+      ipcRenderer.on('haru:sheet', (_e, v: SheetView) => cb(v))
+    },
+    height: (px: number): void => ipcRenderer.send('haru:sheet:height', px),
+    pin: (on: boolean): void => ipcRenderer.send('haru:sheet:pin', on),
+    close: (): void => ipcRenderer.send('haru:sheet:close'),
+    stop: (): void => ipcRenderer.send('haru:sheet:stop'),
+    copy: (text: string): void => ipcRenderer.send('haru:copy', text),
+    openUrl: (href: string): void => ipcRenderer.send('haru:open-url', href)
+  },
+  cards: {
+    onView: (cb: (v: CardsView) => void): void => {
+      ipcRenderer.on('haru:cards', (_e, v: CardsView) => cb(v))
+    },
+    hover: (on: boolean): void => ipcRenderer.send('haru:cards:hover', on)
+  },
   /** The integration key window (keys.html). Key values only go in, never come back. */
   keys: {
     list: (): Promise<{ name: string; label: string; hasKey: boolean }[]> => ipcRenderer.invoke('haru:keys:list'),

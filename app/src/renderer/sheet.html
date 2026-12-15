@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="ko">
+  <head>
+    <meta charset="UTF-8" />
+    <title>하루 대화</title>
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'"
+    />
+    <link href="./tokens.css" rel="stylesheet" />
+    <link href="./ui/theme.css" rel="stylesheet" />
+    <link href="./sheet.css" rel="stylesheet" />
+  </head>
+  <body>
+    <section id="sheet" class="sheet">
+      <header>
+        <span class="name">하루</span>
+        <button id="pin" type="button" class="icon" title="고정" aria-label="고정" aria-pressed="false">
+          <svg viewBox="0 0 16 16" width="14" height="14" fill="currentColor" aria-hidden="true">
+            <path d="M5 1h6v1.5l-1 .8v3.4l2.5 2V10H8.7v4.5L8 15.5l-.7-1V10H3.5V8.7l2.5-2V3.3l-1-.8z" />
+          </svg>
+        </button>
+        <button id="close" type="button" class="icon" title="닫기" aria-label="닫기">
+          <svg viewBox="0 0 16 16" width="14" height="14" stroke="currentColor" stroke-width="1.6" aria-hidden="true">
+            <path d="M3.5 3.5l9 9M12.5 3.5l-9 9" />
+          </svg>
+        </button>
+      </header>
+      <main id="scroll">
+        <div id="inner">
+          <div id="items"></div>
+          <div id="think" class="dots" hidden><i></i><i></i><i></i></div>
+        </div>
+      </main>
+      <button id="new" type="button" hidden>↓ 새 글</button>
+      <footer id="foot" hidden>
+        <span id="listening"><i class="dot"></i>듣고 있어요</span>
+        <button id="stop" type="button" hidden>■ 멈춤</button>
+      </footer>
+    </section>
+    <script type="module" src="./sheet.ts"></script>
+  </body>
+</html>

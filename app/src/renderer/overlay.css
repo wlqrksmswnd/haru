@@ -1,10 +1,9 @@
+/* 캐릭터 창: 캐릭터와 받아 적는 글 (가이드 3.1). 색은 tokens.css의 변수만 쓴다. */
+
 :root {
   /* 캐릭터 크기와 불투명도: 메뉴에서 바꾸면 메인이 haru:look으로 보낸다 */
   --char-size: 140px;
   --char-opacity: 1;
-  /* 캐릭터 옆(카드·로그)과 위(말풍선)의 자리 */
-  --beside: calc(var(--char-size) + 16px);
-  --above: calc(var(--char-size) + 24px);
 }
 
 html,
@@ -17,7 +16,11 @@ body {
   user-select: none;
   font-family: 'Malgun Gothic', 'Segoe UI', sans-serif;
   font-size: 14px;
-  color: #3a2a33;
+  color: var(--haru-text);
+}
+
+[hidden] {
+  display: none !important;
 }
 
 .character {
@@ -29,6 +32,7 @@ body {
   object-fit: contain;
   border-radius: 50%;
   opacity: var(--char-opacity);
+  touch-action: none;
   transition:
     filter 0.2s,
     opacity 0.2s;
@@ -42,15 +46,23 @@ body {
 
 /* 곁에 있는 동안 계속: 옅은 빛. 말이 들리면 아래 .listening이 덮어 더 밝아진다 */
 .character.beside {
-  filter: drop-shadow(0 0 4px #ffb3d0);
+  filter: drop-shadow(0 0 4px var(--haru-accent-line));
 }
 
+/* 듣는 중: 은은하게 숨 쉬는 빛 */
 .character.listening {
-  filter: drop-shadow(0 0 6px #ff7eb0) drop-shadow(0 0 14px #ffb3d0);
+  filter: drop-shadow(0 0 10px var(--haru-accent));
+  animation: breathe 2.4s ease-in-out infinite;
 }
 
 .character.working {
   animation: bounce 0.6s ease-in-out infinite;
+}
+
+@keyframes breathe {
+  50% {
+    filter: drop-shadow(0 0 5px var(--haru-accent));
+  }
 }
 
 @keyframes bounce {
@@ -63,312 +75,42 @@ body {
   }
 }
 
-.bubble {
-  position: absolute;
-  right: 8px;
-  bottom: calc(var(--above) + var(--heard-h, 0px));
-  max-width: 300px;
-  padding: 8px 12px;
-  border-radius: 14px;
-  background: #fff;
-  border: 2px solid #f6a5c4;
-  box-shadow: 0 2px 8px rgb(0 0 0 / 15%);
-  line-height: 1.4;
-  word-break: keep-all;
-  overflow-wrap: anywhere;
-}
-
-.bubble.clickable {
-  cursor: pointer;
-}
-
-.bubble::after {
-  content: '';
-  position: absolute;
-  right: calc(var(--char-size) / 2 - 10px);
-  bottom: -10px;
-  border: 8px solid transparent;
-  border-top-color: #f6a5c4;
-  border-bottom: 0;
-}
-
-.card {
-  position: absolute;
-  right: var(--beside);
-  bottom: 8px;
-  width: 212px;
-  max-height: 416px;
-  overflow-y: auto;
-  padding: 10px 12px;
-  border-radius: 12px;
-  background: #fff;
-  border: 2px solid #f6a5c4;
-  box-shadow: 0 2px 10px rgb(0 0 0 / 18%);
-  box-sizing: border-box;
-}
-
-.card h3 {
-  margin: 0 0 6px;
-  font-size: 14px;
-  word-break: keep-all;
-}
-
-.card .row {
-  display: flex;
-  gap: 6px;
-  font-size: 12px;
-  line-height: 1.4;
-  overflow-wrap: anywhere;
-}
-
-.card .row .label {
-  flex: none;
-  color: #9a7a8a;
-}
-
-.card .actions {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-  justify-content: flex-end;
-  margin-top: 8px;
-}
-
-.card button {
-  border: none;
-  border-radius: 8px;
-  padding: 5px 14px;
-  font: inherit;
-  cursor: pointer;
-  background: #f3e6ec;
-  color: #3a2a33;
-}
-
-.card button.primary {
-  background: #f28bb0;
-  color: #fff;
-}
-
-[hidden] {
-  display: none !important;
-}
-
-/* ── 로그 패널: 캐릭터 왼쪽에 붙은 큰 말풍선 ── */
-.logpanel {
-  position: absolute;
-  right: var(--beside);
-  bottom: 8px;
-  width: calc(100% - var(--beside) - 16px);
-  height: 416px;
-  display: flex;
-  flex-direction: column;
-  border-radius: 14px;
-  background: #fff;
-  border: 2px solid #f6a5c4;
-  box-shadow: 0 4px 14px rgb(0 0 0 / 20%);
-  box-sizing: border-box;
-}
-
-/* 캐릭터 쪽을 가리키는 꼬리 */
-.logpanel::after {
-  content: '';
-  position: absolute;
-  right: -10px;
-  bottom: calc(var(--char-size) / 2 - 14px);
-  border: 8px solid transparent;
-  border-left-color: #f6a5c4;
-  border-right: 0;
-}
-
-.logpanel header {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 8px 10px 8px 14px;
-  border-bottom: 1px solid #f7dbe6;
-  background: #fff5f9;
-  border-radius: 12px 12px 0 0;
-}
-
-.logpanel h3 {
-  margin: 0;
-  font-size: 14px;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-.logpanel .dot {
-  flex: none;
-  width: 8px;
-  height: 8px;
-  border-radius: 50%;
-  background: #4cc38a;
-  box-shadow: 0 0 0 3px rgb(76 195 138 / 20%);
-}
-
-.logpanel.stopped .dot {
-  background: #b9aab2;
-  box-shadow: none;
-}
-
-.logpanel .meta {
-  flex: none;
-  font-size: 12px;
-  color: #9a7a8a;
-}
-
-.logpanel header button {
-  margin-left: auto;
-  flex: none;
-  width: 24px;
-  height: 24px;
-  border: none;
-  border-radius: 50%;
-  font-size: 16px;
-  line-height: 1;
-  color: #9a7a8a;
-  background: transparent;
-  cursor: pointer;
-}
-
-.logpanel header button:hover {
-  background: #f3e6ec;
-  color: #3a2a33;
-}
-
-.logbody {
-  flex: 1;
-  overflow: auto;
-  padding: 6px 0 10px;
-  font-family: 'Cascadia Mono', Consolas, 'D2Coding', 'Malgun Gothic', monospace;
-  font-size: 12px;
-  line-height: 1.55;
-  color: #2f2a2d;
-  user-select: text;
-  scrollbar-width: thin;
-  scrollbar-color: #f0bcd0 transparent;
-}
-
-/* 긴 줄은 접되, 이어지는 줄은 들여써서 줄의 시작이 구분되게 한다 */
-.logbody .line {
-  min-height: 1.55em;
-  padding: 0 12px 0 calc(12px + 2ch);
-  text-indent: -2ch;
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-  border-left: 3px solid transparent;
-}
-
-.logbody .line:hover {
-  background: #fdf3f7;
-}
-
-.logbody .line.err {
-  color: #b3263e;
-  background: #fff0f2;
-  border-left-color: #e5485f;
-}
-
-.logbody .line.warn {
-  color: #8a5a00;
-  background: #fff8e6;
-  border-left-color: #e8a317;
-}
-
-.logbody .url {
-  color: #2a6fdb;
-  text-decoration: underline;
-  text-decoration-color: rgb(42 111 219 / 35%);
-}
-
-/* ── 드래그 (커서 모양은 바꾸지 않는다) ── */
-.character {
-  touch-action: none;
-}
-
 /*
- * ── 화면 가장자리에서 펼치는 방향 바꾸기 ──
- * 기본: 캐릭터는 창의 오른쪽 아래, 말풍선은 위로, 카드·로그는 왼쪽으로 열린다.
- * open-right: 캐릭터가 창의 왼쪽에 있고 카드·로그가 오른쪽으로 열린다.
- * open-down: 캐릭터가 창의 위쪽에 있고 말풍선은 아래로, 카드·로그는 위쪽에 맞춰 열린다.
+ * 화면 가장자리에서 펼치는 방향: 기본은 캐릭터가 창의 오른쪽 아래, 글은 그 위.
+ * open-right: 캐릭터가 창의 왼쪽. open-down: 캐릭터가 창의 위쪽, 글은 그 아래.
  */
-body.open-right .character,
-body.open-right .bubble {
+body.open-right .character {
   right: auto;
   left: 8px;
 }
 
-body.open-right .bubble::after {
-  right: auto;
-  left: calc(var(--char-size) / 2 - 10px);
-}
-
-body.open-right .card,
-body.open-right .logpanel {
-  right: auto;
-  left: var(--beside);
-}
-
-body.open-right .logpanel::after {
-  right: auto;
-  left: -10px;
-  border-left: 0;
-  border-right: 8px solid #f6a5c4;
-}
-
-body.open-down .character,
-body.open-down .card,
-body.open-down .logpanel {
+body.open-down .character {
   bottom: auto;
   top: 8px;
 }
 
-body.open-down .bubble {
-  bottom: auto;
-  top: calc(var(--above) + var(--heard-h, 0px));
-}
-
-body.open-down .bubble::after {
-  bottom: auto;
-  top: -10px;
-  border-top: 0;
-  border-bottom: 8px solid #f6a5c4;
-}
-
-body.open-down .logpanel::after {
-  bottom: auto;
-  top: calc(var(--char-size) / 2 - 14px);
-}
-
-/*
- * 들은 말: 한 줄. 카드·로그가 열려 있으면 그 위(main.ts가 자리를 잡음), 아니면 캐릭터 바로 위
- * (아래로 열리면 바로 아래). 말풍선은 --heard-h만큼 비켜 선다. 클릭은 받지 않는다.
- */
+/* 받아 적는 글과 하루의 짧은 알림: 한 줄, 클릭은 받지 않는다. 둘이면 main.ts가 쌓는다 */
 .heard {
   position: absolute;
   right: 4px;
   bottom: calc(var(--char-size) + 14px);
-  max-width: 460px;
+  max-width: calc(100% - 8px);
   white-space: nowrap;
   overflow: hidden;
   box-sizing: border-box;
-  padding: 3px 8px;
+  padding: 3px 9px;
+  border: 1px solid var(--haru-glass-border);
   border-radius: 8px;
-  background: rgb(255 255 255 / 92%);
-  box-shadow: 0 1px 4px rgb(0 0 0 / 15%);
+  color: var(--haru-text-2);
+  background: var(--haru-glass);
   font-size: 12px;
   line-height: 1.35;
   pointer-events: none;
 }
 
 .heard.live {
-  opacity: 0.6;
+  opacity: 0.75;
   font-style: italic;
-}
-
-.heard.note {
-  opacity: 0.85;
 }
 
 body.open-right .heard {
@@ -379,4 +121,10 @@ body.open-right .heard {
 body.open-down .heard {
   bottom: auto;
   top: calc(var(--char-size) + 14px);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .character {
+    animation: none !important;
+  }
 }

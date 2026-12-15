@@ -1,4 +1,12 @@
-import { CONFIRM_TTL_MS, type ActionId, type CardRow, type Presentation, type ProgressP, type Tone } from '../commands/types'
+import {
+  CONFIRM_TTL_MS,
+  isActionId,
+  type ActionId,
+  type CardRow,
+  type Presentation,
+  type ProgressP,
+  type Tone
+} from '../commands/types'
 import { BOUND, isConfirm, isSheetWorthy, isWaiting, type CardP } from './sheetModel'
 
 /** A notice nobody asked for stays this long unless it says otherwise. */
@@ -8,6 +16,9 @@ export const MAX_CARDS = 5
 const CARD_ROWS = 2
 
 export type CardAction = ActionId | `expand:${number}` | `dismiss:${number}`
+export const isCardAction = (v: unknown): v is CardAction =>
+  isActionId(v) || (typeof v === 'string' && /^(expand|dismiss):\d+$/.test(v))
+
 export type StackCard = {
   n: number
   kind: 'confirm' | 'progress' | 'notice' | 'result' | 'collapsed'
@@ -90,8 +101,15 @@ export class CardStack {
     this.push(p, 'notice', hold ?? NOTICE_MS)
   }
 
-  result(p: Presentation, heard?: string): void {
-    this.push(p, 'result', this.resultMs(), heard)
+  /** Returns its number. */
+  result(p: Presentation, heard?: string): number {
+    return this.push(p, 'result', this.resultMs(), heard)
+  }
+
+  /** What the user said to get a card, when it comes after the card. */
+  say(n: number, heard: string): void {
+    const c = this.list.find((x) => x.n === n)
+    if (c) c.heard = heard
   }
 
   /** Something long that came unasked: only its title, the rest opens in the sheet. Returns its number. */
@@ -172,7 +190,7 @@ export class CardStack {
     }
   }
 
-  private push(p: Presentation, kind: 'notice' | 'result', ms: number, heard?: string): void {
+  private push(p: Presentation, kind: 'notice' | 'result', ms: number, heard?: string): number {
     const n = this.nextN++
     this.list.push({
       ...face(p),
@@ -190,6 +208,7 @@ export class CardStack {
       live: true,
       addedAt: this.now()
     })
+    return n
   }
 }
 

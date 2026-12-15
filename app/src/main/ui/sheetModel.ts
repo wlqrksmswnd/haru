@@ -62,8 +62,10 @@ export class SheetModel {
 
   constructor(private readonly now: () => number) {}
 
-  me(text: string): void {
+  /** `before`: it led to what was added last (a command that ran before its sentence was ready). */
+  me(text: string, opts: { before?: boolean } = {}): void {
     this.push({ type: 'me', text })
+    if (opts.before && this.list.length > 1) this.list.splice(-2, 0, this.list.pop() as Stored)
   }
 
   /**

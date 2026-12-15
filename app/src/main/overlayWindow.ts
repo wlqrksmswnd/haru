@@ -21,7 +21,7 @@ export function initialLayout(saved: Point | null, size = CHAR_SIZE): OverlayLay
 }
 
 /** Work area of the display the character's centre is on (or nearest to). */
-function workAreaAt(pos: Point, size: number): Electron.Rectangle {
+export function workAreaAt(pos: Point, size: number): Electron.Rectangle {
   const centre = { x: Math.round(pos.x + size / 2), y: Math.round(pos.y + size / 2) }
   return screen.getDisplayNearestPoint(centre).workArea
 }

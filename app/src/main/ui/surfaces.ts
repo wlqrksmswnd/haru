@@ -8,6 +8,8 @@ import { isConfirm, isSheetWorthy, isWaiting, SheetModel, SHORT_MAX, type SheetI
 
 /** After Haru's work ends, windows it opened may still come to the front this long. */
 const AFTER_WORK_MS = 3_000
+/** A command may run on the live text: its sentence comes this soon after the result (stage 3.6 ①). */
+const LATE_SENTENCE_MS = 2_500
 /** Notices held back behind a full-screen program; the oldest go first. */
 const HELD_MAX = 20
 
@@ -70,6 +72,8 @@ export class Surfaces {
   private height = SHEET_MIN_H
   /** What the user said, until the reply to it is shown. */
   private said: string | null = null
+  /** The last reply shown before its sentence came: 'sheet', or the number of its card. */
+  private unsaid: { at: number; where: 'sheet' | number } | null = null
   /** The window in front that does not close the sheet; null until it is first seen. */
   private base: number | null = null
 
@@ -95,13 +99,18 @@ export class Surfaces {
   private reply(p: Presentation): void {
     const said = this.said
     this.said = null
+    this.unsaid = null
     if (this.open || isSheetWorthy(p)) {
       this.model.clearIfStale()
       if (said) this.model.me(said)
       this.model.add(p)
       this.setOpen(true)
+      if (!said) this.unsaid = { at: this.d.now(), where: 'sheet' }
     } else if (isWaiting(p)) this.stack.confirm(p, CONFIRM_TTL_MS, said ?? undefined)
-    else this.stack.result(p, said ?? undefined)
+    else {
+      const n = this.stack.result(p, said ?? undefined)
+      if (!said) this.unsaid = { at: this.d.now(), where: n }
+    }
   }
 
   /** `live`: whether its buttons still mean what the orchestrator holds. */
@@ -117,6 +126,13 @@ export class Surfaces {
       return
     }
     if (!h.final || h.note) return
+    const late = this.unsaid
+    this.unsaid = null
+    if (late && this.d.now() - late.at < LATE_SENTENCE_MS) {
+      if (late.where === 'sheet') this.model.me(h.text, { before: true })
+      else this.stack.say(late.where, h.text)
+      return this.refresh()
+    }
     if (!this.open) {
       this.said = h.text
       return
@@ -287,6 +303,7 @@ export class Surfaces {
   refresh(): void {
     this.sendSheet()
     const view: CardsView = this.stack.view()
+    if (view.cards.length === 0) this.stack.hover(false) // nothing left under the pointer
     this.d.cards.send('haru:cards', view)
     this.place()
     if (this.open && !this.dragging) this.d.sheet.show()

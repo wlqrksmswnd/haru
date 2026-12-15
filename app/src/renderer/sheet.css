@@ -1,0 +1,312 @@
+/* 대화 판 (가이드 3.2) */
+
+.sheet {
+  box-sizing: border-box;
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  border: 1px solid var(--haru-glass-border);
+  border-radius: 8px; /* 윈도우 11이 창 모서리를 깎는 만큼 */
+  overflow: hidden;
+  background: var(--haru-glass);
+}
+body.solid .sheet {
+  border-radius: 12px;
+  background: var(--haru-glass-solid);
+}
+
+header {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 6px 6px 6px 14px;
+  border-bottom: 1px solid var(--haru-line);
+  font-size: 12px;
+  color: var(--haru-text-2);
+}
+header .name {
+  margin-right: auto;
+}
+button.icon {
+  display: grid;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  color: var(--haru-text-2);
+  background: none;
+}
+button.icon:hover {
+  background: var(--haru-hover);
+}
+#pin[aria-pressed='true'] {
+  color: var(--haru-accent);
+}
+
+#scroll {
+  flex: 1;
+  min-height: 0;
+  overflow: hidden auto;
+  scrollbar-width: thin;
+  scrollbar-color: var(--haru-line) transparent;
+}
+#inner {
+  padding: 12px 14px;
+}
+#items {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+#think {
+  margin-top: 12px;
+}
+
+.item {
+  animation: come 0.15s ease-out;
+}
+.item.redrawn {
+  animation: none;
+}
+@keyframes come {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+}
+
+/* 내 말 */
+.me {
+  align-self: flex-end;
+  max-width: 85%;
+  padding: 0.3em 0.75em;
+  border-radius: 12px 12px 3px 12px;
+  font-size: 0.93em;
+  overflow-wrap: anywhere;
+  color: var(--haru-on-accent);
+  background: var(--haru-accent);
+}
+
+/* 한 줄 결과 */
+.line {
+  color: var(--haru-text-2);
+  overflow-wrap: anywhere;
+}
+.line .actions,
+.answer .actions {
+  margin-top: 4px;
+}
+.line.tone-danger,
+.answer.tone-danger {
+  padding: 0.4em 0.75em;
+  border-radius: 8px;
+  color: var(--haru-danger);
+  background: var(--haru-danger-soft);
+}
+
+/* 하루 답 */
+.answer {
+  position: relative;
+}
+.answer > .small,
+.ask > .small {
+  position: absolute;
+  top: 0;
+  right: 0;
+  opacity: 0;
+  /* 글 위에 놓이므로 비치지 않게 */
+  background: var(--haru-accent-shadow);
+  transition: opacity 0.1s;
+}
+.ask > .small {
+  top: 8px;
+  right: 10px;
+}
+.answer:hover > .small,
+.ask:hover > .small {
+  opacity: 1;
+}
+.md {
+  overflow-wrap: anywhere;
+}
+.md > * {
+  margin: 0;
+}
+.md > * + * {
+  margin-top: 0.6em;
+}
+.md p {
+  white-space: pre-wrap;
+}
+.md ul,
+.md ol {
+  padding-left: 1.5em;
+}
+.md li + li {
+  margin-top: 0.2em;
+}
+.md strong {
+  font-weight: 700;
+}
+.md a {
+  color: var(--haru-accent);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  cursor: pointer;
+}
+.md code,
+.md pre {
+  font-family: Consolas, 'Malgun Gothic', monospace;
+  font-size: 0.93em;
+}
+.md code {
+  padding: 0.1em 0.35em;
+  border-radius: 4px;
+  background: var(--haru-code-bg);
+}
+.code {
+  position: relative;
+  border-radius: 8px;
+  background: var(--haru-code-bg);
+}
+.code pre {
+  margin: 0;
+  padding: 10px 12px;
+  overflow-x: auto;
+  white-space: pre;
+  scrollbar-width: thin;
+  scrollbar-color: var(--haru-line) transparent;
+}
+.code .small {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  background: var(--haru-accent-shadow);
+}
+
+/* 판 안 카드 */
+.ask {
+  position: relative;
+  padding: 10px 12px;
+  border: 1px solid var(--haru-glass-border);
+  border-radius: 10px;
+  background: var(--haru-raised);
+}
+.ask.waiting.tone-outward {
+  border-color: var(--haru-accent-line);
+}
+.ask.waiting.tone-danger {
+  border-color: color-mix(in srgb, var(--haru-danger) 45%, transparent);
+}
+.ask h3 {
+  margin: 0 0 4px;
+  font-size: 1em;
+  overflow-wrap: anywhere;
+}
+.ask .rows {
+  font-size: 0.93em;
+}
+.ask .row + .row {
+  margin-top: 2px;
+}
+.hint {
+  margin-top: 6px;
+  font-size: 0.8em;
+  color: var(--haru-text-2);
+}
+
+/* 로그 */
+.log {
+  border-radius: 10px;
+  overflow: hidden;
+  background: var(--haru-code-bg);
+}
+.log .head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 12px;
+  border-bottom: 1px solid var(--haru-line);
+  font-size: 0.86em;
+}
+.log .head b {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.log .head .meta {
+  flex: none;
+  margin-left: auto;
+  color: var(--haru-text-2);
+}
+.dot {
+  flex: none;
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--haru-accent);
+}
+.log.stopped .dot {
+  background: var(--haru-text-3);
+}
+.log .body {
+  max-height: 320px;
+  padding: 6px 0 8px;
+  overflow: hidden auto;
+  font-family: 'Cascadia Mono', Consolas, 'D2Coding', 'Malgun Gothic', monospace;
+  font-size: 0.83em;
+  scrollbar-width: thin;
+  scrollbar-color: var(--haru-line) transparent;
+}
+/* 긴 줄은 접되, 이어지는 줄은 들여써서 줄의 시작이 구분되게 한다 */
+.log .l {
+  min-height: 1.55em;
+  padding: 0 12px 0 calc(9px + 2ch);
+  border-left: 3px solid transparent;
+  text-indent: -2ch;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.log .l.err {
+  color: var(--haru-danger);
+  border-color: var(--haru-danger);
+  background: var(--haru-danger-soft);
+}
+.log .l.warn {
+  color: var(--haru-warning);
+  border-color: var(--haru-warning);
+  background: var(--haru-warning-soft);
+}
+.log .url {
+  color: var(--haru-accent);
+}
+
+/* 새 글 · 아래 줄 */
+#new {
+  position: absolute;
+  left: 50%;
+  bottom: 44px;
+  transform: translateX(-50%);
+  border-radius: 99px;
+  color: var(--haru-accent);
+  background: var(--haru-accent-shadow); /* 글 위에 뜨므로 비치지 않는 쪽 */
+}
+footer {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  min-height: 22px;
+  padding: 5px 14px 7px;
+  font-size: 12px;
+  color: var(--haru-text-2);
+}
+footer .dot {
+  margin-right: 7px;
+}
+#stop:hover {
+  color: var(--haru-danger);
+}

@@ -125,8 +125,9 @@ it('live text and Haru’s own notes are not what the user said', () => {
 })
 
 it('adds a short reply as a line while the sheet is open', () => {
-  const { s, lastSheet } = make()
+  const { s, at, lastSheet } = make()
   s.present(long, reply)
+  at(5_000)
   s.heard({ text: '크롬 켜줘', final: true })
   expect(lastSheet().items.map((i) => i.type)).toEqual(['answer', 'me'])
   s.present(bubble('열었어요'), reply)
@@ -422,4 +423,32 @@ it('"됐어" closes the sheet, or the short cards when it is closed', () => {
   s.present({ kind: 'progress', id: 'agent', title: '정리' }, notice)
   s.dismissShown()
   expect(lastCards().cards.map((c) => c.kind)).toEqual(['progress'])
+})
+
+it('a sentence that comes just after its early result goes with it', () => {
+  const { s, at, lastCards, lastSheet } = make()
+  s.present(bubble('크롬을 열었어요'), reply)
+  at(900)
+  s.heard({ text: '크롬 켜줘', final: true })
+  expect(lastCards().cards[0]).toMatchObject({ title: '크롬을 열었어요', heard: '크롬 켜줘' })
+  s.present(long, reply)
+  expect(lastSheet().items.map((i) => i.type)).toEqual(['answer'])
+  at(1_500)
+  s.heard({ text: '설명해줘', final: true })
+  expect(lastSheet().items.map((i) => i.type)).toEqual(['me', 'answer'])
+  at(9_000)
+  s.heard({ text: '다음', final: true })
+  expect(lastSheet().items.map((i) => i.type)).toEqual(['me', 'answer', 'me'])
+})
+
+it('the time of new cards runs again once the last card under the pointer is gone', () => {
+  const { s, at, lastCards } = make()
+  s.present(bubble('a'), reply)
+  s.cardsHover(true)
+  const { n } = lastCards().cards[0]
+  s.act('cards', n, `dismiss:${n}`)
+  s.present(bubble('b'), reply)
+  at(4_000)
+  s.tick()
+  expect(lastCards().cards).toEqual([])
 })
