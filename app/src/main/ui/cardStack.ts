@@ -124,8 +124,9 @@ export class CardStack {
     this.list = this.list.filter((c) => c.n !== n)
   }
 
-  dropResults(): void {
-    this.list = this.list.filter((c) => c.kind !== 'result')
+  /** The cards that go by themselves anyway. */
+  dropShort(): void {
+    this.list = this.list.filter((c) => c.kind !== 'result' && c.kind !== 'notice')
   }
 
   /** The orchestrator moved on: nothing here waits any more, and buttons of the last answer go. */

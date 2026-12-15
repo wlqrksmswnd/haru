@@ -66,8 +66,11 @@ export class SheetModel {
     this.push({ type: 'me', text })
   }
 
-  /** `leftMs`: how long its question still takes an answer (a card that waited elsewhere before). */
-  add(p: Presentation, opts: { leftMs?: number } = {}): void {
+  /**
+   * For a card that stood elsewhere before: `leftMs`, how long its question still takes an answer;
+   * `live: false`, its buttons belong to an answer that is gone.
+   */
+  add(p: Presentation, opts: { leftMs?: number; live?: boolean } = {}): void {
     switch (p.kind) {
       case 'progress':
         return
@@ -83,7 +86,7 @@ export class SheetModel {
         return this.push({ type: 'log', log: p })
       case 'card': {
         const left = isWaiting(p) ? (opts.leftMs ?? CONFIRM_TTL_MS) : null
-        const over = left !== null && left <= 0
+        const over = opts.live === false || (left !== null && left <= 0)
         return this.push({ type: 'card', card: p, waitingUntil: left === null || over ? null : this.now() + left }, !over)
       }
     }

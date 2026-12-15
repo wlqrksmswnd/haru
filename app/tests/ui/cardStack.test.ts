@@ -188,12 +188,13 @@ it('shows what was heard, and short rows under a title', () => {
   expect(cards()[0]).toMatchObject({ title: '볼륨', heard: '볼륨 몇이야', rows: [{ label: '지금', value: '40%' }] })
 })
 
-it('removes one card or all results', () => {
+it('removes one card or all short ones', () => {
   const { s, cards } = make()
   s.result(bubble('a'))
   s.notice(bubble('b'))
   s.remove(cards()[0].n)
   expect(cards().map((c) => c.title)).toEqual(['a'])
-  s.dropResults()
-  expect(cards()).toEqual([])
+  s.progress({ kind: 'progress', id: 'a', title: 'p' })
+  s.dropShort()
+  expect(cards().map((c) => c.title)).toEqual(['p'])
 })
