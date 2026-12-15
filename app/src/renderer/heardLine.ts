@@ -2,6 +2,8 @@ import type { Heard } from '../main/voice/heard'
 
 /** A sentence with no result after it (an ignored or slow command) goes this long after it came. */
 const UNANSWERED_FINAL_MS = 8_000
+/** A note from Haru (listening notices) goes this long after it came. */
+const NOTE_MS = 4_000
 /** Live text that never ended (the voice paused for a game, or hung) goes this long after it last changed. */
 const STALE_LIVE_MS = 20_000
 
@@ -12,6 +14,9 @@ export type HeardView = { text: string; mode: 'live' | 'final' }
  * Live text while recording → the final sentence → kept while that sentence's result is on
  * screen, gone with it. A sentence no result follows goes 8 seconds after it came (or after Haru
  * stopped working on it). Live text that never ends goes 20 seconds after it last changed.
+ * A note (Haru's own short notice) is separate: noteView() gives it, shown as its own row beside
+ * the sentence for 4 seconds. A newer note replaces an older one; it never pins, clears or extends
+ * the sentence.
  */
 export class HeardLine {
   private line: HeardView | null = null
@@ -24,10 +29,15 @@ export class HeardLine {
   private busy = false
   /** Live text after a final sentence is a late piece of that recording until a result shows. */
   private acceptLive = true
+  private note: { text: string; since: number } | null = null
 
   constructor(private readonly now: () => number) {}
 
   heard(h: Heard | null): void {
+    if (h?.note) {
+      this.note = { text: h.text, since: this.now() }
+      return
+    }
     if (h === null) {
       this.line = null
       this.pinned = false
@@ -82,10 +92,17 @@ export class HeardLine {
     return this.line
   }
 
+  /** The note still on screen, if any. */
+  noteView(): { text: string } | null {
+    if (this.note && this.now() - this.note.since >= NOTE_MS) this.note = null
+    return this.note ? { text: this.note.text } : null
+  }
+
   /** Milliseconds until the line may change by itself, or null if it will not. */
   nextCheckMs(): number | null {
-    if (this.since === null || this.waiting()) return null
-    return Math.max(0, this.since + this.limit - this.now())
+    const own = this.since === null || this.waiting() ? null : Math.max(0, this.since + this.limit - this.now())
+    const note = this.note ? Math.max(0, this.note.since + NOTE_MS - this.now()) : null
+    return own === null ? note : note === null ? own : Math.min(own, note)
   }
 
   /** An unpinned sentence while Haru works on it does not expire. */

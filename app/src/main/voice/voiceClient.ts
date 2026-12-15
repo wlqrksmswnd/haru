@@ -2,22 +2,32 @@ import { spawn } from 'node:child_process'
 import { createInterface } from 'node:readline'
 import { join } from 'node:path'
 
-/** followup: the short listen after a card that waits for an answer (no wake word needed). */
-export type TranscriptSource = 'hotkey' | 'wake' | 'followup' | 'dictation'
+/**
+ * followup: the short listen after a card that waits for an answer (no wake word needed).
+ * session: an utterance heard while Haru stays beside the user (continuous listening); numbered by seq.
+ */
+export type TranscriptSource = 'hotkey' | 'wake' | 'followup' | 'dictation' | 'session'
 export type WakeState = 'on' | 'off' | 'unavailable'
-/** Why a transcript is empty: no speech start heard / Whisper read nothing / a hallucination dropped. */
-export type EmptyReason = 'no_speech_start' | 'whisper_empty' | 'hallucination'
-const EMPTY_REASONS: ReadonlySet<string> = new Set(['no_speech_start', 'whisper_empty', 'hallucination'])
+/**
+ * Why a transcript is empty: no speech start heard / Whisper read nothing / a hallucination dropped /
+ * a session utterance thrown away unread (waiting line full).
+ */
+export type EmptyReason = 'no_speech_start' | 'whisper_empty' | 'hallucination' | 'dropped'
+const EMPTY_REASONS: ReadonlySet<string> = new Set(['no_speech_start', 'whisper_empty', 'hallucination', 'dropped'])
 export type WakeSettings = { enabled: boolean; threshold: number }
 
 export type VoiceEvent =
   | { type: 'ready'; device: string }
   | { type: 'listening' }
+  /** A session utterance began. seq counts per session and restarts at 1 with each new session or process. */
+  | { type: 'speechStart'; seq: number }
   /** Text read so far while recording (sherpa, may be wrong); only between listening and transcript. */
-  | { type: 'partial'; text: string }
+  | { type: 'partial'; text: string; seq?: number }
   /** Recording over, before Whisper: sherpa's final live text ("" when it has none). Never for dictation. */
-  | { type: 'speechEnd'; partial: string; source: TranscriptSource }
-  | { type: 'transcript'; text: string; source: TranscriptSource; empty?: EmptyReason }
+  | { type: 'speechEnd'; partial: string; source: TranscriptSource; seq?: number }
+  | { type: 'transcript'; text: string; source: TranscriptSource; empty?: EmptyReason; seq?: number }
+  /** The session is on/off. off WITH a reason ("mic", "error", "unavailable") ended or never started on its own. */
+  | { type: 'sessionStatus'; on: boolean; reason?: string }
   | { type: 'wake'; score: number }
   | { type: 'wakeStatus'; state: WakeState; reason?: string }
   | { type: 'error'; message: string }
@@ -35,7 +45,21 @@ export type ProcLike = {
 const RESTART_WINDOW_MS = 60_000
 
 function sourceOf(v: unknown): TranscriptSource {
-  return v === 'wake' || v === 'followup' || v === 'dictation' ? v : 'hotkey'
+  return v === 'wake' || v === 'followup' || v === 'dictation' || v === 'session' ? v : 'hotkey'
+}
+
+/** A valid seq is a positive integer. */
+function seqOf(v: unknown): number | undefined {
+  return typeof v === 'number' && Number.isInteger(v) && v > 0 ? v : undefined
+}
+
+/** An event of continuous listening: speechStart, sessionStatus, or anything carrying a seq. */
+export type SessionEvent =
+  | Extract<VoiceEvent, { type: 'speechStart' | 'sessionStatus' }>
+  | (Extract<VoiceEvent, { type: 'partial' | 'speechEnd' | 'transcript' }> & { seq: number })
+
+export function isSessionEvent(e: VoiceEvent): e is SessionEvent {
+  return e.type === 'speechStart' || e.type === 'sessionStatus' || ('seq' in e && e.seq !== undefined)
 }
 
 function parseEvent(line: string): VoiceEvent | null {
@@ -52,15 +76,39 @@ function parseEvent(line: string): VoiceEvent | null {
       return typeof o.device === 'string' ? { type: 'ready', device: o.device } : null
     case 'listening':
       return { type: 'listening' }
-    case 'partial':
-      return typeof o.text === 'string' ? { type: 'partial', text: o.text } : null
-    case 'speechEnd':
-      return typeof o.partial === 'string' ? { type: 'speechEnd', partial: o.partial, source: sourceOf(o.source) } : null
+    case 'speechStart': {
+      const seq = seqOf(o.seq)
+      return o.source === 'session' && seq !== undefined ? { type: 'speechStart', seq } : null
+    }
+    case 'partial': {
+      if (typeof o.text !== 'string') return null
+      if (o.source !== 'session') return { type: 'partial', text: o.text }
+      const seq = seqOf(o.seq)
+      return seq === undefined ? null : { type: 'partial', text: o.text, seq }
+    }
+    case 'speechEnd': {
+      if (typeof o.partial !== 'string') return null
+      const source = sourceOf(o.source)
+      if (source !== 'session') return { type: 'speechEnd', partial: o.partial, source }
+      const seq = seqOf(o.seq)
+      return seq === undefined ? null : { type: 'speechEnd', partial: o.partial, source, seq }
+    }
     case 'transcript': {
       if (typeof o.text !== 'string') return null
       const t: VoiceEvent = { type: 'transcript', text: o.text, source: sourceOf(o.source) }
+      if (t.source === 'session') {
+        const seq = seqOf(o.seq)
+        if (seq === undefined) return null
+        t.seq = seq
+      }
       if (typeof o.empty === 'string' && EMPTY_REASONS.has(o.empty)) t.empty = o.empty as EmptyReason
       return t
+    }
+    case 'sessionStatus': {
+      if (typeof o.on !== 'boolean') return null
+      return typeof o.reason === 'string'
+        ? { type: 'sessionStatus', on: o.on, reason: o.reason }
+        : { type: 'sessionStatus', on: o.on }
     }
     case 'wake':
       return typeof o.score === 'number' && Number.isFinite(o.score)
@@ -94,6 +142,13 @@ export class VoiceClient {
   private wake: WakeState = 'off'
   /** Last hint words given; sent on every ready so a restarted process gets them too. */
   private hints: string[] | null = null
+  /** Whether the user wants the session on, and whether the first start should carry the sound before it. */
+  private wishOn = false
+  private wishCarry = false
+  /** What the current process was last told (a fresh process is off). Only on/off, so the same wish is not sent twice. */
+  private sentOn = false
+  /** A ready has been seen: later processes are restarts, which never carry. */
+  private everReady = false
 
   constructor(
     private readonly start: () => ProcLike,
@@ -130,6 +185,18 @@ export class VoiceClient {
     this.hints = [...words]
     if (this.ready) this.sendHints()
     return true
+  }
+
+  /**
+   * Continuous listening on/off. The wish is remembered: sent now if ready, else on the next ready
+   * (and again after a restart or retry, without carry). The same on/off is not sent twice.
+   * pause(), giving up and a session that ended by itself (sessionStatus off with a reason) forget it.
+   */
+  setSession(on: boolean, carry = false): void {
+    if (this.disposed) return
+    this.wishOn = on
+    this.wishCarry = on && carry
+    if (this.ready) this.sendSession(this.wishCarry)
   }
 
   /**
@@ -180,6 +247,7 @@ export class VoiceClient {
   pause(): void {
     if (this.disposed || this.paused) return
     this.paused = true
+    this.wishOn = false
     this.stopProc()
   }
 
@@ -214,6 +282,7 @@ export class VoiceClient {
     this.busy = false
     this.following = 'no'
     this.wake = 'off'
+    this.sentOn = false
     const p = this.proc
     this.proc = null
     if (!p) return
@@ -229,6 +298,14 @@ export class VoiceClient {
     if (this.hints) this.proc?.write(`${JSON.stringify({ cmd: 'hints', words: this.hints })}\n`)
   }
 
+  private sendSession(carry: boolean): void {
+    if (!this.proc || this.sentOn === this.wishOn) return
+    this.sentOn = this.wishOn
+    this.proc.write(
+      `${JSON.stringify(this.wishOn ? { cmd: 'session', on: true, carry } : { cmd: 'session', on: false })}\n`
+    )
+  }
+
   private sendWake(s: WakeSettings): void {
     this.proc?.write(`${JSON.stringify({ cmd: 'wake', enabled: s.enabled, threshold: s.threshold })}\n`)
   }
@@ -240,6 +317,7 @@ export class VoiceClient {
     this.busy = false
     this.following = 'no'
     this.wake = 'off'
+    this.sentOn = false
     p.onLine((line) => {
       if (this.proc !== p) return
       const ev = parseEvent(line)
@@ -249,6 +327,17 @@ export class VoiceClient {
         const w = this.opts.wakeSettings?.()
         if (w) this.sendWake(w)
         this.sendHints()
+        this.sendSession(this.wishCarry && !this.everReady)
+        this.everReady = true
+      }
+      if (ev.type === 'sessionStatus' && !ev.on && ev.reason !== undefined) {
+        // Ended (or never started) on its own: a later setSession(true) must send again
+        this.wishOn = false
+        this.sentOn = false
+      }
+      if (isSessionEvent(ev)) {
+        this.onEvent(ev) // these never touch busy or following
+        return
       }
       if (ev.type === 'wake' || ev.type === 'listening') this.busy = true
       let out = ev
@@ -277,9 +366,11 @@ export class VoiceClient {
     this.busy = false
     this.following = 'no'
     this.wake = 'off'
+    this.sentOn = false
     this.proc = null
     if (recent) {
       this.givenUp = true
+      this.wishOn = false
       this.onEvent({ type: 'gaveUp' })
       return
     }

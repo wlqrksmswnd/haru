@@ -26,3 +26,11 @@ test('error and crash clear the line; other events leave it alone', () => {
   expect(heardFor({ type: 'listening' }, shown)).toBeUndefined()
   expect(heardFor({ type: 'ready', device: 'cuda' }, shown)).toBeUndefined()
 })
+
+test('heardFor says nothing for session events', () => {
+  expect(heardFor({ type: 'partial', text: '영상 소리', seq: 3 }, shown)).toBeUndefined()
+  expect(heardFor({ type: 'transcript', text: '영상 소리', source: 'session', seq: 3 }, shown)).toBeUndefined()
+  expect(heardFor({ type: 'transcript', text: '', source: 'session', seq: 4, empty: 'dropped' }, shown)).toBeUndefined()
+  expect(heardFor({ type: 'speechStart', seq: 3 }, shown)).toBeUndefined()
+  expect(heardFor({ type: 'sessionStatus', on: true }, shown)).toBeUndefined()
+})

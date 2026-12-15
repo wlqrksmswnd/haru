@@ -4162,6 +4162,33 @@ describe('early run on the live text (stage 3.6 ①)', () => {
     expect(orch.lastEarly).toBeNull()
   })
 
+  test('it tells whether it ran or found nothing', async () => {
+    const { orch, deps } = earlySetup({ t: 0 })
+    expect(await orch.runEarly(chrome, 'wake', '크롬 켜줘')).toBe('done')
+    vi.mocked(deps.launchApp).mockResolvedValueOnce({ present: bubble('못 찾았어요'), miss: true })
+    expect(await orch.runEarly(chrome, 'wake', '크롬 켜줘')).toBe('miss')
+    expect(await orch.runEarly({ kind: 'killPort', port: 3000 }, 'wake', '3000 죽여')).toBe('miss')
+  })
+
+  test('a miss while Whisper was still reading: its sentence is handled as usual too', async () => {
+    for (const said of ['크롬 켜줘', '엣지 켜줘']) {
+      const now = { t: 1000 }
+      const { orch, deps, presented } = earlySetup(now)
+      let miss = (): void => {}
+      vi.mocked(deps.launchApp).mockReturnValueOnce(
+        new Promise((resolve) => (miss = () => resolve({ present: bubble('못 찾았어요'), miss: true })))
+      )
+      const early = orch.runEarly(chrome, 'wake', '크롬 켜줘')
+      const done = orch.handleTranscript(said, { ai: true, source: 'wake' })
+      miss()
+      await Promise.all([early, done])
+      expect(deps.launchApp).toHaveBeenCalledTimes(2)
+      // only its own result: nothing ran early, so there is nothing to explain
+      expect(presented).toEqual([bubble(said.startsWith('크롬') ? '크롬 켰어요' : '엣지 켰어요')])
+      expect(orch.lastEarly).toBeNull()
+    }
+  })
+
   test('an unsafe kind is never run early, whoever asks', async () => {
     const { orch, deps } = earlySetup({ t: 0 })
     await orch.runEarly({ kind: 'killPort', port: 3000 }, 'hotkey', '3000 죽여')
@@ -4194,6 +4221,17 @@ describe('"얼마나 빨라?" and time saved (stage 3.6 ①)', () => {
         { label: '걸러 낸 환각', value: '2번' }
       ]
     })
+  })
+
+  test('the voice stats card adds a passed-over line only when there are some', async () => {
+    const { orch, presented } = setup({ voiceStats: { summary: () => ({ ...summary, ignored: 4 }) } }, { kind: 'voiceStats' })
+    await orch.handleTranscript('얼마나 빨라?')
+    const rows = (presented[0] as { rows: { label: string; value: string }[] }).rows
+    expect(rows).toHaveLength(6)
+    expect(rows[5]).toEqual({ label: '넘긴 말', value: '4개' })
+    const zero = setup({ voiceStats: { summary: () => ({ ...summary, ignored: 0 }) } }, { kind: 'voiceStats' })
+    await zero.orch.handleTranscript('얼마나 빨라?')
+    expect((zero.presented[0] as { rows: unknown[] }).rows).toHaveLength(5)
   })
 
   test('no records: a bubble', async () => {
@@ -4234,5 +4272,252 @@ describe('"얼마나 빨라?" and time saved (stage 3.6 ①)', () => {
     ;(learning as { budget?: () => unknown }).budget = () => ({ calls: 0, medianUsd: null, medianMs: null, todayUsd: 0, monthUsd: 0 })
     await orch.handleTranscript('얼마나 배웠어')
     expect(presented[0]).toEqual(bubble('배운 표현 23개, 최근 7일 AI 없이 처리한 비율 81%'))
+  })
+})
+
+// Quiet runs for speech without the wake word (stage 3.6 ①-2)
+describe('runQuiet, cancelCard, closePanel', () => {
+  const launch: Intent = { kind: 'launchApp', app: 'Discord' }
+  const learnedLaunch = (app = 'Discord'): LearnedMatch => ({
+    key: 'app|{} 띄워',
+    intent: { kind: 'launchApp', app },
+    spoken: '디코'
+  })
+  /** A kill card that waits, with a clock the test moves. */
+  const cardSetup = (over: Partial<Deps> = {}) => {
+    const now = { t: 0 }
+    const k = killSetup()
+    const orch = new Orchestrator({ ...k.deps, now: () => now.t, ...over })
+    return { ...k, orch, now }
+  }
+
+  test('quiet run shows and logs like a rule command', async () => {
+    const { orch, presented, deps, learning } = learnSetup([], { launchApp: launcher() })
+    expect(await orch.runQuiet(launch, '디스코드 켜줘')).toBe('done')
+    expect(deps.launchApp).toHaveBeenCalledWith('Discord')
+    expect(presented).toEqual([bubble('Discord 켰어요')])
+    expect(learning.record).toHaveBeenCalledWith(
+      expect.objectContaining({ source: 'session', by: 'rule', kind: 'launchApp', result: 'ok', text: '디스코드 켜줘' })
+    )
+    expect(orch.lastLogged?.by).toBe('rule')
+  })
+
+  test('onShow comes right before its own result, and never for a miss', async () => {
+    const { orch, presented } = learnSetup([], { launchApp: launcher() })
+    const at: number[] = []
+    const onShow = (): void => void at.push(presented.length)
+    await orch.runQuiet({ kind: 'launchApp', app: '문' }, '문 열어 줘', undefined, onShow)
+    expect(at).toEqual([])
+    await orch.runQuiet(launch, '디스코드 켜줘', undefined, onShow)
+    await orch.runQuiet({ kind: 'showRoutines' }, '루틴 보여줘', undefined, onShow)
+    expect(at).toEqual([0, 1])
+    expect(presented).toHaveLength(2)
+  })
+
+  test('quiet miss shows nothing and keeps the card', async () => {
+    const k = confirmKill()
+    const { orch, presented, deps, learning, interpret } = learnSetup([], { launchApp: launcher(), killPort: k.killPort })
+    vi.mocked(deps.match).mockReturnValueOnce({ kind: 'killPort', port: 8081 })
+    await orch.handleTranscript('8081 날려')
+    const card = orch.waitingCard
+    const before = orch.lastLogged
+    expect(card).not.toBeNull()
+    // a card waits: refused before any tool
+    expect(await orch.runQuiet({ kind: 'launchApp', app: '문' }, '문 열어 줘')).toBe('miss')
+    expect(deps.launchApp).not.toHaveBeenCalled()
+    expect(orch.waitingCard).toBe(card)
+    // no card: the tool misses, nothing shows
+    await orch.handleAction('no')
+    presented.length = 0
+    learning.record.mockClear()
+    expect(await orch.runQuiet({ kind: 'launchApp', app: '문' }, '문 열어 줘')).toBe('miss')
+    expect(deps.launchApp).toHaveBeenCalledWith('문')
+    expect(presented).toEqual([])
+    expect(learning.record).not.toHaveBeenCalled()
+    expect(learning.candidates).not.toHaveBeenCalled()
+    expect(interpret).not.toHaveBeenCalled()
+    expect(orch.lastLogged).toEqual(before) // the kill card's line, not a new one
+  })
+
+  test('quiet run whose result comes after a card came up waits for the card', async () => {
+    let orchRef: Orchestrator | null = null
+    const k = confirmKill()
+    const launchApp = vi.fn(async (): Promise<ToolOutcome> => {
+      // a card comes up while the tool runs
+      orchRef!['pending'] = { action: { prompt: k.prompt, run: k.run }, at: 0 }
+      return { present: bubble('Discord 켰어요'), ok: true }
+    })
+    const s = learnSetup([], { launchApp })
+    orchRef = s.orch
+    const onShow = vi.fn()
+    expect(await s.orch.runQuiet(launch, '디스코드 켜줘', undefined, onShow)).toBe('done')
+    expect(s.presented).toEqual([]) // the result waits, the card stays
+    expect(onShow).not.toHaveBeenCalled()
+    expect(s.orch.waitingCard).not.toBeNull()
+  })
+
+  test('quiet launch falls back to the site of the same name', async () => {
+    const { orch, presented, deps, learning } = learnSetup([], { launchApp: launcher() })
+    expect(await orch.runQuiet({ kind: 'launchApp', app: '유튜브' }, '유튜브 켜줘')).toBe('done')
+    expect(deps.openUrl).toHaveBeenCalledWith('https://www.youtube.com')
+    expect(presented).toEqual([bubble('유튜브 열었어요')])
+    expect(learning.record).toHaveBeenCalledWith(expect.objectContaining({ kind: 'openSite', source: 'session', by: 'rule' }))
+  })
+
+  test('quiet run refuses a kind that is not immediate', async () => {
+    const { orch, presented, deps } = learnSetup()
+    expect(await orch.runQuiet({ kind: 'killPort', port: 3000 }, '3000 날려')).toBe('miss')
+    expect(await orch.runQuiet({ kind: 'startServer' }, '서버 켜줘')).toBe('miss')
+    expect(deps.killPort).not.toHaveBeenCalled()
+    expect(deps.servers.start).not.toHaveBeenCalled()
+    expect(deps.resolveProject).not.toHaveBeenCalled()
+    expect(presented).toEqual([])
+  })
+
+  test('quiet run does nothing while a card waits', async () => {
+    const { orch, presented, deps } = killSetup()
+    vi.mocked(deps.match).mockReturnValueOnce({ kind: 'killPort', port: 3000 })
+    await orch.handleTranscript('3000 죽여')
+    presented.length = 0
+    expect(await orch.runQuiet({ kind: 'checkPort', port: 5173 }, '5173 확인')).toBe('miss')
+    expect(deps.checkPort).not.toHaveBeenCalled()
+    expect(presented).toEqual([])
+    expect(orch.waitingCard).not.toBeNull()
+  })
+
+  test('a quiet run leaves an early run of another sentence alone', async () => {
+    const { orch, deps } = setup()
+    await orch.runEarly({ kind: 'launchApp', app: 'Discord' }, 'wake', '디스코드 켜줘')
+    expect(await orch.runQuiet({ kind: 'checkPort', port: 3000 }, '3000 확인')).toBe('done')
+    expect(await orch.runQuiet({ kind: 'launchApp', app: '문' }, '문 열어 줘')).toBe('done') // the stub finds it
+    expect(orch.dropEarly()).toBe(true) // the early run is still there
+    expect(deps.launchApp).toHaveBeenCalledTimes(2)
+  })
+
+  test('a learned phrase counts as used and can be corrected', async () => {
+    const { orch, presented, deps, learning } = learnSetup([], { launchApp: launcher() })
+    const m = learnedLaunch()
+    expect(await orch.runQuiet(m.intent, '디코 띄워', m)).toBe('done')
+    expect(learning.used).toHaveBeenCalledWith('app|{} 띄워')
+    expect(learning.record).toHaveBeenCalledWith(expect.objectContaining({ by: 'learned', source: 'session', result: 'ok' }))
+    expect(presented).toEqual([bubble('Discord 켰어요')])
+    await orch.handleTranscript('아니, 크롬')
+    expect(deps.launchApp).toHaveBeenLastCalledWith('크롬')
+    expect(deps.learnAlias).toHaveBeenCalledWith('app', '디코', '크롬')
+  })
+
+  test('a learned phrase that misses quietly is not forgotten', async () => {
+    const { orch, presented, learning } = learnSetup([], { launchApp: launcher() })
+    const m: LearnedMatch = { key: 'none|디코 띄워', intent: { kind: 'launchApp', app: 'Dicsord' } }
+    expect(await orch.runQuiet(m.intent, '디코 띄워', m)).toBe('miss')
+    expect(learning.forget).not.toHaveBeenCalled()
+    expect(learning.used).not.toHaveBeenCalled()
+    expect(learning.record).not.toHaveBeenCalled()
+    expect(presented).toEqual([])
+  })
+
+  test('a tool that throws is a quiet miss', async () => {
+    const launchApp = vi.fn(async (): Promise<ToolOutcome> => {
+      throw new Error('boom')
+    })
+    const { orch, presented, states } = learnSetup([], { launchApp })
+    const err = vi.spyOn(console, 'error').mockImplementation(() => {})
+    expect(await orch.runQuiet(launch, '디스코드 켜줘')).toBe('miss')
+    expect(JSON.stringify(err.mock.calls)).not.toContain('boom')
+    err.mockRestore()
+    expect(presented).toEqual([])
+    expect(states.at(-1)).toBe('idle')
+  })
+
+  test('a confirm outcome is a silent miss', async () => {
+    const k = confirmKill()
+    const { orch, presented } = learnSetup([], { launchApp: vi.fn(async () => ({ confirm: { prompt: k.prompt, run: k.run } })) })
+    expect(await orch.runQuiet(launch, '디스코드 켜줘')).toBe('miss')
+    expect(presented).toEqual([])
+    expect(orch.waitingCard).toBeNull()
+  })
+
+  test('quiet showRoutines shows the list, but not while a card waits', async () => {
+    const routines = { list: () => [], add: vi.fn(), remove: vi.fn(), due: vi.fn() } as never
+    const { orch, presented } = learnSetup([], { routines })
+    expect(await orch.runQuiet({ kind: 'showRoutines' }, '루틴 보여줘')).toBe('done')
+    expect(presented).toEqual([bubble('만든 루틴이 없어요')])
+    const e = cardSetup({ routines })
+    vi.mocked(e.deps.match).mockReturnValueOnce({ kind: 'killPort', port: 3000 })
+    await e.orch.handleTranscript('3000 죽여')
+    const n = e.presented.length
+    expect(await e.orch.runQuiet({ kind: 'showRoutines' }, '루틴 보여줘')).toBe('miss')
+    expect(e.presented.length).toBe(n)
+  })
+
+  test('cancelCard answers no', async () => {
+    const record = vi.fn()
+    const learning = { ...learnSetup().learning, record }
+    const { orch, presented, run, deps } = cardSetup({ learning })
+    expect(await orch.cancelCard()).toBe(false) // nothing waits
+    expect(presented).toEqual([])
+    vi.mocked(deps.match).mockReturnValueOnce({ kind: 'killPort', port: 3000 })
+    await orch.handleTranscript('3000 죽여')
+    expect(await orch.cancelCard()).toBe(true)
+    expect(run).not.toHaveBeenCalled()
+    expect(presented.at(-1)).toEqual(bubble('취소했어요'))
+    expect(orch.waitingCard).toBeNull()
+    expect(record).toHaveBeenCalledWith(expect.objectContaining({ result: 'cancel', source: 'session' }))
+    expect(await orch.cancelCard()).toBe(false)
+  })
+
+  test('cancelCard does nothing to an expired card, and cancels a choice card', async () => {
+    const e = cardSetup()
+    vi.mocked(e.deps.match).mockReturnValueOnce({ kind: 'killPort', port: 3000 })
+    await e.orch.handleTranscript('3000 죽여')
+    const shown = e.presented.length
+    e.now.t = 31_000
+    expect(await e.orch.cancelCard()).toBe(false)
+    expect(e.presented.length).toBe(shown)
+    const c = choiceSetup()
+    vi.mocked(c.deps.match).mockReturnValueOnce({ kind: 'startServer' })
+    await c.orch.handleTranscript('서버 켜줘')
+    expect(await c.orch.cancelCard()).toBe(true)
+    expect(c.picks[0]).not.toHaveBeenCalled()
+  })
+
+  test('closePanel drops the copy button target and closes the overlay', async () => {
+    const close = vi.fn()
+    const { orch, presented, deps } = learnSetup([], { close })
+    deps.copy = vi.fn()
+    ;(orch as unknown as { lastAnswer: unknown }).lastAnswer = { copyText: 'x', urls: [], shown: bubble('x') }
+    orch.closePanel()
+    expect(close).toHaveBeenCalledTimes(1)
+    expect(presented).toEqual([])
+    await orch.handleAction('copy')
+    expect(deps.copy).not.toHaveBeenCalled()
+    expect(presented).toEqual([bubble('복사할 게 없어요')])
+  })
+
+  test('closePanel leaves a waiting card, and closes once only an expired one is left', async () => {
+    const close = vi.fn()
+    const e = cardSetup({ close })
+    vi.mocked(e.deps.match).mockReturnValueOnce({ kind: 'killPort', port: 3000 })
+    await e.orch.handleTranscript('3000 죽여')
+    e.orch.closePanel()
+    expect(close).not.toHaveBeenCalled()
+    expect(e.orch.waitingCard).not.toBeNull()
+    e.now.t = 31_000
+    e.orch.closePanel()
+    expect(close).toHaveBeenCalledTimes(1)
+    await e.orch.handleAction('yes')
+    expect(e.presented.at(-1)).toEqual(bubble('확인할 게 없어요'))
+    expect(e.run).not.toHaveBeenCalled()
+  })
+
+  test('closePanel lets a deferred notice show later', () => {
+    const scheduled: (() => void)[] = []
+    const close = vi.fn()
+    const { orch, presented } = learnSetup([], { close, schedule: (fn) => scheduled.push(fn) })
+    ;(orch as unknown as { deferred: Presentation }).deferred = bubble('나중에')
+    orch.closePanel()
+    expect(presented).toEqual([])
+    scheduled.forEach((f) => f())
+    expect(presented).toEqual([bubble('나중에')])
   })
 })

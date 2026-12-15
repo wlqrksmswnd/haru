@@ -17,6 +17,7 @@ const logMeta = document.getElementById('log-meta') as HTMLSpanElement
 const logBody = document.getElementById('log-body') as HTMLDivElement
 const logClose = document.getElementById('log-close') as HTMLButtonElement
 const heardEl = document.getElementById('heard') as HTMLDivElement
+const noteEl = document.getElementById('heard-note') as HTMLDivElement
 
 let hideTimer: number | undefined
 /** Whether the bubble on screen takes clicks (held notices and clickable ones). */
@@ -35,7 +36,7 @@ function renderHeard(): void {
   const v = heardLine.view()
   heardEl.hidden = v === null
   heardEl.classList.toggle('live', v?.mode === 'live')
-  placeHeard()
+  placeHeard(heardEl, 0)
   heardEl.textContent = ''
   if (v) {
     // One line: as much of the end as fits
@@ -45,23 +46,35 @@ function renderHeard(): void {
       if (heardEl.scrollWidth <= heardEl.clientWidth) break
     }
   }
-  // The bubble moves out of the line's way
-  document.documentElement.style.setProperty('--heard-h', v ? `${heardEl.offsetHeight + 6}px` : '0px')
+  // Haru's own note: its own row beside the sentence, never a "들은 말" prefix
+  const n = heardLine.noteView()
+  noteEl.hidden = n === null
+  noteEl.textContent = n ? fitTail(n.text, HEARD_MAX_CHARS) : ''
+  const sentenceH = v ? heardEl.offsetHeight + 4 : 0
+  placeHeard(noteEl, sentenceH)
+  // The bubble moves out of the way of both rows
+  const rows = (v ? heardEl.offsetHeight + 6 : 0) + (n ? noteEl.offsetHeight + (v ? 4 : 6) : 0)
+  document.documentElement.style.setProperty('--heard-h', `${rows}px`)
   const next = heardLine.nextCheckMs()
   if (next !== null) heardTimer = window.setTimeout(renderHeard, next)
 }
 /** Above an open card or log (it sits beside the character); otherwise just above the character. */
-function placeHeard(): void {
+function placeHeard(el: HTMLElement, extra: number): void {
   const panel = !card.hidden ? card : !logPanel.hidden ? logPanel : null
-  const s = heardEl.style
-  heardEl.classList.toggle('over-panel', panel !== null)
+  const s = el.style
+  const down = document.body.classList.contains('open-down')
+  el.classList.toggle('over-panel', panel !== null)
   s.left = s.right = s.top = s.bottom = s.width = ''
-  if (!panel) return
+  if (!panel) {
+    // Another row (the sentence) already sits at the usual spot: stack beyond it
+    if (extra > 0) s[down ? 'top' : 'bottom'] = `calc(var(--char-size) + 14px + ${extra}px)`
+    return
+  }
   const r = panel.getBoundingClientRect()
   s.left = `${r.left}px`
   s.width = `${r.width}px`
-  if (document.body.classList.contains('open-down')) s.top = `${Math.min(r.bottom + 6, window.innerHeight - 26)}px`
-  else s.bottom = `${Math.min(window.innerHeight - r.top + 6, window.innerHeight - 26)}px`
+  if (down) s.top = `${Math.min(r.bottom + 6 + extra, window.innerHeight - 26)}px`
+  else s.bottom = `${Math.min(window.innerHeight - r.top + 6 + extra, window.innerHeight - 26)}px`
   s.right = 'auto'
 }
 window.haru.onHeard((h) => {
@@ -222,11 +235,21 @@ window.haru.onPresent((p) => {
   reportPanels()
 })
 
+window.haru.onClose(() => clear())
+
 window.haru.onState((s) => {
+  const worked = character.classList.contains('working')
   character.classList.remove('idle', 'listening', 'working')
   character.classList.add(s)
-  heardLine.working(s === 'working')
+  // Beside the user every utterance turns listening on and off: only the end of work may give
+  // the sentence on screen its time again, or a video would keep it there
+  if (s === 'working' || worked || !character.classList.contains('beside'))
+    heardLine.working(s === 'working')
   renderHeard()
+})
+
+window.haru.onBeside((on) => {
+  character.classList.toggle('beside', on)
 })
 
 window.haru.onLook((l) => {

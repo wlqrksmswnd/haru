@@ -7,6 +7,7 @@ from haru_voice.recorder import (
     SILENCE_FRAMES,
     START_TIMEOUT_SECONDS,
     HOTKEY_PREROLL_FRAMES,
+    PREROLL_FRAMES,
     WAKE_PREROLL_FRAMES,
     WAKE_MIN_VOICED_FRAMES,
     MicBuffer,
@@ -403,3 +404,158 @@ def test_recorder_record_uses_noise_floor_threshold(monkeypatch):
     monkeypatch.setattr(R, "collect", spy)
     rec.record()
     assert seen == [pytest.approx(0.006)]
+
+
+def _active_recorder():
+    from haru_voice.recorder import Recorder
+
+    class Active:
+        active = True
+
+    rec = Recorder()
+    rec._stream = Active()
+    return rec
+
+
+def test_open_stream_carry_returns_everything_since_last_recording():
+    rec = _active_recorder()
+    for i in range(60):
+        rec._buffer.push(frame(i))
+    assert [f[0] for f in rec.open_stream(carry=True)] == list(range(60))
+
+
+def test_open_stream_without_carry_returns_half_a_second():
+    rec = _active_recorder()
+    for i in range(60):
+        rec._buffer.push(frame(i))
+    got = rec.open_stream(carry=False)
+    assert [f[0] for f in got] == list(range(60 - PREROLL_FRAMES, 60))
+
+
+def test_open_stream_opens_the_mic_when_it_is_closed(monkeypatch):
+    from haru_voice.recorder import Recorder
+
+    rec = Recorder()
+    opened = []
+    monkeypatch.setattr(rec, "_open", lambda: opened.append(1))
+    rec.open_stream(carry=True)
+    assert opened == [1]
+
+
+def test_next_frame_and_close_stream():
+    rec = _active_recorder()
+    rec.open_stream(carry=False)
+    rec._buffer.push(frame(3))
+    assert rec.next_frame()[0] == 3
+    rec.close_stream()
+    assert rec.next_frame() is None  # 큐를 놓았다
+
+
+def test_stale_token_cannot_read_or_end_the_current_queue():
+    rec = _active_recorder()
+    old, _ = rec.open_owned(carry=False)
+    rec.close_stream(old)
+    new, _ = rec.open_owned(carry=False)  # 다른 쪽(받아쓰기 녹음 등)이 가져갔다
+    assert new != old
+    rec._buffer.push(frame(5))
+    assert rec.next_frame(old) is None  # 옛 주인은 읽지 못하고
+    rec.close_stream(old)  # 놓지도 못한다
+    assert rec.next_frame(new)[0] == 5
+    rec.close_stream(new)
+    assert rec.next_frame() is None
+
+
+def test_open_stream_guard_false_does_not_take_the_queue():
+    rec = _active_recorder()
+    assert rec.open_stream(carry=False, guard=lambda: False) is None
+    assert rec._buffer._queue is None
+
+
+def test_reopen_reinitialises_portaudio_before_opening(monkeypatch):
+    import sys
+    import types
+
+    from haru_voice.recorder import Recorder
+
+    calls = []
+
+    class Stream:
+        active = True
+
+        def __init__(self, **kw):
+            calls.append("open")
+
+        def start(self):
+            calls.append("start")
+
+        def close(self):
+            calls.append("close")
+
+    sd = types.SimpleNamespace(
+        InputStream=Stream,
+        _terminate=lambda: calls.append("terminate"),
+        _initialize=lambda: calls.append("initialize"),
+    )
+    monkeypatch.setitem(sys.modules, "sounddevice", sd)
+    rec = Recorder()
+    rec._stream = Stream()
+    calls.clear()
+    rec.reopen()
+    assert calls == ["close", "terminate", "initialize", "open", "start"]
+
+
+def test_note_noise_moves_the_floor():
+    rec = _active_recorder()
+    assert rec.threshold() == THRESHOLD  # 모르면 고정 기준
+    for _ in range(300):
+        rec.note_noise(0.005)
+    assert rec.threshold() == pytest.approx(0.015)
+
+
+def test_reopen_tries_initialize_even_when_terminate_fails(monkeypatch):
+    import sys
+    import types
+
+    from haru_voice.recorder import Recorder
+
+    calls = []
+
+    def bad_terminate():
+        calls.append("terminate")
+        raise OSError("x")
+
+    class Stream:
+        active = True
+
+        def __init__(self, **kw):
+            pass
+
+        def start(self):
+            calls.append("start")
+
+        def close(self):
+            pass
+
+    sd = types.SimpleNamespace(
+        InputStream=Stream, _terminate=bad_terminate, _initialize=lambda: calls.append("initialize")
+    )
+    monkeypatch.setitem(sys.modules, "sounddevice", sd)
+    assert Recorder().reopen() is True
+    assert calls == ["terminate", "initialize", "start"]
+
+
+def test_reopen_with_a_refusing_guard_touches_nothing(monkeypatch):
+    import sys
+    import types
+
+    from haru_voice.recorder import Recorder
+
+    calls = []
+    sd = types.SimpleNamespace(
+        InputStream=lambda **kw: calls.append("open"),
+        _terminate=lambda: calls.append("terminate"),
+        _initialize=lambda: calls.append("initialize"),
+    )
+    monkeypatch.setitem(sys.modules, "sounddevice", sd)
+    assert Recorder().reopen(guard=lambda: False) is False
+    assert calls == []

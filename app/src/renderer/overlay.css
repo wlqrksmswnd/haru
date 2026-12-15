@@ -40,6 +40,11 @@ body {
   opacity: calc(var(--char-opacity) * 0.5);
 }
 
+/* 곁에 있는 동안 계속: 옅은 빛. 말이 들리면 아래 .listening이 덮어 더 밝아진다 */
+.character.beside {
+  filter: drop-shadow(0 0 4px #ffb3d0);
+}
+
 .character.listening {
   filter: drop-shadow(0 0 6px #ff7eb0) drop-shadow(0 0 14px #ffb3d0);
 }
@@ -360,6 +365,10 @@ body.open-down .logpanel::after {
 .heard.live {
   opacity: 0.6;
   font-style: italic;
+}
+
+.heard.note {
+  opacity: 0.85;
 }
 
 body.open-right .heard {

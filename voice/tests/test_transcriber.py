@@ -180,3 +180,12 @@ def test_last_empty_clears_when_text_comes_back():
     m.hinted = m.plain = [seg(" 크롬 켜줘")]
     assert t.transcribe(np.ones(16000, "float32")) == "크롬 켜줘"
     assert t.last_empty is None
+
+
+def test_log_text_false_keeps_the_dropped_sentence_out_of_the_log(capsys):
+    t = Transcriber(SegModel([seg(" 다음 영상에서 만나요.")]), "cuda")
+    assert t.transcribe(np.ones(16000, "float32"), log_text=False) == ""
+    assert t.last_empty == "hallucination"
+    err = capsys.readouterr().err
+    assert "whisper dropped hallucination" in err
+    assert "영상" not in err and "만나요" not in err

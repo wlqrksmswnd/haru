@@ -6,7 +6,9 @@ import {
   globalShortcut,
   ipcMain,
   Menu,
+  nativeImage,
   net,
+  powerMonitor,
   protocol,
   safeStorage,
   screen,
@@ -47,6 +49,8 @@ import { foreground, frontWindow, type FrontProgram } from './context/foreground
 import { exeName, isGame } from './game/detect'
 import { readGameBarList } from './game/gameBar'
 import { GameMode, type Change, type GameSeen } from './game/gameMode'
+import { CharacterState } from './characterState'
+import { withDot } from './trayIcon'
 import { menuTemplate, trayTemplate, type MenuActions, type MenuState, type TrayItems } from './menu'
 import { registerHotkey } from './hotkey'
 import { listProjects, normalizeAlias, resolveProject } from './context/projects'
@@ -107,6 +111,10 @@ import { GoogleService } from './google/service'
 import { SPOTIFY_PORT } from './spotify/oauth'
 import { SpotifyService } from './spotify/service'
 import { FollowUp } from './voice/followUp'
+import { VoiceSession } from './voice/session'
+import { SessionRunner } from './voice/sessionRunner'
+import { earlyAllowed, oneShotPlan } from './voice/sessionRoute'
+import { Away, goodbyeFor, hotkeyPress, OneShotRecording, WAS_AWAY } from './voice/summon'
 import { SpeechTimer } from './voice/speechTimer'
 import { pickAnswer } from './voice/twoEars'
 import { earlyIntent } from './voice/earlyRun'
@@ -122,6 +130,7 @@ import { heardFor } from './voice/heard'
 import {
   realVoiceProcess,
   VoiceClient,
+  isSessionEvent,
   type TranscriptSource,
   type VoiceEvent,
   type WakeSettings
@@ -149,6 +158,8 @@ let tasks: TaskRunner | null = null
 /** The resident PowerShell helper for windows, keys and volume (stage 3.5-2). */
 let desktopHost: DesktopHost | null = null
 let voice: VoiceClient | null = null
+/** Whether Haru stays beside the user and keeps listening (stage 3.6 ①-2). */
+let voiceSession: VoiceSession | null = null
 let orchestrator: Orchestrator | null = null
 let notifyServer: NotifyServer | null = null
 let google: GoogleService | null = null
@@ -252,7 +263,9 @@ const present = (p: Presentation): void => {
 }
 /** Everything shown goes through the orchestrator so a replaced confirm card is also cancelled. */
 const notify = (p: Presentation): void => (orchestrator ? orchestrator.notify(p) : present(p))
-const setState = (s: HaruState): void => send('haru:state', s)
+const characterState = new CharacterState((s) => send('haru:state', s))
+/** The orchestrator's side; one-shot recordings use characterState.record(). */
+const setState = (s: HaruState): void => characterState.set(s)
 /** Notices nobody asked for: they wait while a confirm/choice card waits for its answer. */
 const notifyWhenFree = (p: Presentation): void =>
   orchestrator ? orchestrator.notifyWhenFree(p) : present(p)
@@ -312,13 +325,14 @@ function start(): void {
       return { enabled: false, threshold: clampThreshold(undefined) }
     }
   }
+  const continuousOn = (): boolean => config.get().continuousListening === true
   const trayItems: TrayItems = {
     onChangeCharacter: () => void changeCharacter(config),
     onRetryVoice: () => {
       if (!voice) return
       voice.retry()
       notify(bubble('음성 인식을 다시 켜는 중이에요'))
-      setState('idle')
+      characterState.record('idle')
       refreshTray()
     },
     voiceGaveUp: () => voice?.hasGivenUp ?? false,
@@ -330,6 +344,16 @@ function start(): void {
       })
       voice?.setWake({ ...wakeSettings(), enabled: on })
       refreshTray()
+    },
+    continuous: {
+      enabled: continuousOn,
+      toggle: (on) => {
+        config.update((c) => {
+          c.continuousListening = on
+        })
+        if (!on) session.dismiss('menu')
+        refreshTray()
+      }
     },
     claudeNotifyEnabled: () => {
       const r = readClaudeSettings(claudeSettings)
@@ -377,8 +401,42 @@ function start(): void {
       )
     }
   }
-  const refreshTray = (): void =>
-    tray?.setContextMenu(buildTrayMenu({ tray: trayItems, state: menuState(), actions: menuActions }))
+  /** The one-shot recording under way: sent back during it, what it hears must not undo that. */
+  const oneShot = new OneShotRecording()
+  // Asked to listen until sent back; what is heard then goes to sessionRunner (made below).
+  const session = new VoiceSession({
+    now: Date.now,
+    setListening: (on, carry) => voice?.setSession(on, carry),
+    changed: (beside, why) => {
+      if (!beside) {
+        oneShot.dismissed()
+        sessionRunner.clear()
+      }
+      characterState.stay(beside)
+      refreshTray()
+      send('haru:beside', beside)
+      const goodbye = goodbyeFor(why, orch.waitingCard !== null)
+      if (goodbye) notify(bubble(goodbye))
+    }
+  })
+  voiceSession = session
+  const plainIcon = nativeImage.createFromPath(icon)
+  const dottedIcon = (): Electron.NativeImage => {
+    const { width, height } = plainIcon.getSize()
+    const bitmap = withDot(plainIcon.toBitmap({ scaleFactor: 1 }), width, height)
+    return nativeImage.createFromBitmap(bitmap, { width, height, scaleFactor: 1 })
+  }
+  /** Whether the tray icon has the dot now: it is set only when that changes. */
+  let trayDot = false
+  const refreshTray = (): void => {
+    if (!tray) return
+    if (trayDot !== session.beside) {
+      trayDot = session.beside
+      tray.setImage(trayDot ? dottedIcon() : plainIcon)
+      tray.setToolTip(trayDot ? '하루: 듣고 있어요' : 'Haru')
+    }
+    tray.setContextMenu(buildTrayMenu({ tray: trayItems, state: menuState(), actions: menuActions }))
+  }
   const memory = new JsonStore<Memory>(path.join(userData, 'memory.json'), DEFAULT_MEMORY)
 
   // Files encrypted with DPAPI (Google token, integration keys): never written in plain text.
@@ -518,6 +576,8 @@ function start(): void {
     charSize()
   )
   send('haru:side', mover.side)
+  // Every load, also a reload: a page that starts over must not look as if Haru were resting
+  win.webContents.on('did-finish-load', () => win.webContents.send('haru:beside', session.beside))
   ipcMain.on('haru:drag', (e, phase: unknown) => {
     if (e.sender !== win.webContents) return
     if (phase === 'start') mover.start()
@@ -540,11 +600,13 @@ function start(): void {
     if (change === null) return
     if (change === 'on') {
       announceReady = false
+      session.dismiss('game')
       voice?.pause() // the Python process ends: VRAM, RAM and the microphone are given back
       // MCP servers use CPU, memory and network; the next call after game mode starts them again
       void integrations?.stopAll()
       send('haru:heard', null) // a recording cut short sends nothing more
-      setState('idle')
+      oneShot.over()
+      characterState.record('idle')
       notify(bubble('게임 모드: 쉬는 중이에요'))
     } else {
       announceReady = true
@@ -573,9 +635,11 @@ function start(): void {
     gameMode: gameMode.on,
     hidden,
     size: charSize(),
-    opacity: clampOpacity(config.get().characterOpacity)
+    opacity: clampOpacity(config.get().characterOpacity),
+    beside: session.beside
   })
   const menuActions: MenuActions = {
+    dismiss: () => void session.dismiss('menu'),
     gameMode: (on) => applyGame(gameMode.manual(on)),
     hide: setHidden,
     size: (px) => {
@@ -616,13 +680,15 @@ function start(): void {
   /**
    * Asked at once and not awaited: listening goes on while the helper answers. Haru's own window
    * keeps the previous target only if it is under 2 minutes old; a failed answer leaves none.
+   * `activate` false: an utterance beside the user, whose window counts only once its command runs.
    */
-  const captureListenTarget = (): void => {
-    const id = listenTargets.begin()
+  const captureListenTarget = (activate = true): number => {
+    const id = listenTargets.begin(activate)
     host
       .request({ op: 'front' })
       .then((r) => listenTargets.captured(id, r.ok && r.front ? r.front : null, isHaruWindow))
       .catch(() => listenTargets.captured(id, null, isHaruWindow))
+    return id
   }
   const typing: TypingDeps = {
     target: () => listenTargets.current(),
@@ -1203,7 +1269,11 @@ function start(): void {
     typeText: (text) => typeInto(typing, text),
     pressControl: (i) => pressFor(pressing, i),
     chatMessage: (i) => openChatAndType(chatting, i),
-    dictate: () => voice?.dictate() ?? false,
+    dictate: () => {
+      const began = voice?.dictate() ?? false
+      if (began) oneShot.started()
+      return began
+    },
     games: {
       mark: markGame,
       mode: (on) => {
@@ -1231,11 +1301,46 @@ function start(): void {
     },
     present: (p) => {
       speechTimer.reacted() // the first thing shown after speech ends
+      sessionRunner.reacted()
       present(p)
     },
+    close: () => send('haru:close', null),
     setState
   })
   orchestrator = orch
+  // Speech heard while Haru stays beside the user (stage 3.6 ①-2)
+  const sessionRunner = new SessionRunner({
+    now: Date.now,
+    session,
+    orch,
+    match: matchIntent,
+    learned: (t) => {
+      const fits = phrases.match(t)
+      return fits.length === 1 ? fits[0] : null
+    },
+    targets: { begin: () => captureListenTarget(false), use: (id) => listenTargets.use(id) },
+    heard: (h) => {
+      if (hidden && h && !h.final) return // as heardFor: no live text while hidden
+      send('haru:heard', h)
+    },
+    state: (s) => characterState.hear(s),
+    stats: (s) => {
+      voiceStats.record(s)
+      if (s.ignored === undefined) updateHints() // a command was handled: the most used names may have changed
+    },
+    notify: (text) => notifyWhenFree(bubble(text)),
+    log: (line) => console.log(`[haru] ${line}`)
+  })
+  // Locked or asleep nobody is there to talk to Haru: she rests, and says so once on the way back
+  const away = new Away()
+  const leave = (how: 'lock' | 'sleep'): void => away.left(how, session.dismiss(how))
+  const comeBack = (how: 'lock' | 'sleep'): void => {
+    if (away.back(how)) notifyWhenFree({ kind: 'bubble', text: WAS_AWAY, holdMs: HOLD_MS })
+  }
+  powerMonitor.on('lock-screen', () => leave('lock'))
+  powerMonitor.on('suspend', () => leave('sleep'))
+  powerMonitor.on('unlock-screen', () => comeBack('lock'))
+  powerMonitor.on('resume', () => comeBack('sleep'))
   scheduler = new Scheduler({
     now: Date.now,
     every: (ms, fn) => {
@@ -1259,7 +1364,11 @@ function start(): void {
   const storeWarnings = [config, memory].map(storeWarning).filter((w) => w !== null)
   if (storeWarnings.length) notify(bubble(storeWarnings.join(' / ')))
 
-  const followUp = new FollowUp(() => voice?.followUp() ?? false)
+  const followUp = new FollowUp(() => {
+    const began = voice?.followUp() ?? false
+    if (began) oneShot.started()
+    return began
+  })
   /** sherpa's final live text of the recording under way (speechEnd), for the two ears. */
   let lastPartial: string | null = null
   /** Ends this speech's timing and writes its voice stats line (kinds and times only). */
@@ -1281,6 +1390,8 @@ function start(): void {
     })
   }
   const onVoice = (e: VoiceEvent): void => {
+    // Heard beside the user: never the old road below
+    if (isSessionEvent(e)) return sessionRunner.onEvent(e)
     const showHeard = (ignored = false, ev: VoiceEvent = e): void => {
       const h = heardFor(ev, { hidden, ignored })
       if (h !== undefined) send('haru:heard', h)
@@ -1300,17 +1411,22 @@ function start(): void {
         return
       case 'listening':
         lastPartial = null
-        return setState('listening')
+        oneShot.started()
+        return characterState.record('listening')
       case 'wake':
         captureListenTarget()
-        return setState('listening')
+        oneShot.started()
+        return characterState.record('listening')
       case 'partial':
         return showHeard()
       case 'speechEnd': {
         speechTimer.ended()
         lastPartial = e.partial
         // A safe rule command in sherpa's final text runs now, before Whisper (stage 3.6 ①)
-        const intent = orch.waitingCard === null ? earlyIntent(e.partial, e.source, matchIntent) : null
+        const intent =
+          orch.waitingCard === null && earlyAllowed(e.source, oneShot.sentBack)
+            ? earlyIntent(e.partial, e.source, matchIntent)
+            : null
         if (intent && (e.source === 'hotkey' || e.source === 'wake')) {
           console.log(`[haru] early run: ${intent.kind}`)
           // the words as the history keeps them for Whisper's sentence: without the wake word
@@ -1324,7 +1440,28 @@ function start(): void {
         const empty = e.empty ? { empty: e.empty } : {}
         const partial = lastPartial
         lastPartial = null
-        setState('idle')
+        characterState.record('idle')
+        // Called, or sent back (stage 3.6 ①-2). Not called to stay while the PC is locked: nobody is there
+        const plan = oneShotPlan(e.text, e.source, {
+          calls: continuousOn() && !away.away,
+          beside: session.beside,
+          sentBack: oneShot.over()
+        })
+        if (plan === 'called' || plan === 'dismiss' || plan === 'drop') {
+          showHeard(true)
+          console.log(`[haru] ${e.source}: ${plan}`)
+          if (orch.dropEarly()) console.log('[haru] early run kept, Whisper sentence dropped')
+          finishVoice(e.source, empty)
+          if (plan === 'called') session.summon('wake', true)
+          else if (plan === 'dismiss') session.dismiss('said')
+          return
+        }
+        if (plan === 'summon') session.summon('wake', false)
+        // F8 was pressed during this recording: these were the first words after it
+        const spokenAt = speechTimer.startedAt
+        const usesFirstWords = (): void => {
+          if (spokenAt !== null && session.isFresh(spokenAt)) session.useFresh()
+        }
         // A card waits for a short answer: read it with both recognizers (stage 3.6 ①)
         let text = e.text
         let ear: { ear?: 'sherpa' } = {}
@@ -1335,7 +1472,9 @@ function start(): void {
             console.log('[haru] two ears disagree on the answer, listening again')
             finishVoice(e.source, { ...empty, ear: 'conflict' })
             showHeard(true)
-            if (followUp.again()) console.log('[haru] follow-up listening')
+            usesFirstWords()
+            if (session.beside) sessionRunner.cardOpened(true)
+            else if (plan !== 'once' && followUp.again()) console.log('[haru] follow-up listening')
             return
           }
           if (pick?.from === 'sherpa') {
@@ -1353,19 +1492,22 @@ function start(): void {
         showHeard(route.kind === 'ignore', { ...e, text })
         if (route.kind === 'dictation') {
           // typed into the window listening started in; the recording itself took no new target
-          orch
+          const typed = orch
             .dictated(route.text)
             .catch((err) => console.error('[haru]', err))
             .finally(() => finishVoice(e.source, empty))
+          sessionRunner.during(typed)
           return
         }
         if (route.kind === 'ignore') {
-          console.log(`[haru] ${e.source} ignored: ${route.reason} ${e.text}`)
+          console.log(`[haru] ${e.source} ignored: ${route.reason}`) // never the words: nobody said them to Haru
           if (orch.dropEarly()) console.log('[haru] early run kept, Whisper sentence dropped')
           finishVoice(e.source, { ...empty, ...ear })
           return
         }
-        orch
+        if (route.text.trim() !== '') usesFirstWords()
+        const besideBefore = session.beside
+        const work = orch
           .handleTranscript(route.text, {
             ai: route.ai,
             aiOnNameMiss: route.aiOnNameMiss,
@@ -1375,9 +1517,16 @@ function start(): void {
           .finally(() => {
             finishVoice(e.source, { ...empty, ...ear })
             updateHints() // the most used names may have changed
-            // A card now waits for an answer: listen a few seconds more, no wake word needed
-            if (followUp.afterSpeech(orch.waitingCard)) console.log('[haru] follow-up listening')
           })
+        // What is said next waits for it. A card may then wait for an answer: no wake word needed for
+        // a few seconds. Beside the user Haru listens anyway (a card seen only after the time limit may
+        // be another command's); sent back meanwhile, she does not listen again by herself
+        sessionRunner.during(work, (inTime) => {
+          if (session.beside) {
+            if (inTime) sessionRunner.cardOpened(true)
+          } else if (!besideBefore && plan !== 'once' && followUp.afterSpeech(orch.waitingCard))
+            console.log('[haru] follow-up listening')
+        })
         return
       }
       case 'wakeStatus':
@@ -1387,18 +1536,23 @@ function start(): void {
       case 'error':
         showHeard()
         notify(bubble(`음성 인식에 문제가 생겼어요: ${e.message}`))
-        return setState('idle')
+        oneShot.over()
+        return characterState.record('idle')
       case 'crashed':
+        sessionRunner.clear() // still beside: the new process goes on listening
         showHeard()
         notify(bubble('음성 인식이 멈춰서 다시 켜는 중이에요'))
         refreshTray() // wake state went back to 'off'
-        return setState('idle')
+        oneShot.over()
+        return characterState.record('idle')
       case 'gaveUp':
+        session.dismiss('voice')
         showHeard()
         announceReady = false
         notify(bubble(VOICE_GAVE_UP))
         refreshTray() // wake state went back to 'off'
-        return setState('idle')
+        oneShot.over()
+        return characterState.record('idle')
     }
   }
   const voiceDir = process.env.HARU_VOICE_DIR ?? path.resolve(app.getAppPath(), '..', 'voice')
@@ -1419,12 +1573,25 @@ function start(): void {
   const failed: string[] = []
   const { hotkey, hideHotkey } = config.get()
   const listenOk = registerHotkey(register, hotkey, () => {
-    if (gameMode.on) return notify(bubble('게임 모드라 쉬는 중이에요'))
-    if (voice?.hasGivenUp) return notify(bubble(VOICE_GAVE_UP))
-    if (!voice?.isReady) return notify(bubble('준비 중이에요'))
-    if (!voice.listen()) return notify(bubble('듣고 있어요'))
-    captureListenTarget() // not awaited; the front window is still the one the user was in
-    setState('listening')
+    const press = hotkeyPress({
+      gameMode: gameMode.on,
+      gaveUp: voice?.hasGivenUp ?? false,
+      ready: voice?.isReady ?? false,
+      continuous: continuousOn(),
+      beside: session.beside,
+      followingUp: voice?.isFollowingUp ?? false
+    })
+    if (press === 'gameMode') return notify(bubble('게임 모드라 쉬는 중이에요'))
+    if (press === 'gaveUp') return notify(bubble(VOICE_GAVE_UP))
+    if (press === 'notReady') return notify(bubble('준비 중이에요'))
+    if (press === 'dismiss') return void session.dismiss('hotkey')
+    if (press === 'listen' || press === 'takeOver') {
+      if (!voice?.listen()) return notify(bubble('듣고 있어요'))
+      captureListenTarget() // not awaited; the front window is still the one the user was in
+      oneShot.started()
+      characterState.record('listening')
+    }
+    if (press !== 'listen') session.summon('hotkey', true)
   })
   if (!listenOk) failed.push(`듣기 ${hotkey}`)
   // No hide key by default: hiding is in the menu and tray.
@@ -1517,6 +1684,7 @@ app.on('before-quit', (e) => {
     }, QUIT_TIMEOUT_MS)
   })
   const stopped = Promise.race([Promise.all([servers?.stopAll(), tasks?.stopAll(), integrations?.stopAll()]), timeout])
+  voiceSession?.dismiss('quit')
   void stopped.finally(() => {
     clearTimeout(timer)
     voice?.dispose()

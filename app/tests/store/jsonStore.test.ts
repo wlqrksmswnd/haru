@@ -215,3 +215,12 @@ test('clampSize and clampOpacity', () => {
   expect(clampOpacity(0.6)).toBe(0.6)
   expect(clampOpacity(3)).toBe(1)
 })
+
+test('continuous listening is on by default, also for an old config.json', () => {
+  expect(DEFAULT_CONFIG('C:/Users/me').continuousListening).toBe(true)
+  const f = path.join(dir, 'c.json')
+  fs.writeFileSync(f, JSON.stringify({ hotkey: 'F8', wakeWordEnabled: false }))
+  expect(new JsonStore(f, DEFAULT_CONFIG('C:/Users/me')).get().continuousListening).toBe(true)
+  fs.writeFileSync(f, JSON.stringify({ continuousListening: false }))
+  expect(new JsonStore(f, DEFAULT_CONFIG('C:/Users/me')).get().continuousListening).toBe(false)
+})

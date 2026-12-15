@@ -1,5 +1,8 @@
 import { matchIntent } from '../commands/matcher'
 import type { Intent } from '../commands/types'
+import { matchCorrection } from '../ai/correction'
+import { splitSessionWakeWord } from '../commands/wakeWord'
+import { isDismiss, isStopOrDismiss } from './sessionRoute'
 
 /** sherpa's live text is looked at only this short (a short answer, not a sentence). */
 export const SHORT_ANSWER_CHARS = 8
@@ -37,4 +40,34 @@ export function pickAnswer(
   if (w) return { text: whisper, from: 'whisper' }
   if (p) return { text: partial!.trim(), from: 'sherpa' }
   return null
+}
+
+/** What a sentence without its wake word says to a card: "yes", "no", a number, or nothing. */
+function verdict(said: string, match: (t: string) => Intent | null): string | null {
+  // "멈춰" is a media key and "아니, 엣지" no command to the matcher, but neither is a yes
+  if (isStopOrDismiss(said) || matchCorrection(said) !== null) return 'no'
+  const a = answerOf(said, match)
+  if (a === null) return null
+  return a.kind === 'confirm' ? (a.yes ? 'yes' : 'no') : `${a.index}`
+}
+
+/**
+ * pickAnswer while Haru stays beside the user, where the wake word may be in either text. Both are
+ * compared without it, and a correction ("아니, 엣지") is a no. sherpa only fills in when Whisper
+ * has nothing the rules read: never over a command, nor over anything after "하루야".
+ */
+export function pickSessionAnswer(
+  whisper: string,
+  partial: string | null,
+  match: (t: string) => Intent | null
+): Pick {
+  const w = splitSessionWakeWord(whisper)
+  const said = w.rest.trim()
+  const live = partial === null ? '' : splitSessionWakeWord(partial).rest.trim()
+  const a = verdict(said, match)
+  const b = live.length <= SHORT_ANSWER_CHARS ? verdict(live, match) : null
+  if (a !== null) return b !== null && a !== b ? { conflict: true } : { text: whisper, from: 'whisper' }
+  if (b === null || isDismiss(live)) return null // sherpa alone does not send Haru back
+  if (said !== '' && (w.heard || match(said) !== null)) return null
+  return { text: live, from: 'sherpa' }
 }

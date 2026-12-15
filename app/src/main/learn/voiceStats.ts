@@ -23,6 +23,11 @@ export type VoiceStat = {
   empty?: EmptyReason
   /** A short card answer: taken from sherpa, or the two recognizers disagreed. */
   ear?: 'sherpa' | 'conflict'
+  /**
+   * A line of its own: this many utterances were passed over (said to nobody). It has no
+   * recording, so it counts in none of the numbers but `ignored`, and it holds no text.
+   */
+  ignored?: number
 }
 
 type Medians = { firstMs: number | null; doneMs: number | null }
@@ -36,6 +41,8 @@ export type VoiceSummary = {
   hallucinations: number
   early: number
   earlySame: number
+  /** Utterances passed over beside the user (the sum of the ignored lines). */
+  ignored: number
 }
 
 export const MAX_VOICE_STATS = 2000
@@ -76,13 +83,17 @@ export class VoiceStatsLog {
   record(e: Omit<VoiceStat, 'at'>): void {
     // only the known fields: nothing else (a sentence) can slip into the file
     const entry: VoiceStat = { at: this.now(), source: e.source }
-    if (e.by) entry.by = e.by
-    if (num(e.asrMs)) entry.asrMs = e.asrMs
-    if (num(e.firstMs)) entry.firstMs = e.firstMs
-    if (num(e.doneMs)) entry.doneMs = e.doneMs
-    if (e.early) entry.early = e.early
-    if (e.empty) entry.empty = e.empty
-    if (e.ear) entry.ear = e.ear
+    if (num(e.ignored) && e.ignored >= 1) {
+      entry.ignored = Math.floor(e.ignored) // a line of its own: nothing else goes with it
+    } else {
+      if (e.by) entry.by = e.by
+      if (num(e.asrMs)) entry.asrMs = e.asrMs
+      if (num(e.firstMs)) entry.firstMs = e.firstMs
+      if (num(e.doneMs)) entry.doneMs = e.doneMs
+      if (e.early) entry.early = e.early
+      if (e.empty) entry.empty = e.empty
+      if (e.ear) entry.ear = e.ear
+    }
     try {
       if (this.lines === null) this.lines = this.readLines().length
       fs.mkdirSync(path.dirname(this.file), { recursive: true })
@@ -110,7 +121,8 @@ export class VoiceStatsLog {
 
   summary(days = 7): VoiceSummary {
     const since = this.now() - days * DAY_MS
-    const rows = this.recent().filter((r) => r.at >= since)
+    const all = this.recent().filter((r) => r.at >= since)
+    const rows = all.filter((r) => r.ignored === undefined)
     const empty = rows.filter((r) => r.empty !== undefined).length
     return {
       recordings: rows.length,
@@ -119,7 +131,8 @@ export class VoiceStatsLog {
       emptyRate: rows.length === 0 ? null : empty / rows.length,
       hallucinations: rows.filter((r) => r.empty === 'hallucination').length,
       early: rows.filter((r) => r.early !== undefined).length,
-      earlySame: rows.filter((r) => r.early === 'same').length
+      earlySame: rows.filter((r) => r.early === 'same').length,
+      ignored: all.reduce((n, r) => n + (num(r.ignored) ? r.ignored : 0), 0)
     }
   }
 

@@ -53,7 +53,8 @@ test('broken lines are skipped; an empty file gives an empty summary', () => {
     emptyRate: null,
     hallucinations: 0,
     early: 0,
-    earlySame: 0
+    earlySame: 0,
+    ignored: 0
   })
   fs.writeFileSync(file, '{"at":50,"source":"hotkey","by":"rule","doneMs":7}\n{"at":6\n', 'utf8')
   expect(log.recent()).toHaveLength(1)
@@ -63,4 +64,31 @@ test('never throws when the file cannot be written', () => {
   const log = new VoiceStatsLog(path.join(file, 'nope', 'x.jsonl'))
   fs.writeFileSync(file, 'not a dir', 'utf8')
   expect(() => log.record({ source: 'hotkey' })).not.toThrow()
+})
+
+test('an ignored line counts only in ignored, and survives loading', () => {
+  const clock = { now: 10 * DAY }
+  const log = new VoiceStatsLog(file, () => clock.now)
+  log.record({ source: 'hotkey', by: 'rule', firstMs: 300, doneMs: 1000 })
+  log.record({ source: 'hotkey', doneMs: 100, empty: 'hallucination' })
+  const before = log.summary()
+  log.record({ source: 'session', ignored: 3, text: '크롬 켜줘', by: 'ai', doneMs: 9, empty: 'silence' } as never)
+  log.record({ source: 'session', ignored: 2 })
+  const raw = fs.readFileSync(file, 'utf8')
+  expect(raw).not.toContain('크롬')
+  expect(raw.split('\n')[2]).toBe(JSON.stringify({ at: 10 * DAY, source: 'session', ignored: 3 }))
+  const s = new VoiceStatsLog(file, () => clock.now).summary()
+  expect(s.ignored).toBe(5)
+  expect({ ...s, ignored: 0 }).toEqual({ ...before, ignored: 0 })
+  expect(s.recordings).toBe(2)
+  expect(s.emptyRate).toBe(0.5)
+  expect(log.recent()).toHaveLength(4)
+})
+
+test('ignored is 0 with no ignored lines; zero or bad counts write no field', () => {
+  const log = new VoiceStatsLog(file, () => 5)
+  log.record({ source: 'hotkey', ignored: 0 })
+  log.record({ source: 'hotkey', ignored: Number.NaN })
+  expect(fs.readFileSync(file, 'utf8')).not.toContain('ignored')
+  expect(log.summary().ignored).toBe(0)
 })

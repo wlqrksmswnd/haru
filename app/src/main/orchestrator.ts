@@ -33,6 +33,7 @@ import type { FileTools } from './tools/files'
 import { siteFor } from './commands/sites'
 import { isDelegateCue } from './commands/matcher'
 import { NEVER_WITHOUT_WAKE } from './voice/transcriptRoute'
+import { riskOf } from './voice/sessionPolicy'
 import { EARLY_KINDS, sameIntent } from './voice/earlyRun'
 import type { TimerBook, TimerEntry } from './routine/timers'
 import type { Routine, RoutineBook } from './routine/routines'
@@ -54,7 +55,7 @@ import { NOT_CONNECTED as SPOTIFY_NOT_CONNECTED, type SpotifyService } from './s
 
 export type HaruState = 'idle' | 'listening' | 'working'
 export type AliasKind = 'app' | 'project'
-export type SpeechSource = 'hotkey' | 'wake' | 'followup'
+export type SpeechSource = 'hotkey' | 'wake' | 'followup' | 'session'
 
 /** Phrase learning (phase 3-3): learned templates, candidate cards and the local history. */
 export type Learning = {
@@ -177,6 +178,8 @@ export type Deps = {
   /** actions.jsonl for integration calls that are not reads: the argument names, never values. */
   logAction?: (e: McpAction) => void
   present: (p: Presentation) => void
+  /** Closes the overlay's bubble, card and log without showing anything (IPC 'haru:close'). */
+  close?: () => void
   setState: (s: HaruState) => void
   now?: () => number
   /** Timer for deferred notices; setTimeout by default. */
@@ -322,6 +325,8 @@ const FORGOT = '그 말은 잊을게요'
 /** Whisper's sentence looks at a command run early on the live text only this long after it. */
 const EARLY_TTL_MS = 10_000
 type EarlyResult = 'same' | 'diff' | 'ignored'
+/** `missed` is set before `done` when it found nothing: then it counts as never run. */
+type EarlyRun = { intent: Intent; text: string; at: number; done: Promise<void>; missed: boolean }
 /** Only a bare "아니" forgets: "됐어", "그만" and the like are no correction. */
 const BARE_NO = /^(아니|아니요|아니야|아니에요|아냐|아뇨)$/
 const FORGET_BUTTON = { id: 'forget', label: '잘못 알아들었어' } as const
@@ -535,7 +540,7 @@ export class Orchestrator {
   /** Who handled the last sentence written to the history, and when (voice stats). */
   private logged: { by: HandledBy; at: number } | null = null
   /** A command run early on sherpa's live text, waiting for Whisper's sentence (stage 3.6 ①). */
-  private early: { intent: Intent; text: string; at: number; done: Promise<void> } | null = null
+  private early: EarlyRun | null = null
   private earlyResult: EarlyResult | null = null
 
   constructor(private readonly deps: Deps) {}
@@ -550,20 +555,22 @@ export class Orchestrator {
   /**
    * Runs a safe rule command on the live text before Whisper is done (stage 3.6 ①), the same way
    * the rules would. Never while a card waits for an answer, never a kind outside EARLY_KINDS.
-   * A miss is not shown: Whisper's sentence is handled as usual then.
+   * A miss is not shown: Whisper's sentence is handled as usual then. 'done' also for an error
+   * (it was shown).
    */
-  async runEarly(intent: Intent, source: SpeechSource, text = ''): Promise<void> {
-    if (this.waitingCard !== null || !EARLY_KINDS.has(intent.kind)) return
+  async runEarly(intent: Intent, source: SpeechSource, text = ''): Promise<'done' | 'miss'> {
+    if (this.waitingCard !== null || !EARLY_KINDS.has(intent.kind)) return 'miss'
     this.earlyResult = null
     let finish = (): void => {}
     const done = new Promise<void>((resolve) => (finish = resolve))
-    const early = { intent, text, at: this.now(), done }
+    const early: EarlyRun = { intent, text, at: this.now(), done, missed: false }
     this.early = early
     const u: Utterance = { text, source, recorded: false }
     try {
       await this.guarded(async () => {
         const o = await this.run(intent as ExecIntent)
         if (isMiss(o)) {
+          early.missed = true
           if (this.early === early) this.early = null
           return
         }
@@ -573,6 +580,83 @@ export class Orchestrator {
     } finally {
       finish()
     }
+    return early.missed ? 'miss' : 'done'
+  }
+
+  /**
+   * A command heard beside the user without the wake word (it may be a video): only a kind that
+   * is harmless at once (riskOf 'now') and only while no card waits. Shown and logged like a rule
+   * command (source 'session'); a learned phrase also counts as used. 'miss' leaves no trace: no
+   * bubble, no history line, no name guess, AI or candidate card, and a waiting card stays. An
+   * early run of another sentence is not touched. `onShow` is called right before this command's
+   * own result shows (not for one that waits behind a card, nor for a notice that comes meanwhile).
+   */
+  async runQuiet(
+    intent: Intent,
+    text: string,
+    learned?: LearnedMatch,
+    onShow?: () => void
+  ): Promise<'done' | 'miss'> {
+    if (riskOf(intent) !== 'now' || this.waitingCard !== null) return 'miss'
+    if (!isExec(intent)) {
+      // "루틴 보여줘": the list, with no tool behind it
+      if (intent.kind !== 'showRoutines') return 'miss'
+      onShow?.()
+      this.showRoutines()
+      return 'done'
+    }
+    const u: Utterance = { text, source: 'session', recorded: false }
+    let result: 'done' | 'miss' = 'miss'
+    await this.guarded(async () => {
+      try {
+        let o = await this.run(intent)
+        let ran: ExecIntent = intent
+        // "유튜브 켜줘" with no YouTube app: the site (a learned phrase has no such fallback)
+        const site = isMiss(o) && !learned && intent.kind === 'launchApp' ? siteFor(intent.app) : null
+        if (site) {
+          ran = { kind: 'openSite', ...site }
+          o = await this.run(ran)
+        }
+        // a miss, or a card to confirm (nothing here may ask): nothing to show
+        if (isMiss(o) || 'confirm' in o) return
+        result = 'done'
+        if (learned) this.safely(() => this.deps.learning?.used(learned.key))
+        this.log(u, learned ? 'learned' : 'rule', resultOf(o), ran)
+        // a card may have come up while the tool ran: the result waits for it
+        if (!this.isFree()) return this.notifyWhenFree(o.present)
+        onShow?.()
+        if (learned && !site) this.showLearned(o, learned)
+        else this.show(o)
+      } catch (e) {
+        // no bubble, and never the message (it may hold what was said): a video's speech leaves no trace
+        console.error('[haru] quiet run failed:', intent.kind, e instanceof Error ? e.name : typeof e)
+      }
+    })
+    return result
+  }
+
+  /** The waiting card is answered no, as "아니" does; false when none waits (or it expired). */
+  async cancelCard(): Promise<boolean> {
+    if (this.waitingCard === null) return false
+    await this.answer(false, 'session')
+    return true
+  }
+
+  /**
+   * Closes the overlay without showing anything and forgets what belonged to the result on screen.
+   * A waiting card stays (closing would leave its action answerable but unseen, and dropping it
+   * silently is not for this call to do: use cancelCard). Deferred notices still show later.
+   */
+  closePanel(): void {
+    if (this.waitingCard !== null) return
+    this.safely(() => this.deps.screen?.clearPoint())
+    this.pending = null // an expired card
+    this.lastAi = null
+    this.lastLearned = null
+    this.lastRule = null
+    this.lastAnswer = null
+    this.deps.close?.()
+    if (this.deferred) this.schedule(() => this.flushDeferred(), FLUSH_DELAY_MS)
   }
 
   /** Whisper's sentence was dropped (no wake word in it): true when a command had run early. */
@@ -584,7 +668,7 @@ export class Orchestrator {
   }
 
   /** The early run Whisper's sentence may look at (once, within EARLY_TTL_MS), or null. */
-  private takeEarly(): { intent: Intent; text: string; done: Promise<void> } | null {
+  private takeEarly(): EarlyRun | null {
     const e = this.early
     this.early = null
     if (!e || this.now() - e.at > EARLY_TTL_MS) return null
@@ -717,6 +801,7 @@ export class Orchestrator {
     const early = this.takeEarly()
     if (early) {
       await early.done // its result shows first
+      if (early.missed) return this.handleHeard(text, opts)
       if (text.trim() === '') {
         this.earlyResult = 'ignored' // Whisper heard nothing: what ran early stands, nothing more shows
         return
@@ -1774,16 +1859,18 @@ export class Orchestrator {
         : `첫 반응 ${secs(m.firstMs)} · 끝 ${secs(m.doneMs)}`
     const same = v.early > 0 ? ` (같게 들음 ${Math.round((v.earlySame / v.early) * 100)}%)` : ''
     const empty = v.emptyRate === null ? '-' : `${Math.round(v.emptyRate * 100)}%`
+    const rows = [
+      { label: '빠른 길', value: times(v.fast) },
+      { label: 'AI', value: times(v.ai) },
+      { label: '미리 실행', value: `${v.early}번${same}` },
+      { label: '빈 받아쓰기', value: `${empty} (목표 3%)` },
+      { label: '걸러 낸 환각', value: `${v.hallucinations}번` }
+    ]
+    if (v.ignored > 0) rows.push({ label: '넘긴 말', value: `${v.ignored}개` })
     this.notify({
       kind: 'card',
       title: '음성 상태 (최근 7일)',
-      rows: [
-        { label: '빠른 길', value: times(v.fast) },
-        { label: 'AI', value: times(v.ai) },
-        { label: '미리 실행', value: `${v.early}번${same}` },
-        { label: '빈 받아쓰기', value: `${empty} (목표 3%)` },
-        { label: '걸러 낸 환각', value: `${v.hallucinations}번` }
-      ],
+      rows,
       holdMs: ANSWER_HOLD_MS,
       dismiss: true
     })
