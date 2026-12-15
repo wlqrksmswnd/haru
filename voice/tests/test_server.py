@@ -1248,6 +1248,7 @@ def test_repeated_on_never_follows_a_self_end_with_on_true():
     made[0].armed = True
     s.send({"cmd": "session", "on": True})
     s.stdin.wait_reads(3)
+    s.wait_type("sessionStatus", on=False)  # 락을 기다리던 스레드가 쓰기 전에 서버를 끄지 않게
     lines = statuses(s.shutdown())
     assert lines[-1] == {"type": "sessionStatus", "on": False, "reason": "mic"}  # 앱이 마지막으로 듣는 말은 사실이다
 
