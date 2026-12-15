@@ -52,7 +52,7 @@ export function isSheetWorthy(p: Presentation): boolean {
  * Buttons that act on whatever the orchestrator holds right now (its pending card, its last
  * answer). On an older card they would act on something newer: a stale "예" must never confirm it.
  */
-const BOUND = /^(yes|no|forget|copy)$|^(pick|open|reveal):/
+export const BOUND = /^(yes|no|forget|copy)$|^(pick|open|reveal):/
 
 /** What the sheet holds: this conversation, oldest first. In memory only, never written anywhere. */
 export class SheetModel {
