@@ -3,7 +3,7 @@ import type { HaruState } from '../orchestrator'
 import type { Point, Rect } from '../overlay'
 import type { Heard } from '../voice/heard'
 import { CardStack, type CardAction, type StackCard } from './cardStack'
-import { asideOf, cardsRect, edgeFor, SHEET_MIN_H, sheetRect, type Edge } from './layout'
+import { cardsRect, edgeFor, SHEET_MIN_H, sheetRect, type Edge } from './layout'
 import { isConfirm, isSheetWorthy, isWaiting, SheetModel, SHORT_MAX, type SheetItem } from './sheetModel'
 
 /** After Haru's work ends, windows it opened may still come to the front this long. */
@@ -28,6 +28,10 @@ export type SheetView = {
   listening: boolean
   fontPx: number
   edge: Edge
+  /** Haru in the corner of the sheet; 'hidden': the user hid the character. */
+  character: 'in' | 'out' | 'hidden'
+  /** Goes up when the sheet starts over at its smallest: a height measured before that is void. */
+  round: number
 }
 export type CardsView = { cards: StackCard[]; more: number }
 export type Front = { hwnd: number; own: boolean }
@@ -38,9 +42,9 @@ export type SurfacesDeps = {
   character: {
     show(): void
     hide(): void
-    /** Beside the sheet, or back home (null). */
-    aside(p: Point | null): void
-    /** Its own place, also while it stands aside. */
+    /** At its own place, or (false) not: it is in the sheet then, small, at the bottom right. */
+    atHome(on: boolean): void
+    /** Its own place, also while it is in the sheet. */
     pos(): Point
     size(): number
   }
@@ -63,6 +67,7 @@ export class Surfaces {
   private open = false
   private pinned = false
   private dragging = false
+  private hidden = false
   private full = false
   private held: Presentation[] = []
   private working = false
@@ -70,6 +75,7 @@ export class Surfaces {
   private stays = false
   private workEndedAt = Number.NEGATIVE_INFINITY
   private height = SHEET_MIN_H
+  private round = 0
   /** What the user said, until the reply to it is shown. */
   private said: string | null = null
   /** What the user said stands in the open sheet already; its reply is yet to come. */
@@ -190,8 +196,10 @@ export class Surfaces {
   }
 
   setHidden(on: boolean): void {
+    this.hidden = on
     if (on) this.d.character.hide()
     else this.d.character.show()
+    this.sendSheet()
   }
 
   dragStart(): void {
@@ -236,13 +244,13 @@ export class Surfaces {
   newChat(): void {
     this.model.clear()
     this.said = null
-    this.height = SHEET_MIN_H
+    this.startHeight()
     this.refresh()
   }
 
   /** The height the sheet's content needs. While it is being read it only grows. */
-  sheetHeight(px: number): void {
-    if (!this.open || !(px > this.height)) return
+  sheetHeight(px: number, round = this.round): void {
+    if (round !== this.round || !this.open || !(px > this.height)) return
     this.height = px
     this.place()
   }
@@ -315,10 +323,20 @@ export class Surfaces {
     if (view.cards.length === 0) this.stack.hover(false) // nothing left under the pointer
     this.d.cards.send('haru:cards', view)
     this.place()
+    this.d.character.atHome(!this.inSheet)
     if (this.open && !this.dragging) this.d.sheet.show()
     else this.d.sheet.hide()
     if (view.cards.length > 0 && !this.dragging) this.d.cards.show()
     else this.d.cards.hide()
+  }
+
+  private startHeight(): void {
+    this.height = SHEET_MIN_H
+    this.round++
+  }
+
+  private get inSheet(): boolean {
+    return this.open && !this.dragging
   }
 
   private setOpen(on: boolean): void {
@@ -326,7 +344,7 @@ export class Surfaces {
     this.open = on
     this.pinned = false
     this.base = null
-    this.height = SHEET_MIN_H
+    this.startHeight()
     this.d.onOpen?.(on)
   }
 
@@ -337,10 +355,7 @@ export class Surfaces {
     const size = this.d.character.size()
     const edge = edgeFor(pos, size, work)
     this.d.cards.setBounds(cardsRect(work, edge, this.open))
-    if (!this.open) return this.d.character.aside(null)
-    const rect = sheetRect(work, edge, this.height)
-    this.d.sheet.setBounds(rect)
-    this.d.character.aside(asideOf(pos, size, rect, edge))
+    if (this.open) this.d.sheet.setBounds(sheetRect(work, edge, this.height))
   }
 
   private sendSheet(): void {
@@ -351,7 +366,9 @@ export class Surfaces {
       canStop: false,
       listening: this.stays || this.recording,
       fontPx: this.d.fontPx(),
-      edge: edgeFor(this.d.character.pos(), this.d.character.size(), this.d.work())
+      edge: edgeFor(this.d.character.pos(), this.d.character.size(), this.d.work()),
+      round: this.round,
+      character: this.hidden ? 'hidden' : this.inSheet ? 'in' : 'out'
     }
     this.d.sheet.send('haru:sheet', view)
   }

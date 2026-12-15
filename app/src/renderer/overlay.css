@@ -35,7 +35,8 @@ body {
   touch-action: none;
   transition:
     filter 0.2s,
-    opacity 0.2s;
+    opacity 0.2s,
+    transform 0.2s ease-out;
 }
 
 /* 게임 모드: 회색으로 쉬는 중 */
@@ -89,6 +90,20 @@ body.open-down .character {
   top: 8px;
 }
 
+/* 판이 열린 동안 하루는 판 안에 있다: 여기서는 작아지며 사라지고, 닫히면 돌아온다 */
+.character {
+  transform-origin: center;
+}
+body.away .character {
+  opacity: 0;
+  transform: scale(0.35);
+  animation: none;
+  pointer-events: none;
+}
+body.away .heard {
+  display: none;
+}
+
 /* 받아 적는 글과 하루의 짧은 알림: 한 줄, 클릭은 받지 않는다. 둘이면 main.ts가 쌓는다 */
 .heard {
   position: absolute;
@@ -126,5 +141,6 @@ body.open-down .heard {
 @media (prefers-reduced-motion: reduce) {
   .character {
     animation: none !important;
+    transition: none;
   }
 }

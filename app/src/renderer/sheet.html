@@ -5,7 +5,7 @@
     <title>하루 대화</title>
     <meta
       http-equiv="Content-Security-Policy"
-      content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'"
+      content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: haru-character:"
     />
     <link href="./tokens.css" rel="stylesheet" />
     <link href="./ui/theme.css" rel="stylesheet" />
@@ -33,7 +33,9 @@
       <footer id="foot">
         <div id="think" class="dots" hidden><i></i><i></i><i></i></div>
         <span id="listening"><i class="dot"></i>듣고 있어요</span>
+        <span id="live" hidden></span>
         <button id="stop" type="button" hidden>■ 멈춤</button>
+        <img id="haru" class="idle" alt="하루" title="누르면 제자리로" draggable="false" />
       </footer>
     </section>
     <script type="module" src="./sheet.ts"></script>

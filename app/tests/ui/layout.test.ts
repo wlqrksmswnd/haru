@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest'
-import { asideOf, cardsRect, edgeFor, sheetRect } from '../../src/main/ui/layout'
+import { cardsRect, edgeFor, sheetRect } from '../../src/main/ui/layout'
 
 const work = { x: 0, y: 0, width: 1920, height: 1040 }
 
@@ -19,14 +19,6 @@ it('puts the cards at the top, outside an open sheet', () => {
   expect(cardsRect(work, 'right', true).x).toBe(1920 - 12 - 380 - 12 - 320)
   expect(cardsRect(work, 'left', false).x).toBe(12)
   expect(cardsRect(work, 'left', true).x).toBe(12 + 380 + 12)
-})
-
-it('moves the character beside the sheet', () => {
-  const s = sheetRect(work, 'right', 600)
-  expect(asideOf({ x: 1760, y: 880 }, 140, s, 'right')).toEqual({ x: s.x - 12 - 140, y: 880 })
-  expect(asideOf({ x: 900, y: 100 }, 140, s, 'right')).toBeNull()
-  const l = sheetRect(work, 'left', 600)
-  expect(asideOf({ x: 20, y: 880 }, 140, l, 'left')).toEqual({ x: l.x + 380 + 12, y: 880 })
 })
 
 it('works on a second screen', () => {

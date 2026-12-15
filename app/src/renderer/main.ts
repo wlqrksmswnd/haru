@@ -53,7 +53,7 @@ window.haru.onHeard((h) => {
 /** The window ignores the mouse except while the pointer is over the character. */
 function syncInteractive(): void {
   if (dragging) return // keep receiving pointer events until the drag ends
-  const on = character.matches(':hover')
+  const on = character.matches(':hover') && !document.body.classList.contains('away')
   if (on === interactive) return
   interactive = on
   window.haru.setInteractive(on)
@@ -94,6 +94,12 @@ window.haru.onLook((l) => {
 character.addEventListener('contextmenu', (e) => {
   e.preventDefault()
   window.haru.menu()
+})
+
+// While the sheet is open Haru is in there, and this one takes no clicks
+window.haru.onHome((on) => {
+  document.body.classList.toggle('away', !on)
+  syncInteractive()
 })
 
 window.haru.onCharacter((url) => {

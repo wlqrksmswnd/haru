@@ -53,7 +53,7 @@ function make() {
   let font = 14
   const sheet = new FakeWindow()
   const cards = new FakeWindow()
-  const character = { shown: true, at: null as Point | null }
+  const character = { shown: true, home: true }
   const onOpen = vi.fn()
   const s = new Surfaces({
     sheet,
@@ -61,7 +61,7 @@ function make() {
     character: {
       show: () => void (character.shown = true),
       hide: () => void (character.shown = false),
-      aside: (p) => void (character.at = p),
+      atHome: (on) => void (character.home = on),
       pos: () => pos,
       size: () => 140
     },
@@ -303,13 +303,34 @@ it('reopens on the new screen after a drag', () => {
   expect(sheet.bounds.x).toBe(1920 + 12)
 })
 
-it('moves the character beside the open sheet and back', () => {
-  const { s, sheet, character } = make()
+it('the character goes into the open sheet and back home', () => {
+  const { s, character, lastSheet } = make()
+  s.present(bubble('a'), reply)
+  expect(character.home).toBe(true)
   s.present(long, reply)
-  s.sheetHeight(600)
-  expect(character.at).toEqual({ x: sheet.bounds.x - 12 - 140, y: 880 })
+  expect(character.home).toBe(false)
+  expect(lastSheet().character).toBe('in')
   s.closeSheet()
-  expect(character.at).toBeNull()
+  expect(character.home).toBe(true)
+  expect(lastSheet().character).toBe('out')
+})
+
+it('the character is home while it is dragged, also when a sheet opens meanwhile', () => {
+  const { s, character } = make()
+  s.dragStart()
+  s.present(long, reply)
+  expect(character.home).toBe(true)
+  s.dragEnd()
+  expect(character.home).toBe(false)
+})
+
+it('a hidden character is not in the sheet either', () => {
+  const { s, lastSheet } = make()
+  s.setHidden(true)
+  s.present(long, reply)
+  expect(lastSheet().character).toBe('hidden')
+  s.setHidden(false)
+  expect(lastSheet().character).toBe('in')
 })
 
 it('keeps the cards beside the sheet', () => {
@@ -318,6 +339,22 @@ it('keeps the cards beside the sheet', () => {
   expect(cards.bounds.x).toBe(1920 - 12 - 320)
   s.present(long, reply)
   expect(cards.bounds.x).toBe(1920 - 12 - 380 - 12 - 320)
+})
+
+it('a height measured before the sheet was emptied or opened again does not count', () => {
+  const { s, sheet, lastSheet } = make()
+  s.present(long, reply)
+  const before = lastSheet().round
+  s.newChat()
+  s.sheetHeight(600, before)
+  expect(sheet.bounds.height).toBe(120)
+  s.sheetHeight(200, lastSheet().round)
+  expect(sheet.bounds.height).toBe(200)
+  const old = lastSheet().round
+  s.closeSheet()
+  s.present(long, reply)
+  s.sheetHeight(600, old)
+  expect(sheet.bounds.height).toBe(120)
 })
 
 it('only grows the sheet while it is open', () => {

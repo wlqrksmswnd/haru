@@ -13,6 +13,10 @@ const haru = {
   onBeside: (cb: (on: boolean) => void): void => {
     ipcRenderer.on('haru:beside', (_e, on: boolean) => cb(on))
   },
+  /** Whether the character is at its own place; false: it is in the sheet. */
+  onHome: (cb: (on: boolean) => void): void => {
+    ipcRenderer.on('haru:home', (_e, on: boolean) => cb(on))
+  },
   onCharacter: (cb: (url: string) => void): void => {
     ipcRenderer.on('haru:character', (_e, url: string) => cb(url))
   },
@@ -39,7 +43,7 @@ const haru = {
     onView: (cb: (v: SheetView) => void): void => {
       ipcRenderer.on('haru:sheet', (_e, v: SheetView) => cb(v))
     },
-    height: (px: number): void => ipcRenderer.send('haru:sheet:height', px),
+    height: (px: number, round: number): void => ipcRenderer.send('haru:sheet:height', px, round),
     pin: (on: boolean): void => ipcRenderer.send('haru:sheet:pin', on),
     close: (): void => ipcRenderer.send('haru:sheet:close'),
     stop: (): void => ipcRenderer.send('haru:sheet:stop'),

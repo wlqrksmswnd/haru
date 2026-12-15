@@ -254,12 +254,17 @@ function byUse(names: string[], uses: Map<string, number>): string[] {
 }
 const VOICE_GAVE_UP = "음성 인식을 켤 수 없어요. 트레이에서 '음성 다시 켜기'를 눌러 주세요"
 
-/** Send to the overlay, waiting for the page if it is still loading. */
+/** The sheet's window: Haru is in it while it is open, so it is told all that the overlay is. */
+let sheetWindow: BrowserWindow | null = null
+
+/** Send to the character, at home and in the sheet, waiting for a page that is still loading. */
 function send(channel: string, payload: unknown): void {
-  if (!overlay || overlay.isDestroyed()) return
-  const wc = overlay.webContents
-  if (wc.isLoading()) wc.once('did-finish-load', () => wc.send(channel, payload))
-  else wc.send(channel, payload)
+  for (const w of [overlay, sheetWindow]) {
+    if (!w || w.isDestroyed()) continue
+    const wc = w.webContents
+    if (wc.isLoading()) wc.once('did-finish-load', () => wc.send(channel, payload))
+    else wc.send(channel, payload)
+  }
 }
 /** Raw channel; only the orchestrator calls it (as deps.present). Everything else uses notify. */
 const present = (p: Presentation, meta: PresentMeta = { from: 'reply' }): void => {
@@ -580,6 +585,8 @@ function start(): void {
   const layout = initialLayout(memory.get().characterPos, charSize())
   const win = createOverlayWindow(layout)
   overlay = win
+  const sheetWin = createSheetWindow(config.get().sheetGlass === 'solid' ? 'solid' : 'acrylic')
+  sheetWindow = sheetWin
   sendCharacter(config)
   const mover = new OverlayMover(
     win,
@@ -593,7 +600,8 @@ function start(): void {
   )
   send('haru:side', mover.side)
   // Every load, also a reload: a page that starts over must not look as if Haru were resting
-  win.webContents.on('did-finish-load', () => win.webContents.send('haru:beside', session.beside))
+  for (const { webContents: wc } of [win, sheetWin])
+    wc.on('did-finish-load', () => wc.send('haru:beside', session.beside))
   ipcMain.on('haru:drag', (e, phase: unknown) => {
     if (e.sender !== win.webContents) return
     if (phase === 'start') {
@@ -606,7 +614,6 @@ function start(): void {
   })
 
   // ── The sheet and the cards (stage 3.6 ③) ──
-  const sheetWin = createSheetWindow(config.get().sheetGlass === 'solid' ? 'solid' : 'acrylic')
   const cardsWin = createCardsWindow()
   let frontTimer: NodeJS.Timeout | null = null
   /** Only while the sheet is open: the user going to another window closes it. */
@@ -629,7 +636,7 @@ function start(): void {
     character: {
       show: () => void (win.isDestroyed() || win.showInactive()),
       hide: () => void (win.isDestroyed() || win.hide()),
-      aside: (p) => mover.aside(p),
+      atHome: (on) => send('haru:home', on),
       pos: () => mover.home,
       size: charSize
     },
@@ -650,11 +657,14 @@ function start(): void {
   ipcMain.on('haru:open-sheet', (e) => {
     if (e.sender === win.webContents) ui.openSheet()
   })
-  const onSheet = (channel: string, fn: (v: unknown) => void): void =>
-    void ipcMain.on(channel, (e, v: unknown) => {
-      if (e.sender === sheetWin.webContents) fn(v)
+  const onSheet = (channel: string, fn: (v: unknown, w: unknown) => void): void =>
+    void ipcMain.on(channel, (e, v: unknown, w: unknown) => {
+      if (e.sender === sheetWin.webContents) fn(v, w)
     })
-  onSheet('haru:sheet:height', (px) => typeof px === 'number' && ui.sheetHeight(px))
+  onSheet(
+    'haru:sheet:height',
+    (px, round) => typeof px === 'number' && typeof round === 'number' && ui.sheetHeight(px, round)
+  )
   onSheet('haru:sheet:pin', (on) => ui.pin(on === true))
   onSheet('haru:sheet:close', () => ui.closeSheet())
   onSheet('haru:copy', (text) => typeof text === 'string' && clipboard.writeText(text))
@@ -736,8 +746,8 @@ function start(): void {
   }
   refreshTray()
   ipcMain.on('haru:menu', (e) => {
-    if (e.sender !== win.webContents) return
-    Menu.buildFromTemplate(menuTemplate(menuState(), menuActions)).popup({ window: win })
+    const from = [win, sheetWin].find((w) => w.webContents === e.sender)
+    if (from) Menu.buildFromTemplate(menuTemplate(menuState(), menuActions)).popup({ window: from })
   })
   /** The program in front at the last sample, for "이것도 게임이야". */
   let lastFront: FrontProgram | null = null

@@ -38,14 +38,3 @@ export function cardsRect(work: Rect, edge: Edge, sheetOpen: boolean): Rect {
     height: work.height - 2 * EDGE
   }
 }
-
-/** Where a character the sheet would cover stands instead, or null when it is not in the way. */
-export function asideOf(character: Point, size: number, sheet: Rect, edge: Edge): Point | null {
-  const overlaps =
-    character.x < sheet.x + sheet.width &&
-    character.x + size > sheet.x &&
-    character.y < sheet.y + sheet.height &&
-    character.y + size > sheet.y
-  if (!overlaps) return null
-  return { x: edge === 'right' ? sheet.x - EDGE - size : sheet.x + sheet.width + EDGE, y: character.y }
-}

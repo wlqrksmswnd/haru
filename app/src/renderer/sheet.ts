@@ -1,5 +1,7 @@
 import type { SheetItem } from '../main/ui/sheetModel'
 import type { SheetView } from '../main/ui/surfaces'
+import defaultCharacter from './default-character.svg'
+import { fitTail, HeardLine } from './heardLine'
 import { lineLevel, splitUrls } from './logLine'
 import { actionsEl, KeyedList, rowsEl, timeLeftEl } from './ui/cardParts'
 import { parseMarkdown } from './ui/markdown'
@@ -19,6 +21,7 @@ const { haru } = window
 const NEAR_END = 24
 /** Whether new text is followed down; off once the user scrolls up. */
 let follow = true
+let view: SheetView | null = null
 
 type Of<T extends SheetItem['type']> = Extract<SheetItem, { type: T }>
 const tone = (t?: string): string => (t ? ` tone-${t}` : '')
@@ -97,15 +100,58 @@ function toEnd(): void {
 }
 
 function reportHeight(): void {
+  if (!view) return
   const header = sheet.querySelector('header') as HTMLElement
-  haru.sheet.height(header.offsetHeight + inner.offsetHeight + foot.offsetHeight + 2)
+  haru.sheet.height(header.offsetHeight + inner.offsetHeight + foot.offsetHeight + 2, view.round)
 }
 
+// ── Haru in the corner: the same looks as at home (main.ts), without dragging ──
+const face = $<HTMLImageElement>('haru')
+face.src = defaultCharacter
+haru.onCharacter((url) => (face.src = url))
+haru.onState((s) => {
+  face.classList.remove('idle', 'listening', 'working')
+  face.classList.add(s)
+})
+haru.onBeside((on) => face.classList.toggle('beside', on))
+haru.onLook((l) => face.classList.toggle('resting', l.resting))
+face.addEventListener('click', () => haru.sheet.close())
+face.addEventListener('contextmenu', (e) => {
+  e.preventDefault()
+  haru.menu()
+})
+
+/** What is being said right now, or a short note from Haru; the sentence itself then stands above. */
+const LIVE_CHARS = 24
+const heardLine = new HeardLine(() => Date.now())
+let heardTimer: number | undefined
+function renderFoot(): void {
+  window.clearTimeout(heardTimer)
+  const said = heardLine.view()
+  const live = said?.mode === 'live' ? said.text : heardLine.noteView()?.text
+  $('live').hidden = !live
+  $('live').textContent = live ? fitTail(live, LIVE_CHARS) : ''
+  $('think').hidden = !view?.working || Boolean(live)
+  $('listening').hidden = !view?.listening || view.working || Boolean(live)
+  const next = heardLine.nextCheckMs()
+  if (next !== null) heardTimer = window.setTimeout(renderFoot, next)
+}
+haru.onHeard((h) => {
+  heardLine.heard(h)
+  renderFoot()
+})
+haru.onShown(() => {
+  heardLine.presented()
+  heardLine.closed()
+  renderFoot()
+})
+
 haru.sheet.onView((v: SheetView) => {
+  view = v
+  renderFoot()
+  foot.className = `haru-${v.character}`
   document.documentElement.style.setProperty('--font-px', `${v.fontPx}px`)
   pin.setAttribute('aria-pressed', String(v.pinned))
-  $('think').hidden = !v.working
-  $('listening').hidden = !v.listening || v.working
   $('stop').hidden = !v.canStop
   if (v.items.length === 0) follow = true
   const added = list.update(v.items)

@@ -9,6 +9,8 @@ declare global {
       onState(cb: (s: 'idle' | 'listening' | 'working') => void): void
       /** Whether Haru stays beside the user and keeps listening. */
       onBeside(cb: (on: boolean) => void): void
+      /** Whether the character is at its own place; false: it is in the sheet. */
+      onHome(cb: (on: boolean) => void): void
       onCharacter(cb: (url: string) => void): void
       /** Which way the heard line opens from the character; changes after the character is dragged. */
       onSide(cb: (s: Side) => void): void
@@ -29,8 +31,8 @@ declare global {
       /** sheet.html only. Copying and links go through the main process: the sheet never has the focus. */
       sheet: {
         onView(cb: (v: SheetView) => void): void
-        /** The height all of its content needs. */
-        height(px: number): void
+        /** The height all of its content needs, with the `round` of the view it was measured in. */
+        height(px: number, round: number): void
         pin(on: boolean): void
         close(): void
         stop(): void

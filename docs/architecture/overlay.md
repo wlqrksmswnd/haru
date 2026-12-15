@@ -14,7 +14,7 @@
 | 대화 판 | `ui/surfaceWindows.ts` `createSheetWindow`, `renderer/sheet.*` | 하루가 사는 구석. 읽을 것·고를 것. 뒤가 흐린 acrylic(`sheetGlass: 'solid'`면 짙은 면) |
 | 카드 | `createCardsWindow`, `renderer/cards.*` | 같은 쪽 위. 작업 영역 높이의 투명 창이고 카드 밖은 클릭이 통과. 뒤를 흐리게 못 하므로 `--haru-glass-solid` |
 
-캐릭터를 끌면 메인이 커서를 따라 창을 옮기고, 놓으면 `overlayLayout()`이 작업 영역 안에 둔다(`memory.json`의 `characterPos`). 판이 열리면 캐릭터는 판 옆으로 비켜 서고(`OverlayMover.aside`) 닫히면 돌아간다(`home`). 비켜 선 자리는 저장하지 않는다.
+캐릭터를 끌면 메인이 커서를 따라 창을 옮기고, 놓으면 `overlayLayout()`이 작업 영역 안에 둔다(`memory.json`의 `characterPos`). 판이 열리면 캐릭터는 작아져 **판 안 오른쪽 아래**로 들어가고 닫히면 제자리로 돌아온다(2026-12-15 사용자 결정. 작은 카드만 뜰 때는 제자리). 실제로는 캐릭터 창의 그림이 사라지고(`haru:home`) 판 아래 줄의 작은 그림이 나타난다(`SheetView.character`: `in`·`out`·`hidden`). 상태·이미지·들은 말은 `send()`가 두 창에 같이 보낸다. 판 안의 하루를 누르면 판이 닫히고, 우클릭은 같은 메뉴다. 끌어 옮기기는 제자리에서만 된다. 말하는 중인 글은 판이 열려 있으면 판 아래 줄에 보인다.
 
 ## 무엇이 어디로 가나
 
@@ -32,7 +32,7 @@
 - **답할 수 있는 카드는 늘 하나**다. 오케스트레이터는 질문 하나·답 하나만 들고 있으므로 새 표시가 오면 옛 카드의 그에 묶인 버튼(`BOUND`)을 뗀다. 옛 "예"가 새 질문에 답하면 안 된다.
 - 판이 닫힐 때 기다리던 확인은 남은 시간 그대로 카드로 옮긴다. 확인 카드는 판이 닫혀도 살아 있다.
 - 판 닫힘: ✕, "됐어"(기다리는 확인이 없을 때. 계속 듣는 중에는 호출어 없이도 되고, 단축키로 말하면 "그만"도 됨), 다른 창으로 감(열려 있을 때만 300ms마다 앞 창을 봄). 하루가 일하는 동안과 끝난 뒤 3초 안의 창 변화는 하루가 한 것으로 보고 안 닫는다. 📌이면 창이 바뀌어도 남는다. 캐릭터를 누르면 이어서 다시 열린다.
-- 판 높이는 내용만큼이고 열려 있는 동안은 커지기만 한다(`sheetHeight`).
+- 판 높이는 내용만큼이고 열려 있는 동안은 커지기만 한다(`sheetHeight`). 판이 새로 열리거나 "새 대화"면 `round`가 올라가고, 그 전에 잰 높이는 버린다.
 - 전체 화면(브라우저·영상·발표, `game/detect.ts` `isFullscreen`)에서는 알림을 모았다가 나올 때 보인다. 급한 것과 확인은 바로 보인다.
 - 숨기기는 캐릭터만 숨긴다. 부른 대답과 카드는 보인다.
 - 판 내용은 메모리에만 있고 파일에 쓰지 않는다. 스크린샷을 AI에 보낼 때 하루 창은 뺀다.
@@ -47,7 +47,7 @@ Electron 없이 시험하는 모듈: `layout.ts`(자리 계산), `sheetModel.ts`
 
 preload(`src/preload/index.ts`)에 모여 있다. 메인은 보낸 창을 확인한다.
 
-- 캐릭터: `haru:shown`(결과가 떠 있는지), `haru:heard`, `haru:state`, `haru:side`, `haru:beside`, `haru:drag`, `haru:interactive`, `haru:open-sheet`
+- 캐릭터: `haru:shown`(결과가 떠 있는지), `haru:heard`, `haru:state`, `haru:side`, `haru:beside`, `haru:drag`, `haru:interactive`, `haru:open-sheet`, `haru:home`(제자리에 있는지)
 - 판: `haru:sheet`(보낼 내용), `haru:sheet:height`·`pin`·`close`·`stop`(`stop`은 뇌 계획에서 연결), `haru:copy`, `haru:open-url`(http(s)만)
 - 카드: `haru:cards`, `haru:cards:hover`
 - 둘 다: `haru:act`(버튼. `n`으로 그 카드가 아직 답할 수 있는지 메인이 다시 봄)

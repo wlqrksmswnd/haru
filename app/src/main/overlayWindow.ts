@@ -66,15 +66,10 @@ const MAX_DRAG_MS = 120_000
  * Moves the overlay with the mouse while the character is dragged. The window follows the
  * cursor as is; on release the character is kept on screen and the heard line is re-aimed
  * (see overlayLayout), then the new position is reported for saving.
- *
- * While the sheet is open the character may stand aside: that place is never saved, and a drag
- * from there makes wherever it is dropped the new home.
  */
 export class OverlayMover {
   private timer: NodeJS.Timeout | null = null
   private startedAt = 0
-  /** Where the character stands while the sheet would cover its home; null: at home. */
-  private besideSheet: OverlayLayout | null = null
 
   constructor(
     private readonly win: BrowserWindow,
@@ -85,27 +80,12 @@ export class OverlayMover {
   ) {}
 
   get side(): Side {
-    return this.shown.side
+    return this.layout.side
   }
 
-  /** The saved place, also while the character stands aside. */
+  /** Its place, as saved. */
   get home(): Point {
     return this.layout.character
-  }
-
-  private get shown(): OverlayLayout {
-    return this.besideSheet ?? this.layout
-  }
-
-  /** Steps aside for the sheet, or back home (null). Not saved, and not during a drag. */
-  aside(p: Point | null): void {
-    if (this.timer || this.win.isDestroyed()) return
-    const next = p ? overlayLayout(p, workAreaAt(p, this.size), this.size) : null
-    const at = (next ?? this.layout).bounds
-    if (at.x === this.shown.bounds.x && at.y === this.shown.bounds.y) return
-    this.besideSheet = next
-    this.win.setBounds(at)
-    this.onSide(this.side)
   }
 
   /**
@@ -121,7 +101,7 @@ export class OverlayMover {
     if (this.timer || this.win.isDestroyed()) return
     const cursor0 = screen.getCursorScreenPoint()
     const [x0, y0] = this.win.getPosition()
-    const { width, height } = this.shown.bounds
+    const { width, height } = this.layout.bounds
     this.startedAt = Date.now()
     this.timer = setInterval(() => {
       if (this.win.isDestroyed() || Date.now() - this.startedAt > MAX_DRAG_MS) return this.end()
@@ -137,12 +117,11 @@ export class OverlayMover {
     this.timer = null
     if (this.win.isDestroyed()) return
     const [x, y] = this.win.getPosition()
-    this.settle(characterPos({ x, y }, this.shown.side, this.size))
+    this.settle(characterPos({ x, y }, this.layout.side, this.size))
   }
 
   private settle(pos: Point): void {
     if (this.timer || this.win.isDestroyed()) return
-    this.besideSheet = null
     this.layout = overlayLayout(pos, workAreaAt(pos, this.size), this.size)
     this.win.setBounds(this.layout.bounds)
     this.onSide(this.layout.side)
