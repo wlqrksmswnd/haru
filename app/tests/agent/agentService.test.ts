@@ -143,6 +143,12 @@ describe('AgentService', () => {
 })
 
 describe('progress card', () => {
+  test('the result card waits to be pressed', () => {
+    const { svc, notified } = setup()
+    svc.onDone(result(), '스크린샷 정리')
+    expect(notified[0]).toMatchObject({ kind: 'card', keep: true })
+  })
+
   const card = { kind: 'progress', id: 'agent', title: '맡긴 일: 스크린샷 정리', detail: '뒤에서', cancel: 'agentCancel' }
 
   test('shows a progress card with cancel while delegated work runs', async () => {

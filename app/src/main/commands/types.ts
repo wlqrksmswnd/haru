@@ -196,6 +196,8 @@ export type Presentation =
       holdMs?: number
       /** A click on the card itself (not a button) closes it, even with buttons (answer cards). */
       dismiss?: boolean
+      /** As a notice it stays until it is pressed (what a delegated job ended with). */
+      keep?: true
       tone?: Tone
     }
   /** Dev-server output, shown in the sheet. */

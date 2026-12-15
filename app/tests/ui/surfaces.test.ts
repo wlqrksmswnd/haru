@@ -452,6 +452,19 @@ it('the next sentence in the open sheet comes after the last reply, however soon
   expect(lastSheet().items.map((i) => i.type)).toEqual(['answer', 'me', 'line', 'me'])
 })
 
+it('what a delegated job ended with stays until it is pressed, also after 됐어', () => {
+  const { s, at, lastCards } = make()
+  const done = { kind: 'card', title: '스크린샷 정리 끝났어요', rows: [{ label: '1', value: 'a.md' }], holdMs: 10_000, keep: true } as const
+  s.present({ ...done, rows: [...done.rows] }, { from: 'notice' })
+  at(600_000)
+  s.tick()
+  s.dismissShown()
+  expect(lastCards().cards.map((c) => c.title)).toEqual(['스크린샷 정리 끝났어요'])
+  const { n } = lastCards().cards[0]
+  s.act('cards', n, `dismiss:${n}`)
+  expect(lastCards().cards).toEqual([])
+})
+
 it('the time of new cards runs again once the last card under the pointer is gone', () => {
   const { s, at, lastCards } = make()
   s.present(bubble('a'), reply)

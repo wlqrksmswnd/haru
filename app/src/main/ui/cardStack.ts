@@ -97,6 +97,7 @@ export class CardStack {
   }
 
   notice(p: Presentation): void {
+    if (p.kind === 'card' && p.keep) return void this.push(p, 'notice', null)
     const hold = p.kind === 'bubble' || p.kind === 'card' ? p.holdMs : undefined
     this.push(p, 'notice', hold ?? NOTICE_MS)
   }
@@ -145,7 +146,7 @@ export class CardStack {
 
   /** The cards that go by themselves anyway. */
   dropShort(): void {
-    this.list = this.list.filter((c) => c.kind !== 'result' && c.kind !== 'notice')
+    this.list = this.list.filter((c) => c.expiresAt === null || c.kind === 'confirm')
   }
 
   /** The orchestrator moved on: nothing here waits any more, and buttons of the last answer go. */
@@ -191,7 +192,7 @@ export class CardStack {
     }
   }
 
-  private push(p: Presentation, kind: 'notice' | 'result', ms: number, heard?: string): number {
+  private push(p: Presentation, kind: 'notice' | 'result', ms: number | null, heard?: string): number {
     const n = this.nextN++
     this.list.push({
       ...face(p),
@@ -204,7 +205,7 @@ export class CardStack {
           : p.kind === 'bubble' && p.onClick
             ? [{ id: p.onClick, label: '보기' }]
             : [],
-      expiresAt: this.now() + ms,
+      expiresAt: ms === null ? null : this.now() + ms,
       deadline: null,
       live: true,
       addedAt: this.now()
