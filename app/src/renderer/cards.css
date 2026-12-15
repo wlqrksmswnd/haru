@@ -14,7 +14,8 @@
   border-radius: 12px;
   overflow: hidden;
   font-size: 13px;
-  background: var(--haru-glass);
+  /* 이 창은 뒤를 흐리게 못 하므로 짙은 쪽 (가이드 2절) */
+  background: var(--haru-glass-solid);
   animation: drop 0.15s ease-out;
 }
 .card.redrawn {
@@ -25,6 +26,21 @@
     opacity: 0;
     transform: translateY(-8px);
   }
+}
+
+/* 버튼이 하나면 글 오른쪽에 */
+.beside {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.beside > .text {
+  flex: 1;
+  min-width: 0;
+}
+.beside > .actions {
+  flex: none;
+  margin: 0;
 }
 
 .title {
@@ -126,5 +142,5 @@
   border-radius: 99px;
   font-size: 12px;
   color: var(--haru-text-2);
-  background: var(--haru-glass);
+  background: var(--haru-glass-solid);
 }

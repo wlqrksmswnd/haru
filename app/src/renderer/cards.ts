@@ -18,17 +18,23 @@ function title(c: StackCard, newest: boolean): HTMLElement {
 
 function cardEl({ card: c, newest }: { card: StackCard; newest: boolean }): HTMLElement {
   const box = el('div', `card ${c.kind}${c.tone ? ` tone-${c.tone}` : ''}`)
-  if (c.heard) box.append(el('div', 'sub', `“${c.heard}”`))
-  box.append(title(c, newest))
-  if (c.detail) box.append(el('div', 'sub', c.detail))
-  if (c.tone === 'warning') box.append(el('div', 'state', '권한 기다림'))
-  if (c.rows) box.append(rowsEl(c.rows))
+  const text = el('div', 'text')
+  if (c.heard) text.append(el('div', 'sub', `“${c.heard}”`))
+  text.append(title(c, newest))
+  if (c.detail) text.append(el('div', 'sub', c.detail))
+  if (c.tone === 'warning') text.append(el('div', 'state', '권한 기다림'))
+  if (c.rows) text.append(rowsEl(c.rows))
+  const actions = c.actions.length > 0 ? actionsEl(c.actions, c.tone, (id) => haru.act(c.n, id)) : null
+  if (actions && c.actions.length === 1 && !c.rows) {
+    const row = el('div', 'beside')
+    row.append(text, actions)
+    box.append(row)
+  } else box.append(text, ...(actions ? [actions] : []))
   if (c.kind === 'progress') {
     const track = el('div', 'flow')
     track.append(el('div', 'bar'))
     box.append(track)
   }
-  if (c.actions.length > 0) box.append(actionsEl(c.actions, c.tone, (id) => haru.act(c.n, id)))
   if (c.kind === 'confirm' && c.expiresAt !== null) box.append(timeLeftEl(c.expiresAt))
   // A click beside the buttons puts it away; what waits or runs has its own buttons for that
   if (c.kind !== 'confirm' && c.kind !== 'progress')

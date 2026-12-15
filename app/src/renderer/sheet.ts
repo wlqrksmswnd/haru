@@ -88,7 +88,7 @@ function itemEl(i: SheetItem): HTMLElement {
   }
 }
 
-const list = new KeyedList<SheetItem>($('items'), (i) => i.id, itemEl)
+const list = new KeyedList<SheetItem>(inner, (i) => i.id, itemEl)
 
 function toEnd(): void {
   scroll.scrollTop = scroll.scrollHeight
@@ -98,16 +98,15 @@ function toEnd(): void {
 
 function reportHeight(): void {
   const header = sheet.querySelector('header') as HTMLElement
-  haru.sheet.height(header.offsetHeight + inner.offsetHeight + (foot.hidden ? 0 : foot.offsetHeight) + 2)
+  haru.sheet.height(header.offsetHeight + inner.offsetHeight + foot.offsetHeight + 2)
 }
 
 haru.sheet.onView((v: SheetView) => {
   document.documentElement.style.setProperty('--font-px', `${v.fontPx}px`)
   pin.setAttribute('aria-pressed', String(v.pinned))
   $('think').hidden = !v.working
-  $('listening').style.visibility = v.listening ? 'visible' : 'hidden'
+  $('listening').hidden = !v.listening || v.working
   $('stop').hidden = !v.canStop
-  foot.hidden = !v.listening && !v.canStop
   if (v.items.length === 0) follow = true
   const added = list.update(v.items)
   reportHeight()

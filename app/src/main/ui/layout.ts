@@ -29,13 +29,13 @@ export function sheetRect(work: Rect, edge: Edge, contentH: number): Rect {
   }
 }
 
-/** The window the cards hang in, from the top; beside the sheet while that is open. */
+/** The window the cards hang in, from the top; beside the sheet while that is open. Click-through where no card is. */
 export function cardsRect(work: Rect, edge: Edge, sheetOpen: boolean): Rect {
   return {
     x: atEdge(work, edge, CARDS_WIDTH, sheetOpen ? EDGE + SHEET_WIDTH + EDGE : EDGE),
     y: work.y + EDGE,
     width: CARDS_WIDTH,
-    height: Math.round(work.height / 2)
+    height: work.height - 2 * EDGE
   }
 }
 

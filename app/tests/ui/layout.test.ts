@@ -15,7 +15,7 @@ it('grows the sheet from the bottom and stops at the work area', () => {
 })
 
 it('puts the cards at the top, outside an open sheet', () => {
-  expect(cardsRect(work, 'right', false)).toEqual({ x: 1920 - 12 - 320, y: 12, width: 320, height: 520 })
+  expect(cardsRect(work, 'right', false)).toEqual({ x: 1920 - 12 - 320, y: 12, width: 320, height: 1040 - 24 })
   expect(cardsRect(work, 'right', true).x).toBe(1920 - 12 - 380 - 12 - 320)
   expect(cardsRect(work, 'left', false).x).toBe(12)
   expect(cardsRect(work, 'left', true).x).toBe(12 + 380 + 12)

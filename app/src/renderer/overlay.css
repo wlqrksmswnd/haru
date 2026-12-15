@@ -102,7 +102,7 @@ body.open-down .character {
   border: 1px solid var(--haru-glass-border);
   border-radius: 8px;
   color: var(--haru-text-2);
-  background: var(--haru-glass);
+  background: var(--haru-glass-solid);
   font-size: 12px;
   line-height: 1.35;
   pointer-events: none;
