@@ -72,6 +72,8 @@ export class Surfaces {
   private height = SHEET_MIN_H
   /** What the user said, until the reply to it is shown. */
   private said: string | null = null
+  /** What the user said stands in the open sheet already; its reply is yet to come. */
+  private told = false
   /** The last reply shown before its sentence came: 'sheet', or the number of its card. */
   private unsaid: { at: number; where: 'sheet' | number } | null = null
   /** The window in front that does not close the sheet; null until it is first seen. */
@@ -98,18 +100,20 @@ export class Surfaces {
 
   private reply(p: Presentation): void {
     const said = this.said
+    const known = said !== null || this.told
     this.said = null
+    this.told = false
     this.unsaid = null
     if (this.open || isSheetWorthy(p)) {
       this.model.clearIfStale()
       if (said) this.model.me(said)
       this.model.add(p)
       this.setOpen(true)
-      if (!said) this.unsaid = { at: this.d.now(), where: 'sheet' }
+      if (!known) this.unsaid = { at: this.d.now(), where: 'sheet' }
     } else if (isWaiting(p)) this.stack.confirm(p, CONFIRM_TTL_MS, said ?? undefined)
     else {
       const n = this.stack.result(p, said ?? undefined)
-      if (!said) this.unsaid = { at: this.d.now(), where: n }
+      if (!known) this.unsaid = { at: this.d.now(), where: n }
     }
   }
 
@@ -123,6 +127,7 @@ export class Surfaces {
   heard(h: Heard | null): void {
     if (h === null) {
       this.said = null
+      this.told = false
       return
     }
     if (!h.final || h.note) return
@@ -139,6 +144,7 @@ export class Surfaces {
     }
     this.model.clearIfStale()
     this.model.me(h.text)
+    this.told = true
     this.refresh()
   }
 
@@ -146,7 +152,10 @@ export class Surfaces {
     const working = s === 'working'
     if (this.working && !working) {
       this.workEndedAt = this.d.now()
-      if (s === 'idle') this.said = null
+      if (s === 'idle') {
+        this.said = null
+        this.told = false
+      }
     }
     this.working = working
     this.recording = s === 'listening'

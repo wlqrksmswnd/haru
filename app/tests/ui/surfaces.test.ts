@@ -441,6 +441,17 @@ it('a sentence that comes just after its early result goes with it', () => {
   expect(lastSheet().items.map((i) => i.type)).toEqual(['me', 'answer', 'me'])
 })
 
+it('the next sentence in the open sheet comes after the last reply, however soon it is said', () => {
+  const { s, at, lastSheet } = make()
+  s.present(long, reply)
+  at(9_000)
+  s.heard({ text: '글자 크게', final: true })
+  s.present(bubble('글자 크기 16'), reply)
+  at(9_800)
+  s.heard({ text: '글자 작게', final: true })
+  expect(lastSheet().items.map((i) => i.type)).toEqual(['answer', 'me', 'line', 'me'])
+})
+
 it('the time of new cards runs again once the last card under the pointer is gone', () => {
   const { s, at, lastCards } = make()
   s.present(bubble('a'), reply)
