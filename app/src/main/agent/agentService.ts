@@ -1,4 +1,4 @@
-import type { ActionId, Presentation, ToolOutcome } from '../commands/types'
+import type { ActionId, Presentation, ProgressP, ToolOutcome } from '../commands/types'
 import { approveCard, opensSafely, resultCard, short, type CardAct } from './agentCards'
 import type { AgentResult, AgentRunner, Skipped } from './agentRunner'
 
@@ -41,11 +41,15 @@ export type AgentServiceDeps = {
   reveal: (p: string) => void
   /** orchestrator.notifyWhenFree */
   notify: (p: Presentation) => void
+  /** orchestrator.progress */
+  progress: (p: ProgressP) => void
 }
 
 export class AgentService implements AgentTools {
   private actions = new Map<number, Stored>()
   private next = 1
+  /** The progress card on screen: its work and what it says now. */
+  private card: { task: string; detail: string } | null = null
 
   constructor(private readonly d: AgentServiceDeps) {}
 
@@ -55,6 +59,7 @@ export class AgentService implements AgentTools {
     if (r === 'noClaude') return said('맡기는 일은 Claude Code가 있어야 해요')
     if (r === 'noHook') return said(NO_HOOK)
     if (r !== 'started') return said(`지금 '${short(r.busy)}'${eul(short(r.busy))} 하고 있어요. 끝나면 맡겨 주세요`)
+    this.showProgress(task, '뒤에서')
     return { present: bubble(`맡았어요: ${short(task)}. 끝나면 알려 드릴게요`), ok: true }
   }
 
@@ -70,8 +75,25 @@ export class AgentService implements AgentTools {
     return said(this.d.runner.cancel() ? '그만뒀어요' : '맡긴 일이 없어요')
   }
 
+  /** Every second while work runs: what it does now and for how long. */
+  tick(): void {
+    if (!this.card) return
+    const s = this.d.runner.status()
+    if (!s) return
+    const min = Math.floor((this.d.now() - s.startedAt.getTime()) / 60_000)
+    this.showProgress(this.card.task, min >= 1 ? `${s.doing} · ${min}분째` : s.doing)
+  }
+
+  private showProgress(task: string, detail: string): void {
+    if (this.card?.task === task && this.card.detail === detail) return
+    this.card = { task, detail }
+    this.d.progress({ kind: 'progress', id: 'agent', title: `맡긴 일: ${short(task)}`, detail, cancel: 'agentCancel' })
+  }
+
   /** The runner finished: the result card, when the user is free. */
   onDone(r: AgentResult, task: string): void {
+    this.card = null
+    this.d.progress({ kind: 'progress', id: 'agent', title: '', done: true })
     if (r.status === 'cancelled' && r.files.length === 0) return // "그만뒀어요" was said already
     const sessionId = r.sessionId
     const card = resultCard(r, task, (a: CardAct) =>
@@ -98,6 +120,7 @@ export class AgentService implements AgentTools {
     const run = async (): Promise<Presentation> => {
       switch (this.d.runner.resume(keys)) {
         case 'started':
+          this.showProgress(this.d.runner.status()?.task ?? '허락한 일', '뒤에서')
           return bubble('허락한 일을 마저 하라고 했어요. 끝나면 알려 드릴게요')
         case 'busy':
           return bubble('지금 다른 일을 하고 있어요. 끝나면 다시 눌러 주세요')

@@ -7,16 +7,21 @@
       http-equiv="Content-Security-Policy"
       content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'"
     />
+    <link href="./tokens.css" rel="stylesheet" />
     <style>
-      body { margin: 0; padding: 16px; font: 14px 'Malgun Gothic', sans-serif; background: #1e1f24; color: #eee; }
-      label { display: block; margin-bottom: 6px; color: #aab; }
+      body { margin: 0; padding: 16px; font: 14px 'Malgun Gothic', sans-serif; background: var(--haru-bg); color: var(--haru-text); }
+      label { display: block; margin-bottom: 6px; color: var(--haru-text-2); }
       select, input { width: 100%; box-sizing: border-box; padding: 6px 8px; margin-bottom: 12px; border-radius: 6px;
-        border: 1px solid #444; background: #2a2b31; color: #eee; font: inherit; }
+        border: 1px solid var(--haru-line); background: var(--haru-raised); color: var(--haru-text); font: inherit; }
+      select option { background: var(--haru-bg); }
+      select:focus-visible, input:focus-visible, button:focus-visible { outline: 2px solid var(--haru-accent-line); }
       .row { display: flex; gap: 8px; }
-      button { flex: 1; padding: 7px; border: 0; border-radius: 6px; background: #4a6cf7; color: #fff; font: inherit; cursor: pointer; }
-      button.danger { background: #3a3b42; }
-      #msg { margin-top: 10px; min-height: 18px; color: #9ad; }
-      #msg.error { color: #f88; }
+      button { flex: 1; padding: 7px; border: 0; border-radius: 6px; background: var(--haru-accent); color: var(--haru-on-accent); font: inherit; font-weight: 600; cursor: pointer; }
+      button:hover { background: var(--haru-accent-hover); }
+      button.danger { background: var(--haru-raised); color: var(--haru-danger); }
+      button.danger:hover { background: var(--haru-hover); }
+      #msg { margin-top: 10px; min-height: 18px; color: var(--haru-text-2); }
+      #msg.error { color: var(--haru-danger); }
     </style>
   </head>
   <body>

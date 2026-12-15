@@ -533,3 +533,22 @@ test('a chat message reads as chatMessage, before typing and the app rules', () 
 test('"얼마나 빨리 켜져?" is not the voice stats question', () => {
   expect(matchIntent('얼마나 빨리 켜져?')?.kind).not.toBe('voiceStats')
 })
+
+test.each([
+  ['글자 크게 해줘', 'fontBigger'],
+  ['글씨 좀 키워줘', 'fontBigger'],
+  ['글자 작게 해줘', 'fontSmaller'],
+  ['글씨 줄여줘', 'fontSmaller'],
+  ['새 대화', 'newChat'],
+  ['새 대화 시작해줘', 'newChat'],
+  ['처음부터 하자', 'newChat'],
+  ['복사해줘', 'copyAnswer'],
+  ['이거 복사해줘', 'copyAnswer'],
+  ['코드 복사해줘', 'copyCode']
+])('reads %s as ui %s', (text, op) => expect(matchIntent(text)).toEqual({ kind: 'ui', op }))
+
+test('other copying, text and talk sentences are not for the sheet', () => {
+  expect(matchIntent('복사한 거 보여줘')).toEqual({ kind: 'clipboard', op: 'show' })
+  for (const s of ['파일 복사해줘', '글자 크게 써진 거 찾아줘', '새 대화방 열어줘', '처음부터 다시 빌드해줘'])
+    expect(matchIntent(s)?.kind, s).not.toBe('ui')
+})

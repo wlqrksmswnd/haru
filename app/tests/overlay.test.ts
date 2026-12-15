@@ -3,19 +3,19 @@ import { characterPos, defaultCharacterPos, overlayBounds, overlayLayout } from 
 
 test('overlayBounds bottom-right with 12px margin', () => {
   expect(overlayBounds({ x: 0, y: 0, width: 1920, height: 1032 })).toEqual({
-    x: 1208,
-    y: 580,
-    width: 700,
-    height: 440
+    x: 1488,
+    y: 700,
+    width: 420,
+    height: 320
   })
 })
 
 test('overlayBounds respects a work area that does not start at the origin', () => {
   expect(overlayBounds({ x: -1280, y: 40, width: 1280, height: 984 })).toEqual({
-    x: -712,
-    y: 572,
-    width: 700,
-    height: 440
+    x: -432,
+    y: 692,
+    width: 420,
+    height: 320
   })
 })
 
@@ -33,7 +33,7 @@ test('near the left/top edge the panels open right/down and the character stays 
   const l = overlayLayout({ x: 100, y: 50 }, WA)
   expect(l.side).toEqual({ h: 'right', v: 'down' })
   expect(l.character).toEqual({ x: 100, y: 50 })
-  expect(l.bounds).toEqual({ x: 92, y: 42, width: 700, height: 440 })
+  expect(l.bounds).toEqual({ x: 92, y: 42, width: 420, height: 320 })
   expect(characterPos(l.bounds, l.side)).toEqual({ x: 100, y: 50 })
 })
 
@@ -64,8 +64,8 @@ test.each([100, 140, 180])('size %i: the character stays inside the work area at
     expect(l.character.y).toBeGreaterThanOrEqual(0)
     expect(l.character.x + size).toBeLessThanOrEqual(1920)
     expect(l.character.y + size).toBeLessThanOrEqual(1032)
-    expect(l.bounds.width).toBe(700)
-    expect(l.bounds.height).toBe(440)
+    expect(l.bounds.width).toBe(420)
+    expect(l.bounds.height).toBe(320)
     // The window puts the character where the layout says it is.
     expect(characterPos(l.bounds, l.side, size)).toEqual(l.character)
   }

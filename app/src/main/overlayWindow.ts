@@ -21,7 +21,7 @@ export function initialLayout(saved: Point | null, size = CHAR_SIZE): OverlayLay
 }
 
 /** Work area of the display the character's centre is on (or nearest to). */
-function workAreaAt(pos: Point, size: number): Electron.Rectangle {
+export function workAreaAt(pos: Point, size: number): Electron.Rectangle {
   const centre = { x: Math.round(pos.x + size / 2), y: Math.round(pos.y + size / 2) }
   return screen.getDisplayNearestPoint(centre).workArea
 }
@@ -64,7 +64,7 @@ const MAX_DRAG_MS = 120_000
 
 /**
  * Moves the overlay with the mouse while the character is dragged. The window follows the
- * cursor as is; on release the character is kept on screen and the panels are re-aimed
+ * cursor as is; on release the character is kept on screen and the heard line is re-aimed
  * (see overlayLayout), then the new position is reported for saving.
  */
 export class OverlayMover {
@@ -81,6 +81,11 @@ export class OverlayMover {
 
   get side(): Side {
     return this.layout.side
+  }
+
+  /** Its place, as saved. */
+  get home(): Point {
+    return this.layout.character
   }
 
   /**

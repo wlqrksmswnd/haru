@@ -87,7 +87,8 @@ export function resultCard(r: AgentResult, task: string, id: (a: CardAct) => Act
     rows,
     ...(actions.length > 0 ? { actions } : {}),
     holdMs: HOLD_MS,
-    dismiss: true
+    dismiss: true,
+    keep: true
   }
 }
 

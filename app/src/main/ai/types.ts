@@ -21,6 +21,7 @@ export type ExecIntent = Exclude<
       | 'markGame'
       | 'gameMode'
       | 'calc'
+      | 'ui'
       | 'clipboard'
       | 'defineRoutine'
       | 'showRoutines'

@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest'
-import { exeName, isGame, type GameLists, type WindowInfo } from '../../src/main/game/detect'
+import { exeName, isFullscreen, isGame, type GameLists, type WindowInfo } from '../../src/main/game/detect'
 
 const display = { x: 0, y: 0, width: 1920, height: 1080 }
 const win = (over: Partial<WindowInfo> = {}): WindowInfo => ({
@@ -59,4 +59,14 @@ test('what the user said wins: exclude over everything, include without other si
   expect(isGame(steam, lists({ exclude: ['wallpaper64'] }))).toBe(false)
   expect(isGame(win(), lists({ include: ['tool'] }))).toBe(true)
   expect(isGame(win(), lists({ include: ['tool'], exclude: ['tool'] }))).toBe(false)
+})
+
+test('full screen: video and presentations count, editors, the desktop and Haru do not', () => {
+  const full = (exe: string): WindowInfo => win({ path: `C:\\x\\${exe}`, bounds: { ...display } })
+  for (const exe of ['chrome.exe', 'POWERPNT.EXE', 'vlc.exe', 'game.exe']) expect(isFullscreen(full(exe)), exe).toBe(true)
+  for (const exe of ['Code.exe', 'explorer.exe', 'WindowsTerminal.exe', 'electron.exe', 'Haru.exe', 'LockApp.exe'])
+    expect(isFullscreen(full(exe)), exe).toBe(false)
+  expect(isFullscreen(win({ path: 'C:\\x\\chrome.exe' }))).toBe(false)
+  expect(isFullscreen(win({ path: '', bounds: { ...display } }))).toBe(false)
+  expect(isFullscreen(null)).toBe(false)
 })

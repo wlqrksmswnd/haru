@@ -1,0 +1,161 @@
+/* 판과 카드가 함께 쓰는 모양. 색은 tokens.css의 변수만 쓴다 (docs/design-colors.md). */
+
+html,
+body {
+  margin: 0;
+  height: 100%;
+  overflow: hidden;
+  background: transparent;
+  color: var(--haru-text);
+  font-family: 'Malgun Gothic', 'Segoe UI', sans-serif;
+  font-size: var(--font-px, 14px);
+  line-height: 1.55;
+  user-select: none;
+  cursor: default;
+}
+
+[hidden] {
+  display: none !important;
+}
+
+/* ── 버튼 (가이드 4절) ── */
+button {
+  border: none;
+  border-radius: 8px;
+  padding: 0.3em 1em;
+  font: inherit;
+  font-size: 0.9em;
+  color: var(--haru-text);
+  background: var(--haru-raised);
+  cursor: pointer;
+}
+button:hover {
+  background: var(--haru-hover);
+}
+button:active {
+  background: var(--haru-line);
+}
+button.primary {
+  font-weight: 600;
+  color: var(--haru-on-accent);
+  background: var(--haru-accent);
+}
+button.primary:hover {
+  background: var(--haru-accent-hover);
+}
+button.primary:active {
+  background: var(--haru-accent-press);
+}
+button.danger {
+  font-weight: 600;
+  color: var(--haru-on-accent);
+  background: var(--haru-danger);
+}
+button.danger:hover {
+  filter: brightness(1.1);
+}
+button.danger:active {
+  filter: brightness(0.9);
+}
+button.small {
+  padding: 0.1em 0.7em;
+  font-size: 0.8em;
+  color: var(--haru-text-2);
+}
+
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 8px;
+}
+
+/* ── 행 ── */
+.row {
+  display: flex;
+  gap: 8px;
+  overflow-wrap: anywhere;
+}
+.row .label {
+  flex: none;
+  color: var(--haru-text-2);
+}
+.row .value {
+  min-width: 0;
+  white-space: pre-wrap;
+}
+
+.mark {
+  color: var(--haru-accent);
+}
+.tone-danger > .mark,
+.mark.danger {
+  color: var(--haru-danger);
+}
+
+/* ── 확인 시간: 30초 동안 줄고 마지막 5초는 주황 ── */
+.timeleft {
+  height: 3px;
+  margin-top: 8px;
+  border-radius: 2px;
+  overflow: hidden;
+  background: var(--haru-line);
+}
+.timeleft .bar {
+  height: 100%;
+  border-radius: 2px;
+  transform-origin: left;
+  animation: timeleft 30s linear both;
+}
+@keyframes timeleft {
+  0% {
+    transform: scaleX(1);
+    background: var(--haru-text-2);
+  }
+  83.3% {
+    background: var(--haru-text-2);
+  }
+  83.4% {
+    background: var(--haru-warning);
+  }
+  100% {
+    transform: scaleX(0);
+    background: var(--haru-warning);
+  }
+}
+
+/* ── ● ● ●: 깜빡이는 점만 민트 ── */
+.dots {
+  display: inline-flex;
+  gap: 5px;
+  align-items: center;
+}
+.dots i {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--haru-text-2);
+  animation: dot 1.2s step-end infinite;
+}
+.dots i:nth-child(2) {
+  animation-delay: 0.4s;
+}
+.dots i:nth-child(3) {
+  animation-delay: 0.8s;
+}
+@keyframes dot {
+  0% {
+    background: var(--haru-accent);
+  }
+  33.4% {
+    background: var(--haru-text-2);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  /* 남은 시간과 진행 중 표시는 정보라서 남긴다 */
+  *:not(.bar, .dots i) {
+    animation: none !important;
+    transition: none !important;
+  }
+}

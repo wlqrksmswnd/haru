@@ -93,7 +93,7 @@ describe('askOrRun', () => {
       return { kind: 'bubble', text: '지웠어요' }
     })
     expect(ran).toBe(false)
-    expect('confirm' in o && o.confirm.prompt).toEqual(prompt)
+    expect('confirm' in o && o.confirm.prompt).toEqual({ ...prompt, tone: 'danger' })
   })
 
   test('safe mode off: runs at once', async () => {
@@ -123,4 +123,12 @@ test('isRunnableFile: programs and scripts, not documents (stage 3.5-3)', () => 
 test('isRunnableFile: Python, installers and shell files too (review)', () => {
   for (const p of ['a.py', 'a.pyw', 'b.chm', 'c.msix', 'd.appx', 'e.appinstaller', 'f.settingcontent-ms', 'g.library-ms', 'h.search-ms', 'i.wsc', 'j.sct', 'k.diagcab', 'l.xll'])
     expect(isRunnableFile(p), p).toBe(true)
+})
+
+test('askOrRun marks a deletion as dangerous and leaves other cards as they are', async () => {
+  const prompt: Presentation = { kind: 'card', title: '지울까요?', rows: [] }
+  const run = async (): Promise<Presentation> => prompt
+  expect(await askOrRun('delete', true, prompt, run)).toMatchObject({ confirm: { prompt: { tone: 'danger' } } })
+  const other = await askOrRun('system', true, prompt, run)
+  expect('confirm' in other && other.confirm.prompt).toBe(prompt)
 })

@@ -1,27 +1,10 @@
 import defaultCharacter from './default-character.svg'
-import { CONFIRM_TTL_MS, type Presentation } from '../main/commands/types'
-import { lineLevel, splitUrls } from './logLine'
 import { HeardLine, fitTail } from './heardLine'
 
-const BUBBLE_MS = 5_000
-const CARD_MS = 10_000
-/** The log panel stays this long after the pointer leaves it (never while hovered). */
-const LOG_MS = 60_000
-
 const character = document.getElementById('character') as HTMLImageElement
-const bubble = document.getElementById('bubble') as HTMLDivElement
-const card = document.getElementById('card') as HTMLDivElement
-const logPanel = document.getElementById('log') as HTMLElement
-const logTitle = document.getElementById('log-title') as HTMLHeadingElement
-const logMeta = document.getElementById('log-meta') as HTMLSpanElement
-const logBody = document.getElementById('log-body') as HTMLDivElement
-const logClose = document.getElementById('log-close') as HTMLButtonElement
 const heardEl = document.getElementById('heard') as HTMLDivElement
 const noteEl = document.getElementById('heard-note') as HTMLDivElement
 
-let hideTimer: number | undefined
-/** Whether the bubble on screen takes clicks (held notices and clickable ones). */
-let bubbleClickable = false
 let interactive = false
 let dragging = false
 
@@ -52,190 +35,38 @@ function renderHeard(): void {
   noteEl.textContent = n ? fitTail(n.text, HEARD_MAX_CHARS) : ''
   const sentenceH = v ? heardEl.offsetHeight + 4 : 0
   placeHeard(noteEl, sentenceH)
-  // The bubble moves out of the way of both rows
-  const rows = (v ? heardEl.offsetHeight + 6 : 0) + (n ? noteEl.offsetHeight + (v ? 4 : 6) : 0)
-  document.documentElement.style.setProperty('--heard-h', `${rows}px`)
   const next = heardLine.nextCheckMs()
   if (next !== null) heardTimer = window.setTimeout(renderHeard, next)
 }
-/** Above an open card or log (it sits beside the character); otherwise just above the character. */
+/** Just above the character (or below it), and a second row beyond the first. */
 function placeHeard(el: HTMLElement, extra: number): void {
-  const panel = !card.hidden ? card : !logPanel.hidden ? logPanel : null
   const s = el.style
   const down = document.body.classList.contains('open-down')
-  el.classList.toggle('over-panel', panel !== null)
-  s.left = s.right = s.top = s.bottom = s.width = ''
-  if (!panel) {
-    // Another row (the sentence) already sits at the usual spot: stack beyond it
-    if (extra > 0) s[down ? 'top' : 'bottom'] = `calc(var(--char-size) + 14px + ${extra}px)`
-    return
-  }
-  const r = panel.getBoundingClientRect()
-  s.left = `${r.left}px`
-  s.width = `${r.width}px`
-  if (down) s.top = `${Math.min(r.bottom + 6 + extra, window.innerHeight - 26)}px`
-  else s.bottom = `${Math.min(window.innerHeight - r.top + 6 + extra, window.innerHeight - 26)}px`
-  s.right = 'auto'
+  s.top = s.bottom = ''
+  if (extra > 0) s[down ? 'top' : 'bottom'] = `calc(var(--char-size) + 14px + ${extra}px)`
 }
 window.haru.onHeard((h) => {
   heardLine.heard(h)
   renderHeard()
 })
 
-/** The window ignores the mouse except while the pointer is over the character or an open card. */
+/** The window ignores the mouse except while the pointer is over the character. */
 function syncInteractive(): void {
   if (dragging) return // keep receiving pointer events until the drag ends
-  const on =
-    character.matches(':hover') ||
-    (!bubble.hidden && bubbleClickable && bubble.matches(':hover')) ||
-    (!card.hidden && card.matches(':hover')) ||
-    (!logPanel.hidden && logPanel.matches(':hover'))
+  const on = character.matches(':hover') && !document.body.classList.contains('away')
   if (on === interactive) return
   interactive = on
   window.haru.setInteractive(on)
 }
+character.addEventListener('mouseenter', syncInteractive)
+character.addEventListener('mouseleave', syncInteractive)
 
-for (const el of [character, bubble, card, logPanel]) {
-  el.addEventListener('mouseenter', syncInteractive)
-  el.addEventListener('mouseleave', syncInteractive)
-}
-
-/** Tells the main process when the last panel closes (a hidden Haru hides again then). */
-let panelsOpen = false
-function reportPanels(): void {
-  const open = !bubble.hidden || !card.hidden || !logPanel.hidden
-  if (open === panelsOpen) return
-  panelsOpen = open
-  window.haru.panels(open)
-}
-
-/** `report: false` when a new panel replaces this one at once (a hidden Haru must not hide). */
-function clear(report = true): void {
-  window.clearTimeout(hideTimer)
-  bubble.hidden = true
-  bubble.onclick = null
-  bubbleClickable = false
-  bubble.classList.remove('clickable')
-  card.hidden = true
-  card.replaceChildren()
-  card.onclick = null
-  logPanel.hidden = true
-  logBody.replaceChildren()
+// The reply stands on the sheet or a card, together with the sentence that asked for it
+window.haru.onShown(() => {
+  heardLine.presented()
   heardLine.closed()
   renderHeard()
-  syncInteractive()
-  if (report) reportPanels()
-}
-
-function el<K extends keyof HTMLElementTagNameMap>(
-  tag: K,
-  className: string,
-  text = ''
-): HTMLElementTagNameMap[K] {
-  const e = document.createElement(tag)
-  e.className = className
-  e.textContent = text
-  return e
-}
-
-function showCard(p: Extract<Presentation, { kind: 'card' }>): void {
-  card.append(el('h3', '', p.title))
-  for (const r of p.rows) {
-    const row = el('div', 'row')
-    if (r.label) row.append(el('span', 'label', r.label))
-    row.append(el('span', 'value', r.value))
-    card.append(row)
-  }
-  if (p.actions?.length) {
-    const actions = el('div', 'actions')
-    p.actions.forEach((a, i) => {
-      const b = el('button', i === 0 ? 'primary' : '', a.label)
-      b.addEventListener('click', (ev) => {
-        ev.stopPropagation()
-        window.haru.action(a.id)
-        // A source link opens in the browser; the answer card stays for the other buttons.
-        if (!a.id.startsWith('open:')) clear()
-      })
-      actions.append(b)
-    })
-    card.append(actions)
-    // Answer cards: a click outside the buttons closes them (buttons stop propagation).
-    if (p.dismiss) card.onclick = () => clear()
-    // The main process stops accepting an answer after the same time, so the card goes too.
-    hideTimer = window.setTimeout(() => clear(), CONFIRM_TTL_MS)
-  } else {
-    card.onclick = () => clear()
-    hideTimer = window.setTimeout(() => clear(), p.holdMs ?? CARD_MS)
-  }
-  card.hidden = false
-  card.scrollTop = 0
-}
-
-function logLineEl(text: string): HTMLDivElement {
-  const div = el('div', ['line', lineLevel(text) ?? ''].filter(Boolean).join(' '))
-  if (text === '') div.textContent = ' '
-  for (const part of splitUrls(text)) {
-    if (part.url) div.append(el('span', 'url', part.text))
-    else div.append(part.text)
-  }
-  return div
-}
-
-function showLog(p: Extract<Presentation, { kind: 'log' }>): void {
-  logTitle.textContent = p.title
-  logPanel.classList.toggle('stopped', !p.running)
-  const errors = p.lines.filter((l) => lineLevel(l) === 'err').length
-  logMeta.textContent = [
-    p.running ? '실행 중' : '꺼짐',
-    `${p.lines.length}줄`,
-    errors ? `에러 ${errors}` : ''
-  ]
-    .filter(Boolean)
-    .join(' · ')
-  logBody.replaceChildren(...p.lines.map(logLineEl))
-  logPanel.hidden = false
-  logBody.scrollTop = logBody.scrollHeight // newest at the bottom, like a terminal
-  hideTimer = window.setTimeout(() => clear(), LOG_MS)
-}
-
-// Reading a log takes a while: hovering keeps it open, leaving restarts the countdown.
-logPanel.addEventListener('mouseenter', () => {
-  if (!logPanel.hidden) window.clearTimeout(hideTimer)
 })
-logPanel.addEventListener('mouseleave', () => {
-  if (logPanel.hidden) return
-  window.clearTimeout(hideTimer)
-  hideTimer = window.setTimeout(() => clear(), LOG_MS)
-})
-logClose.addEventListener('click', () => clear())
-
-window.haru.onPresent((p) => {
-  clear(false)
-  if (p.kind === 'log') {
-    showLog(p)
-  } else if (p.kind === 'bubble') {
-    bubble.textContent = p.text
-    bubble.hidden = false
-    if (p.holdMs !== undefined || p.onClick) {
-      bubbleClickable = true
-      bubble.classList.add('clickable')
-      const action = p.onClick
-      bubble.onclick = () => {
-        if (action) window.haru.action(action)
-        clear()
-      }
-    }
-    hideTimer = window.setTimeout(() => clear(), p.holdMs ?? BUBBLE_MS)
-    syncInteractive()
-  } else {
-    showCard(p)
-  }
-  heardLine.presented()
-  renderHeard()
-  reportPanels()
-})
-
-window.haru.onClose(() => clear())
 
 window.haru.onState((s) => {
   const worked = character.classList.contains('working')
@@ -265,6 +96,12 @@ character.addEventListener('contextmenu', (e) => {
   window.haru.menu()
 })
 
+// While the sheet is open Haru is in there, and this one takes no clicks
+window.haru.onHome((on) => {
+  document.body.classList.toggle('away', !on)
+  syncInteractive()
+})
+
 window.haru.onCharacter((url) => {
   character.src = url
 })
@@ -289,12 +126,13 @@ character.addEventListener('pointermove', (e) => {
   if (!press || dragging || e.pointerId !== press.id) return
   if (Math.hypot(e.screenX - press.x, e.screenY - press.y) < DRAG_THRESHOLD) return
   dragging = true
-  clear() // panels would trail behind and could end up off screen
   window.haru.drag('start')
 })
 
-function endPress(): void {
+function endPress(e: PointerEvent): void {
+  const clicked = press !== null && !dragging && e.type === 'pointerup'
   press = null
+  if (clicked) window.haru.openSheet()
   if (!dragging) return
   dragging = false
   window.haru.drag('end')

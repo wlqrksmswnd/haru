@@ -1,7 +1,7 @@
 import { describe, expect, test, vi } from 'vitest'
 import { matchIntent as matchIntentReal } from '../src/main/commands/matcher'
 import { Orchestrator, type Deps, type HaruState } from '../src/main/orchestrator'
-import type { Intent, Presentation, ToolOutcome } from '../src/main/commands/types'
+import type { Intent, PresentMeta, Presentation, ToolOutcome } from '../src/main/commands/types'
 import type { Project } from '../src/main/context/projects'
 import { TimerBook, type TimerEntry } from '../src/main/routine/timers'
 import { RoutineBook } from '../src/main/routine/routines'
@@ -200,7 +200,7 @@ test('tool throwing → bubble "문제가 생겼어요: <message>" and state idl
     { kind: 'checkPort', port: 1 }
   )
   await orch.handleTranscript('x')
-  expect(presented).toEqual([bubble('문제가 생겼어요: boom')])
+  expect(presented).toEqual([{ ...bubble('문제가 생겼어요: boom'), tone: 'danger' }])
   expect(states).toEqual(['working', 'idle'])
 })
 
@@ -214,7 +214,7 @@ test('pending run throwing → bubble "문제가 생겼어요: <message>", state
   vi.mocked(deps.match).mockReturnValueOnce({ kind: 'killPort', port: 3000 })
   await orch.handleTranscript('x')
   await orch.handleAction('yes')
-  expect(presented[1]).toEqual(bubble('문제가 생겼어요: nope'))
+  expect(presented[1]).toEqual({ ...bubble('문제가 생겼어요: nope'), tone: 'danger' })
   expect(states.at(-1)).toBe('idle')
   await orch.handleAction('yes')
   expect(run).toHaveBeenCalledTimes(1)
@@ -4520,4 +4520,136 @@ describe('runQuiet, cancelCard, closePanel', () => {
     scheduled.forEach((f) => f())
     expect(presented).toEqual([bubble('나중에')])
   })
+})
+
+// ── Where a presentation comes from (stage 3.6 ③) ──
+
+function metaSetup() {
+  const s = deferSetup()
+  const metas: { p: Presentation; meta: PresentMeta }[] = []
+  let t = 0
+  const timers: (() => void)[] = []
+  const orch = new Orchestrator({
+    ...s.deps,
+    now: () => t,
+    schedule: (fn) => void timers.push(fn),
+    present: (p, meta) => metas.push({ p, meta })
+  })
+  return { ...s, orch, metas, flush: () => timers.splice(0).forEach((f) => f()), advance: (ms: number) => (t += ms) }
+}
+
+test('a reply and a notice are told apart', () => {
+  const { orch, metas } = metaSetup()
+  orch.notify(bubble('a'))
+  orch.notifyWhenFree(bubble('b'), { priority: true })
+  orch.notifyWhenFree(bubble('c'))
+  expect(metas.map((x) => x.meta)).toEqual([{ from: 'reply' }, { from: 'notice', priority: true }, { from: 'notice' }])
+})
+
+test('a deferred notice keeps its meta', async () => {
+  const { orch, metas, deps, flush, advance } = metaSetup()
+  vi.mocked(deps.match).mockReturnValueOnce({ kind: 'killPort', port: 3000 })
+  await orch.handleTranscript('3000 포트 꺼줘')
+  orch.notifyWhenFree(bubble('타이머'), { priority: true })
+  advance(30_000)
+  flush()
+  expect(metas.at(-1)).toEqual({ p: bubble('타이머'), meta: { from: 'notice', priority: true } })
+})
+
+test('progress is shown without dropping the waiting confirm', async () => {
+  const { orch, metas, deps, run } = metaSetup()
+  vi.mocked(deps.match).mockReturnValueOnce({ kind: 'killPort', port: 3000 })
+  await orch.handleTranscript('3000 포트 꺼줘')
+  orch.progress({ kind: 'progress', id: 'agent', title: 't' })
+  expect(metas.at(-1)).toEqual({ p: { kind: 'progress', id: 'agent', title: 't' }, meta: { from: 'notice' } })
+  await orch.handleAction('yes')
+  expect(run).toHaveBeenCalledTimes(1)
+})
+
+test('the cancel button of a progress card stops the delegated work', async () => {
+  const cancel = vi.fn((): ToolOutcome => ({ present: bubble('그만뒀어요') }))
+  const { orch, presented } = setup({ agent: { cancel, delegate: vi.fn(), status: vi.fn(), act: vi.fn() } })
+  await orch.handleAction('agentCancel')
+  expect(cancel).toHaveBeenCalledTimes(1)
+  expect(presented).toEqual([bubble('그만뒀어요')])
+})
+
+// ── The sheet by voice (stage 3.6 ③) ──
+
+function uiSetup(intent: Intent) {
+  const ui = {
+    closeSheet: vi.fn(() => true),
+    newChat: vi.fn(),
+    copyText: vi.fn((which: string): string | null => `${which} 글`),
+    font: vi.fn((step: number) => 14 + step)
+  }
+  const s = setup({ match: vi.fn(() => intent), ui })
+  return { ...s, ui }
+}
+
+test('closes the sheet on 됐어 when nothing waits for an answer', async () => {
+  const { orch, ui, presented } = uiSetup({ kind: 'confirm', yes: false })
+  await orch.handleTranscript('됐어')
+  expect(ui.closeSheet).toHaveBeenCalledTimes(1)
+  expect(presented).toEqual([])
+  ui.closeSheet.mockReturnValueOnce(false)
+  await orch.handleTranscript('됐어')
+  expect(presented).toEqual([bubble('확인할 게 없어요')])
+})
+
+test('"아니" does not close the sheet', async () => {
+  const { orch, ui } = uiSetup({ kind: 'confirm', yes: false })
+  await orch.handleTranscript('아니')
+  expect(ui.closeSheet).not.toHaveBeenCalled()
+})
+
+test('answers the confirm on 됐어 when one waits', async () => {
+  const { orch, ui, presented, deps } = uiSetup({ kind: 'killPort', port: 3000 })
+  const prompt: Presentation = { kind: 'card', title: '끌까요?', rows: [] }
+  const run = vi.fn()
+  deps.killPort = vi.fn(async (): Promise<ToolOutcome> => ({ confirm: { prompt, run } }))
+  await orch.handleTranscript('3000 포트 꺼줘')
+  vi.mocked(deps.match).mockReturnValueOnce({ kind: 'confirm', yes: false })
+  await orch.handleTranscript('됐어')
+  expect(ui.closeSheet).not.toHaveBeenCalled()
+  expect(presented.at(-1)).toEqual(bubble('취소했어요'))
+})
+
+test('copies the last answer or code to the clipboard', async () => {
+  const { orch, ui, presented, deps } = uiSetup({ kind: 'ui', op: 'copyAnswer' })
+  await orch.handleTranscript('복사해줘')
+  expect(deps.copy).toHaveBeenLastCalledWith('answer 글')
+  vi.mocked(deps.match).mockReturnValueOnce({ kind: 'ui', op: 'copyCode' })
+  await orch.handleTranscript('코드 복사해줘')
+  expect(deps.copy).toHaveBeenLastCalledWith('code 글')
+  expect(presented).toEqual([bubble('복사했어요'), bubble('복사했어요')])
+  ui.copyText.mockReturnValueOnce(null)
+  await orch.handleTranscript('복사해줘')
+  expect(presented.at(-1)).toEqual(bubble('복사할 게 없어요'))
+  expect(deps.copy).toHaveBeenCalledTimes(2)
+})
+
+test('"복사해줘" takes the answer on screen first (a sum, an AI answer)', async () => {
+  const { orch, deps } = uiSetup({ kind: 'calc', expr: '16 × 5', value: 80 })
+  await orch.handleTranscript('16 곱하기 5는?')
+  vi.mocked(deps.match).mockReturnValueOnce({ kind: 'ui', op: 'copyAnswer' })
+  await orch.handleTranscript('복사해줘')
+  expect(deps.copy).toHaveBeenLastCalledWith('80')
+})
+
+test('changes the font size and says it', async () => {
+  const { orch, ui, presented, deps } = uiSetup({ kind: 'ui', op: 'fontBigger' })
+  await orch.handleTranscript('글자 크게 해줘')
+  expect(ui.font).toHaveBeenLastCalledWith(2)
+  expect(presented).toEqual([bubble('글자 크기 16')])
+  vi.mocked(deps.match).mockReturnValueOnce({ kind: 'ui', op: 'fontSmaller' })
+  await orch.handleTranscript('글자 작게 해줘')
+  expect(ui.font).toHaveBeenLastCalledWith(-2)
+})
+
+test('a new chat empties the sheet', async () => {
+  const { orch, ui, presented } = uiSetup({ kind: 'ui', op: 'newChat' })
+  await orch.handleTranscript('새 대화')
+  expect(ui.newChat).toHaveBeenCalledTimes(1)
+  expect(presented).toEqual([bubble('새로 시작해요')])
 })

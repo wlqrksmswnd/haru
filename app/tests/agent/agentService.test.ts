@@ -25,6 +25,7 @@ function setup() {
     sessionId: () => session
   }
   const notified: Presentation[] = []
+  const progress = vi.fn()
   const opened: string[] = []
   const revealed: string[] = []
   const resolve = vi.fn(async (names: string[]) => names.map((n) => `C:\\resolved\\${n}`))
@@ -37,9 +38,10 @@ function setup() {
       return ''
     },
     reveal: (p) => void revealed.push(p),
-    notify: (p) => void notified.push(p)
+    notify: (p) => void notified.push(p),
+    progress
   })
-  return { svc, runner, notified, opened, revealed, resolve, setSession: (s?: string) => (session = s) }
+  return { svc, progress, runner, notified, opened, revealed, resolve, setSession: (s?: string) => (session = s) }
 }
 const text = (o: ToolOutcome | null): string =>
   o && 'present' in o && o.present.kind === 'bubble' ? o.present.text : JSON.stringify(o)
@@ -131,10 +133,53 @@ describe('AgentService', () => {
       now: () => 0,
       openPath: async () => 'No application is associated',
       reveal: () => {},
-      notify: (p) => void t.notified.push(p)
+      notify: (p) => void t.notified.push(p),
+      progress: t.progress
     })
     svc.onDone(result(), 'x')
     const open = actions(t.notified[0])[0]
     expect(text(await svc.act(num(open.id)))).toBe('열지 못했어요: No application is associated')
+  })
+})
+
+describe('progress card', () => {
+  test('the result card waits to be pressed', () => {
+    const { svc, notified } = setup()
+    svc.onDone(result(), '스크린샷 정리')
+    expect(notified[0]).toMatchObject({ kind: 'card', keep: true })
+  })
+
+  const card = { kind: 'progress', id: 'agent', title: '맡긴 일: 스크린샷 정리', detail: '뒤에서', cancel: 'agentCancel' }
+
+  test('shows a progress card with cancel while delegated work runs', async () => {
+    const { svc, progress } = setup()
+    await svc.delegate('스크린샷 정리', [])
+    expect(progress).toHaveBeenCalledExactlyOnceWith(card)
+  })
+
+  test('work that did not start has no card', async () => {
+    const { svc, runner, progress } = setup()
+    runner.start.mockReturnValueOnce('noClaude')
+    await svc.delegate('스크린샷 정리', [])
+    expect(progress).not.toHaveBeenCalled()
+  })
+
+  test('says what it does and for how long, only when that changes', async () => {
+    const { svc, runner, progress } = setup()
+    await svc.delegate('스크린샷 정리', [])
+    runner.status.mockReturnValue({ task: '스크린샷 정리', startedAt: new Date(2026, 11, 7, 10, 9, 30), doing: '파일 읽는 중' })
+    svc.tick()
+    svc.tick()
+    expect(progress).toHaveBeenCalledTimes(2)
+    expect(progress).toHaveBeenLastCalledWith({ ...card, detail: '파일 읽는 중 · 2분째' })
+  })
+
+  test('removes the progress card when the work ends, also when it was cancelled', async () => {
+    const { svc, progress } = setup()
+    await svc.delegate('스크린샷 정리', [])
+    svc.onDone(result({ status: 'cancelled', files: [] }), '스크린샷 정리')
+    expect(progress).toHaveBeenLastCalledWith({ kind: 'progress', id: 'agent', title: '', done: true })
+    svc.tick()
+    expect(progress).toHaveBeenCalledTimes(2)
   })
 })

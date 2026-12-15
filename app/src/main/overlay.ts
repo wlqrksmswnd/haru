@@ -1,9 +1,9 @@
 export type Rect = { x: number; y: number; width: number; height: number }
 export type Point = { x: number; y: number }
 
-// Wide enough for the log panel beside the character; the empty area is click-through.
-export const WIDTH = 700
-export const HEIGHT = 440
+// The character and one line of what Haru hears; the empty area is click-through.
+export const WIDTH = 420
+export const HEIGHT = 320
 const MARGIN = 12
 /**
  * The character image is `size` square (CHAR_SIZE by default, config `characterSize`),
@@ -14,8 +14,8 @@ export const CHAR_INSET = 8
 const box = (size: number): number => size + CHAR_INSET
 
 /**
- * Which way the bubble/card/log open from the character. Normally left and up; near the
- * left or top screen edge they open to the right or downwards so they stay on screen.
+ * Which way the window (the heard line) opens from the character. Normally left and up; near the
+ * left or top screen edge to the right or downwards so it stays on screen.
  */
 export type Side = { h: 'left' | 'right'; v: 'up' | 'down' }
 export type OverlayLayout = { bounds: Rect; side: Side; character: Point }
@@ -23,7 +23,7 @@ export type OverlayLayout = { bounds: Rect; side: Side; character: Point }
 export type Look = { size: number; opacity: number; resting: boolean }
 
 /** Bottom-right corner of the work area (taskbar excluded), with a small margin. */
-export function overlayBounds(workArea: Rect): { x: number; y: number; width: 700; height: 440 } {
+export function overlayBounds(workArea: Rect): { x: number; y: number; width: 420; height: 320 } {
   return {
     x: workArea.x + workArea.width - WIDTH - MARGIN,
     y: workArea.y + workArea.height - HEIGHT - MARGIN,
@@ -50,7 +50,7 @@ const clamp = (v: number, lo: number, hi: number): number => Math.min(Math.max(v
 
 /**
  * Window placement for a character whose top-left is `pos`: the character is kept fully
- * inside the work area, and panels open towards whichever side has room.
+ * inside the work area, and the line opens towards whichever side has room.
  */
 export function overlayLayout(pos: Point, workArea: Rect, size = CHAR_SIZE): OverlayLayout {
   const CHAR_BOX = box(size)

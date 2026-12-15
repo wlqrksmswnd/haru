@@ -68,6 +68,27 @@ function coversDisplay(b: Box, d: Box): boolean {
   )
 }
 
+/** Full screen without being watched or played: the desktop, editors, the lock screen, Haru. */
+const NOT_WATCHED = new Set([
+  'explorer',
+  'code',
+  'cursor',
+  'windowsterminal',
+  'notepad',
+  'claude',
+  'electron',
+  'haru',
+  'applicationframehost',
+  'searchhost',
+  'shellexperiencehost',
+  'lockapp'
+])
+
+/** A video, a presentation or a game fills the screen: notices nobody asked for wait (UI design 5.4). */
+export function isFullscreen(w: WindowInfo | null): boolean {
+  return w !== null && w.path !== '' && coversDisplay(w.bounds, w.display) && !NOT_WATCHED.has(exeName(w.path))
+}
+
 export function isGame(w: WindowInfo | null, lists: GameLists): boolean {
   if (!w || !w.path) return false
   const exe = exeName(w.path)

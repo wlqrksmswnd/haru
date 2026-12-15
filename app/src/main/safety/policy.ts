@@ -1,4 +1,4 @@
-import type { Presentation, ToolOutcome } from '../commands/types'
+import type { Presentation, Tone, ToolOutcome } from '../commands/types'
 
 /**
  * Safety (stage 3.5-1): which commands Haru (and later its agent) may run as they are, which
@@ -251,17 +251,23 @@ export function isRunnableFile(p: string): boolean {
   return dot > 0 && RUNNABLE.has(name.slice(dot + 1).toLowerCase())
 }
 
+/** How a confirm card of that risk looks (docs/design-colors.md 3.4). */
+const TONES: Partial<Record<Risk, Tone>> = { delete: 'danger', integrationChange: 'outward' }
+
 /**
  * New tools ask through this: with safe mode on a confirm card (nothing runs yet), otherwise the
  * work runs at once. Confirm cards from before stage 3.5 do not go through here.
  */
 export async function askOrRun(
-  _risk: Risk,
+  risk: Risk,
   safeMode: boolean,
   prompt: Presentation,
   run: () => Promise<Presentation | ToolOutcome>
 ): Promise<ToolOutcome> {
-  if (safeMode) return { confirm: { prompt, run } }
+  if (safeMode) {
+    const tone = TONES[risk]
+    return { confirm: { prompt: tone && prompt.kind === 'card' ? { ...prompt, tone } : prompt, run } }
+  }
   const r = await run()
   return 'present' in r || 'confirm' in r ? r : { present: r }
 }

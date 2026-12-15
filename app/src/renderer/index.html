@@ -8,21 +8,11 @@
       http-equiv="Content-Security-Policy"
       content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: haru-character:"
     />
+    <link href="./tokens.css" type="text/css" rel="stylesheet" />
     <link href="./overlay.css" type="text/css" rel="stylesheet" />
   </head>
 
   <body>
-    <div id="bubble" class="bubble" hidden></div>
-    <div id="card" class="card" hidden></div>
-    <section id="log" class="logpanel" hidden>
-      <header>
-        <span class="dot"></span>
-        <h3 id="log-title"></h3>
-        <span id="log-meta" class="meta"></span>
-        <button id="log-close" type="button" aria-label="닫기">×</button>
-      </header>
-      <div id="log-body" class="logbody"></div>
-    </section>
     <div id="heard" class="heard" hidden></div>
     <div id="heard-note" class="heard note" hidden></div>
     <img id="character" class="character idle" alt="하루" draggable="false" />

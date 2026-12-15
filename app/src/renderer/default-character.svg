@@ -1,10 +1,13 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 140 140" width="140" height="140">
-  <circle cx="70" cy="72" r="58" fill="#ffc2d6" stroke="#f28bb0" stroke-width="4"/>
-  <ellipse cx="48" cy="66" rx="6" ry="9" fill="#4a3040"/>
-  <ellipse cx="92" cy="66" rx="6" ry="9" fill="#4a3040"/>
-  <circle cx="50" cy="62" r="2.2" fill="#fff"/>
-  <circle cx="94" cy="62" r="2.2" fill="#fff"/>
-  <ellipse cx="36" cy="86" rx="9" ry="5" fill="#ff8fb3" opacity="0.7"/>
-  <ellipse cx="104" cy="86" rx="9" ry="5" fill="#ff8fb3" opacity="0.7"/>
-  <path d="M60 88 Q70 98 80 88" fill="none" stroke="#4a3040" stroke-width="3.5" stroke-linecap="round"/>
+<defs>
+<radialGradient id="geb" cx="0.36" cy="0.24" r="0.9"><stop offset="0" stop-color="#C9FBEE"/><stop offset="0.38" stop-color="#8DF0D6"/><stop offset="0.72" stop-color="#6EE7C8"/><stop offset="1" stop-color="#3FBF9F"/></radialGradient>
+<radialGradient id="gec"><stop offset="0" stop-color="#FF8A9A" stop-opacity="0.85"/><stop offset="0.45" stop-color="#FF8A9A" stop-opacity="0.6"/><stop offset="1" stop-color="#FF9FAB" stop-opacity="0"/></radialGradient>
+<linearGradient id="geh" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#fff" stop-opacity="0.85"/><stop offset="1" stop-color="#fff" stop-opacity="0"/></linearGradient>
+<radialGradient id="ge0" cx=".42" cy=".3" r=".8"><stop offset="0" stop-color="#1C4A42"/><stop offset="1" stop-color="#08110F"/></radialGradient>
+<clipPath id="gek"><circle cx="70" cy="70" r="60"/></clipPath>
+<filter id="gef" x="-30%" y="-30%" width="160%" height="160%"><feGaussianBlur stdDeviation="2.2"/></filter>
+<filter id="geg" filterUnits="userSpaceOnUse" x="0" y="0" width="140" height="140"><feGaussianBlur stdDeviation="2.6" result="b"/><feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge></filter>
+<radialGradient id="gee" cx=".5" cy=".5" r=".5"><stop offset=".8" stop-color="#C9FBEE" stop-opacity="0"/><stop offset="1" stop-color="#C9FBEE" stop-opacity=".6"/></radialGradient>
+<linearGradient id="ger" x1=".15" y1="0" x2=".85" y2="1"><stop offset="0" stop-color="#fff" stop-opacity=".95"/><stop offset=".45" stop-color="#C9FBEE" stop-opacity=".25"/><stop offset="1" stop-color="#C9FBEE" stop-opacity=".9"/></linearGradient></defs>
+<circle cx="70" cy="70" r="60" fill="url(#ge0)"/><g clip-path="url(#gek)"><g filter="url(#gef)"><ellipse cx="70" cy="96" rx="72" ry="18" fill="#2A7F73"/><ellipse cx="102" cy="96" rx="40" ry="20" fill="#6EE7C8" opacity=".8"/><circle cx="103" cy="94" r="15" fill="#F2CF73"/><circle cx="103" cy="93" r="9" fill="#FFF3D0"/><path d="M-6 98 Q70 92 146 98 V150 H-6Z" fill="#11433A"/><ellipse cx="102" cy="104" rx="15" ry="2.6" fill="#F2CF73"/><ellipse cx="98" cy="112" rx="11" ry="2.2" fill="#F2CF73" opacity=".8"/><ellipse cx="48" cy="108" rx="24" ry="2.4" fill="#6EE7C8" opacity=".7"/><ellipse cx="66" cy="119" rx="24" ry="2.4" fill="#6EE7C8" opacity=".5"/></g></g><circle cx="70" cy="70" r="60" fill="url(#gee)"/><circle cx="70" cy="70" r="59" fill="none" stroke="url(#ger)" stroke-width="2"/><g transform="translate(0.00 0.00) scale(1.000)"><g opacity="0.8"><ellipse cx="45" cy="32" rx="19" ry="8" fill="url(#geh)" transform="rotate(-36 45 32)"/></g><circle cx="24" cy="54" r="2.6" fill="#fff" opacity="0.6400000000000001"/><path d="M84 121 Q108 114 117 92" fill="none" stroke="#fff" stroke-opacity=".5" stroke-width="3" stroke-linecap="round"/><circle cx="72" cy="24" r="1.6" fill="#fff" opacity="0.9"/><circle cx="97" cy="32" r="1.2" fill="#fff" opacity="0.8"/><circle cx="112" cy="52" r="1.4" fill="#fff" opacity="0.7"/><circle cx="28" cy="68" r="1.1" fill="#fff" opacity="0.7"/><circle cx="82" cy="38" r="0.9" fill="#fff" opacity="0.6"/><g filter="url(#geg)" fill="#fff" stroke="none"><rect x="44" y="50" width="11" height="25" rx="5.5"/><rect x="79" y="50" width="11" height="25" rx="5.5"/></g></g>
 </svg>

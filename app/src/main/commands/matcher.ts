@@ -1,6 +1,6 @@
 import { parseKoreanNumber } from './koreanNumber'
 import { fixMishearing } from './mishearing'
-import type { Intent } from './types'
+import type { Intent, UiOp } from './types'
 import { parseMacroDefinition, splitSteps } from './macroParse'
 import { parseRoutine } from '../routine/routineParse'
 import { isMailQuery, parseAddEvent, parseScheduleQuery } from '../google/dateParse'
@@ -74,6 +74,15 @@ const VS_CODE_OPEN =
 const CLIPBOARD =
   /^(?:지금\s*)?(?:복사한\s*(?:거|것|글|내용)|클립보드(?:에\s*있는\s*(?:거|것|글|내용))?)(?:을|를|은|는|이|가|에|좀)?\s*(.*)$/
 const CLIPBOARD_SHOW = /^(?:좀\s*)?(?:보여|뭐|확인|읽어|알려|띄워)/
+// The sheet itself (stage 3.6 ③). Whole sentences only: "파일 복사해줘", "처음부터 다시 빌드해줘" are not these
+const UI: [RegExp, UiOp][] = [
+  [/^(?:글자|글씨)\s*(?:크기\s*)?(?:를|을)?\s*(?:좀\s*)?(?:더\s*)?(?:크게|키워)(?:\s*(?:해|해줘|해줄래|줘|줄래|보여줘))?$/, 'fontBigger'],
+  [/^(?:글자|글씨)\s*(?:크기\s*)?(?:를|을)?\s*(?:좀\s*)?(?:더\s*)?(?:작게|줄여)(?:\s*(?:해|해줘|해줄래|줘|줄래|보여줘))?$/, 'fontSmaller'],
+  [/^새(?:로운)?\s*대화(?:를)?(?:\s*(?:시작|시작해|시작해줘|시작하자|하자|해줘|열어줘))?$/, 'newChat'],
+  [/^처음부터\s*(?:다시\s*)?(?:하자|시작하자|시작해|시작해줘)$/, 'newChat'],
+  [/^(?:이거|이것|그거|답|답변|방금\s*(?:거|답))?(?:을|를)?\s*(?:좀\s*)?복사\s*(?:해|해줘|해줄래|해\s*줘|해\s*줄래)$/, 'copyAnswer'],
+  [/^(?:이\s*|그\s*)?코드(?:를|만)?\s*(?:좀\s*)?복사\s*(?:해|해줘|해줄래|해\s*줘|해\s*줄래)$/, 'copyCode']
+]
 const NO = /^(아니|아니요|아니에요|아니야|아냐|아뇨|싫어|취소|취소해|취소해줘|하지\s*마|그만|됐어)$/
 
 function normalize(text: string): string {
@@ -203,6 +212,9 @@ export function matchIntent(text: string, now: Date = new Date()): Intent | null
   }
   const rule = matchRule(t)
   if (rule) return rule
+
+  const ui = UI.find(([re]) => re.test(t))
+  if (ui) return { kind: 'ui', op: ui[1] }
 
   const copied = t.match(CLIPBOARD)
   if (copied) {

@@ -13,7 +13,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 ## 로드맵과 계획 (규칙)
 
 **로드맵·설계·계획은 모두 `docs/superpowers/`에 있다.**
-- `docs/superpowers/specs/` = 설계 문서. `2026-12-01-haru-design.md`(전체 설계), `2026-12-02-haru-settings-design.md`(4~7단계 결정. 게임 모드는 이 문서가 앞 문서보다 우선), `2026-12-06-haru-general-assistant-design.md`(3.5단계 범용 비서. 처음 설계의 "보던 창을 떠나지 않는다" 원칙과 개발 전용 정의를 대체), `2026-12-10-haru-brain-design.md`(3.6단계 뇌), `2026-12-14-haru-conversation-voice-design.md`(3.6단계 ①-2·②-2 계속 듣기·골라 듣기·목소리. 뇌 설계의 이어 듣기를 대체), `2026-12-10-haru-ui-design.md`(화면 전체: 대화 판·진행 카드·별도 설정 창. 설정 설계의 5.3 메뉴·5.5 설정 창과 말풍선을 대체)
+- `docs/superpowers/specs/` = 설계 문서. `2026-12-01-haru-design.md`(전체 설계), `2026-12-02-haru-settings-design.md`(4~7단계 결정. 게임 모드는 이 문서가 앞 문서보다 우선), `2026-12-06-haru-general-assistant-design.md`(3.5단계 범용 비서. 처음 설계의 "보던 창을 떠나지 않는다" 원칙과 개발 전용 정의를 대체), `2026-12-10-haru-brain-design.md`(3.6단계 뇌), `2026-12-14-haru-conversation-voice-design.md`(3.6단계 ①-2·②-2 계속 듣기·골라 듣기·목소리. 뇌 설계의 이어 듣기를 대체), `2026-12-10-haru-ui-design.md`(화면 전체: 대화 판·진행 카드·별도 설정 창. 설정 설계의 5.3 메뉴·5.5 설정 창과 말풍선을 대체). 화면 색은 `docs/design-colors.md`(토큰만 쓰고 CSS에 색을 직접 적지 않는다)
 - `docs/superpowers/plans/` = 단계별 구현 계획. 끝난 계획은 `plans/done/`에 있고 평소에는 읽지 않는다.
 - **전체 로드맵(1~7단계)은 `docs/roadmap.md`**다. 단계 목록과 아직 열린 `[추가]`만 둔다. 끝난 기록은 `docs/roadmap-archive.md`(평소에는 읽지 않음).
 
@@ -23,7 +23,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 **단계를 `main`에 합치면 정리한다**: 그 단계의 끝난 `[추가]`(계획·구현·확인·리뷰 고침)는 `docs/roadmap-archive.md`로 옮기고, 남은 일만 로드맵에 둔다. 끝난 계획 문서는 `plans/done/`으로 옮긴다. 읽는 문서를 작게 두려는 규칙이다(2026-12-09).
 
-현재 상태: 1~4단계와 3.5단계 1~8번(안전, 즉시 명령, 파일, 지켜보기·루틴, 맡기는 일, 화면 보기, 앱 안 조작, 연동(MCP)·Spotify)을 `main`에 합쳤다(2026-12-09). 단계별 진행과 그때의 사용자 결정은 `docs/architecture/history.md`에, 미룬 일과 사용자 확인이 남은 것은 로드맵 각 단계의 `[추가]`에 있다.
+현재 상태: 1~4단계와 3.5단계 1~8번(안전, 즉시 명령, 파일, 지켜보기·루틴, 맡기는 일, 화면 보기, 앱 안 조작, 연동(MCP)·Spotify)을 `main`에 합쳤다(2026-12-09). 단계별 진행과 그때의 사용자 결정은 `docs/architecture/history.md`에, 미룬 일은 로드맵 각 단계의 `[추가]`에, 사람이 PC 앞에서 확인할 것은 `docs/pc-checklist.md`에 있다. 3.6단계는 ① 귀, ①-2 계속 듣기(마이크 옮기기 제외), ③ 화면까지 합쳤다(2026-12-15).
 
 ## 명령어
 
@@ -55,7 +55,7 @@ npm run eval         # AI 평가 세트를 실제 키로(ANTHROPIC_API_KEY, 한 
 
 - **두 프로세스**: Electron 앱(`app/`)이 판단·실행·표시를, Python 자식 프로세스(`voice/haru_voice`, faster-whisper·sherpa 호출어)가 녹음·받아쓰기를 맡는다. stdin/stdout JSON Lines(`voice/voiceClient.ts`).
 - **명령 흐름**: `transcript` → `commands/matcher.ts`(규칙) → `orchestrator.ts` → 도구(`tools/*`) → `ToolOutcome`(`present`·`confirm`) → 오버레이. 규칙이 못 읽으면 배운 표현 → AI(`ai/claudeInterpreter.ts`, 평소 Haiku, 필요할 때 Sonnet) → 후보 카드.
-- **화면에 띄우는 것은 반드시 `orchestrator.notify()`를 거친다**(대기 중인 확인이 같이 버려지게). 묻지 않은 알림은 `notifyWhenFree()`.
+- **화면에 띄우는 것은 반드시 `orchestrator.notify()`를 거친다**(대기 중인 확인이 같이 버려지게). 묻지 않은 알림은 `notifyWhenFree()`, 도는 일은 `progress()`. 대화 판에 뜰지 작은 카드에 뜰지는 `ui/surfaces.ts`만 정한다.
 - **OS 호출은 모두 주입 가능한 `Exec`/`Spawner`를 거친다**(`shell.ts`). 단위 테스트는 가짜 exec로 돌고 실제 PowerShell을 부르지 않는다. 새 도구도 이 방식.
 - **안전**: `safety/policy.ts`가 명령을 read/ask/block으로 나누고 `guardExec`·`guardSpawner`가 감싼다. 지우기는 `recycle.ts`(휴지통)로만. 새로 "먼저 묻기"가 필요하면 `askOrRun`.
 - **개인정보**: 메일·일정·파일 내용·화면 사진·클립보드·맡긴 일 문장은 AI 해석기나 실행 기록에 넣지 않는다(기록은 종류만, `text: null`). 사진은 어디에도 저장하지 않는다.

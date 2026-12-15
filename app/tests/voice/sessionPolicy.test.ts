@@ -16,7 +16,7 @@ test('only these kinds run without the wake word', () => {
 
 test('the other kinds: judged, confirmed or an answer to a card', () => {
   expect(kindsOf('judge')).toEqual(
-    list(`openProject openFolder findFiles startServer runTests runBuild showMail media calc clipboard
+    list(`openProject openFolder findFiles startServer runTests runBuild showMail media calc clipboard ui
       setReminder laterCommand watch askScreen spotifyPlay spotifyNow spotifySet learningStats
       voiceStats aiBudget showRules showMacros agentStatus`)
   )
