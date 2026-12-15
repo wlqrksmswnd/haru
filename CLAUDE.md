@@ -55,7 +55,7 @@ npm run eval         # AI 평가 세트를 실제 키로(ANTHROPIC_API_KEY, 한 
 
 - **두 프로세스**: Electron 앱(`app/`)이 판단·실행·표시를, Python 자식 프로세스(`voice/haru_voice`, faster-whisper·sherpa 호출어)가 녹음·받아쓰기를 맡는다. stdin/stdout JSON Lines(`voice/voiceClient.ts`).
 - **명령 흐름**: `transcript` → `commands/matcher.ts`(규칙) → `orchestrator.ts` → 도구(`tools/*`) → `ToolOutcome`(`present`·`confirm`) → 오버레이. 규칙이 못 읽으면 배운 표현 → AI(`ai/claudeInterpreter.ts`, 평소 Haiku, 필요할 때 Sonnet) → 후보 카드.
-- **화면에 띄우는 것은 반드시 `orchestrator.notify()`를 거친다**(대기 중인 확인이 같이 버려지게). 묻지 않은 알림은 `notifyWhenFree()`.
+- **화면에 띄우는 것은 반드시 `orchestrator.notify()`를 거친다**(대기 중인 확인이 같이 버려지게). 묻지 않은 알림은 `notifyWhenFree()`, 도는 일은 `progress()`. 대화 판에 뜰지 작은 카드에 뜰지는 `ui/surfaces.ts`만 정한다.
 - **OS 호출은 모두 주입 가능한 `Exec`/`Spawner`를 거친다**(`shell.ts`). 단위 테스트는 가짜 exec로 돌고 실제 PowerShell을 부르지 않는다. 새 도구도 이 방식.
 - **안전**: `safety/policy.ts`가 명령을 read/ask/block으로 나누고 `guardExec`·`guardSpawner`가 감싼다. 지우기는 `recycle.ts`(휴지통)로만. 새로 "먼저 묻기"가 필요하면 `askOrRun`.
 - **개인정보**: 메일·일정·파일 내용·화면 사진·클립보드·맡긴 일 문장은 AI 해석기나 실행 기록에 넣지 않는다(기록은 종류만, `text: null`). 사진은 어디에도 저장하지 않는다.
