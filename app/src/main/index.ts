@@ -1006,7 +1006,8 @@ function start(): void {
     now: Date.now,
     openPath: (p) => shell.openPath(p),
     reveal: (p) => shell.showItemInFolder(p),
-    notify: notifyWhenFree
+    notify: notifyWhenFree,
+    progress: (p) => orchestrator?.progress(p)
   })
   // Run folders older than 30 days go to the recycle bin, quietly
   void fs.promises
@@ -1380,6 +1381,17 @@ function start(): void {
       present(p, meta)
     },
     close: () => ui.dismissShown(),
+    ui: {
+      closeSheet: () => ui.closeSheet(),
+      newChat: () => ui.newChat(),
+      copyText: (which) => ui.copyText(which),
+      font: (step) => {
+        const px = clampFontPx(clampFontPx(config.get().sheetFontSize) + step)
+        config.update((c) => void (c.sheetFontSize = px))
+        ui.refresh()
+        return px
+      }
+    },
     setState
   })
   orchestrator = orch
@@ -1424,6 +1436,7 @@ function start(): void {
     },
     tasks: [
       () => ui.tick(),
+      () => agentService.tick(),
       () => orch.checkTimers(),
       () => void orch.checkRoutines().catch((e) => console.error('[haru] routine', e)),
       () => {

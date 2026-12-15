@@ -37,6 +37,8 @@ export const NEVER_WITHOUT_WAKE: ReadonlySet<Intent['kind']> = new Set<Intent['k
   'calc',
   // the copied text goes to the AI only when the user really asked
   'clipboard',
+  // a video saying "처음부터 하자" must not empty the sheet, nor "복사해줘" replace the copied text
+  'ui',
   // a video saying "맡긴 일 그만해" would stop the user's background task
   'agentStatus',
   'agentCancel',

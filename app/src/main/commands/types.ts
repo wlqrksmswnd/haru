@@ -74,6 +74,8 @@ export type Intent =
   /** "컨테이너 뭐 떠 있어?", "postgres 컨테이너 켜줘/꺼줘" (stopping asks first in safe mode) */
   | { kind: 'docker'; op: 'list' }
   | { kind: 'docker'; op: 'start' | 'stop'; name: string }
+  /** "글자 크게 해줘", "새 대화", "복사해줘", "코드 복사해줘": the sheet itself (stage 3.6 ③) */
+  | { kind: 'ui'; op: UiOp }
   | { kind: 'clipboard'; op: 'show' }
   | { kind: 'clipboard'; op: 'transform'; instruction: string }
   /** "도쿄 여행 메모 찾아줘": Windows Search's index, by name and content (stage 3.5-3) */
@@ -137,6 +139,7 @@ export type CardRow = { label: string; value: string }
  * Card buttons: yes/no, `pick:<i>` for the i-th (0-based) choice, and on an AI answer card
  * `copy` (answer's command to the clipboard) and `open:<i>` (open the i-th source, at most 3).
  */
+export type UiOp = 'fontBigger' | 'fontSmaller' | 'newChat' | 'copyAnswer' | 'copyCode'
 export type ActionId =
   | 'yes'
   | 'no'

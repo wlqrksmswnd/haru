@@ -69,6 +69,8 @@ export type Action =
   | { do: 'openSite'; host: string }
   /** result: what follows "=" on the card, or "divZero" */
   | { do: 'calc'; result: string }
+  /** The sheet by voice (stage 3.6 ③). */
+  | { do: 'ui'; op: 'fontBigger' | 'fontSmaller' | 'newChat' | 'copyAnswer' | 'copyCode' }
   | { do: 'docker'; op: string; name?: string }
   /** words joined by spaces; an expected find matches when every expected word is among the found
    * ones (the AI may add a word), and its kind when given. */
@@ -620,6 +622,18 @@ export async function runCase(
       }
     },
     present: (p) => void presented.push(p),
+    ui: {
+      closeSheet: () => false,
+      newChat: () => void actions.push({ do: 'ui', op: 'newChat' }),
+      copyText: (which) => {
+        actions.push({ do: 'ui', op: which === 'code' ? 'copyCode' : 'copyAnswer' })
+        return '글'
+      },
+      font: (step) => {
+        actions.push({ do: 'ui', op: step > 0 ? 'fontBigger' : 'fontSmaller' })
+        return 14
+      }
+    },
     setState: () => {},
     now: () => NOW.getTime(),
     schedule: () => {}

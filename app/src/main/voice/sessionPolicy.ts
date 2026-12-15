@@ -37,6 +37,8 @@ export const SESSION_RISK: Record<Intent['kind'], SessionRisk> = {
   media: 'judge',
   calc: 'judge',
   clipboard: 'judge',
+  // a new chat empties the sheet, a copy replaces the clipboard
+  ui: 'judge',
   setReminder: 'judge',
   laterCommand: 'judge',
   watch: 'judge',

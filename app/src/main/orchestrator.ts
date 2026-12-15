@@ -2,6 +2,7 @@ import {
   CONFIRM_TTL_MS,
   HOLD_MS,
   type ActionId,
+  type UiOp,
   type CardRow,
   type ChatIntent,
   type Intent,
@@ -182,6 +183,15 @@ export type Deps = {
   present: (p: Presentation, meta: PresentMeta) => void
   /** Closes the overlay's bubble, card and log without showing anything (IPC 'haru:close'). */
   close?: () => void
+  /** The sheet (stage 3.6 ③). */
+  ui?: {
+    /** False when it was not open. */
+    closeSheet(): boolean
+    newChat(): void
+    copyText(which: 'answer' | 'code'): string | null
+    /** Changes the font size by this much; returns the size it has now. */
+    font(step: number): number
+  }
   setState: (s: HaruState) => void
   now?: () => number
   /** Timer for deferred notices; setTimeout by default. */
@@ -240,6 +250,10 @@ const eun = (w: string): string => {
   return b ? (b.has ? '은' : '는') : '은(는)'
 }
 
+/** "됐어" also means "I have read it"; "아니" does not. */
+const DONE_READING = /^(됐어|그만)[.!?~]*$/
+const FONT_STEP = 2
+
 /** Intents that run something (not a card answer or a rules/macro sentence). */
 const NOT_EXEC = new Set<string>([
   'confirm',
@@ -256,6 +270,7 @@ const NOT_EXEC = new Set<string>([
   'forgetMacro',
   'calc',
   'clipboard',
+  'ui',
   'defineRoutine',
   'showRoutines',
   'forgetRoutine'
@@ -859,6 +874,8 @@ export class Orchestrator {
       if (!intent.yes && bareNo && !this.pending && this.freshLearned()) {
         return this.forgetLast(source)
       }
+      // "됐어" with nothing to say no to: done reading
+      if (!this.pending && DONE_READING.test(text.trim()) && this.deps.ui?.closeSheet()) return
       await this.answer(intent.yes, source)
       return
     }
@@ -872,6 +889,7 @@ export class Orchestrator {
     if (intent?.kind === 'markGame' || intent?.kind === 'gameMode') return this.game(intent, source)
     if (intent?.kind === 'aiBudget') return this.showBudget()
     if (intent?.kind === 'calc') return this.showCalc(intent, source)
+    if (intent?.kind === 'ui') return this.sheet(intent.op, source)
     if (intent?.kind === 'clipboard') return this.guarded(() => this.copied(intent, opts.ai !== false, source))
     if (intent?.kind === 'askScreen')
       return this.guarded(() => this.screen(intent, opts.ai !== false, source, lastScreen))
@@ -1057,10 +1075,29 @@ export class Orchestrator {
   }
 
   private copyAnswer(): void {
-    const a = this.lastAnswer
-    if (!a) return this.notify(bubble('복사할 게 없어요'))
-    this.deps.copy(a.copyText)
+    this.copyOut(this.lastAnswer?.copyText ?? null)
+  }
+
+  private copyOut(text: string | null): void {
+    if (text === null) return this.notify(bubble('복사할 게 없어요'))
+    this.deps.copy(text)
     this.notify(bubble('복사했어요'))
+  }
+
+  /** "글자 크게 해줘", "새 대화", "복사해줘": the sheet by voice. */
+  private sheet(op: UiOp, source: SpeechSource): void {
+    this.pending = null
+    const l = this.deps.learning
+    if (l) this.safely(() => l.record({ text: null, source, by: 'rule', kind: 'ui', result: 'ok' }))
+    const ui = this.deps.ui
+    if (op === 'copyAnswer') return this.copyOut(this.lastAnswer?.copyText ?? ui?.copyText('answer') ?? null)
+    if (op === 'copyCode') return this.copyOut(ui?.copyText('code') ?? null)
+    if (!ui) return this.notify(bubble('지금은 할 수 없어요'))
+    if (op === 'newChat') {
+      ui.newChat()
+      return this.notify(bubble('새로 시작해요'))
+    }
+    this.notify(bubble(`글자 크기 ${ui.font(op === 'fontBigger' ? FONT_STEP : -FONT_STEP)}`))
   }
 
   /** Opens in the browser and leaves the card up so another source can be opened too. */

@@ -103,7 +103,8 @@ export class CardStack {
 
   /** Returns its number. */
   result(p: Presentation, heard?: string): number {
-    return this.push(p, 'result', this.resultMs(), heard)
+    const pressable = (p.kind === 'card' && (p.actions?.length ?? 0) > 0) || (p.kind === 'bubble' && p.onClick !== undefined)
+    return this.push(p, 'result', pressable ? Math.max(this.resultMs(), NOTICE_MS) : this.resultMs(), heard)
   }
 
   /** What the user said to get a card, when it comes after the card. */

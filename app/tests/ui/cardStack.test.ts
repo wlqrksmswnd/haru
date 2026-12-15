@@ -198,3 +198,9 @@ it('removes one card or all short ones', () => {
   s.dropShort()
   expect(cards().map((c) => c.title)).toEqual(['p'])
 })
+
+it('a result with a button stays long enough to press it', () => {
+  const { s, cards } = make()
+  s.result({ kind: 'card', title: '16 × 5 = 80', rows: [], actions: [{ id: 'copy', label: '복사' }] })
+  expect(cards()[0].expiresAt).toBe(10_000)
+})
